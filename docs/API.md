@@ -6,8 +6,8 @@ Version: **0.5.2**
 This reference documents every public module, field and function of TinyLuaPhysics2D, including the optional object-oriented layer. The library is loaded as one table:
 
 ```lua
-local TLP2D = dofile("dist/TinyLuaPhysics.lua")
--- or add dist/?.lua to package.path and use: local TLP2D = require("TinyLuaPhysics")
+local TLP2D = dofile("dist/TinyLuaPhysics2D.lua")
+-- or add dist/?.lua to package.path and use: local TLP2D = require("TinyLuaPhysics2D")
 -- minified build: local TLP2D = dofile("dist/TinyLuaPhysicsMinified.lua")
 ```
 
@@ -255,7 +255,7 @@ Damping is applied only to Dynamic bodies once per physics step as `exp(-drag ×
 5. **Serialize safely.** Snapshots store the material **name**. Register every custom material with the same name before calling `World.deserialize`; missing materials make deserialization fail without modifying the world. `Material.reset()` re-registers the eight built-ins with IDs 1–8 and does not migrate existing bodies, so avoid calling it while custom materials or existing worlds are in use.
 
 ```lua
-local TLP2D = require("TinyLuaPhysics")
+local TLP2D = require("TinyLuaPhysics2D")
 local Material = TLP2D.Material
 
 -- Register a heavy, low-bounce, high-friction material.
@@ -697,9 +697,9 @@ w:delete()
 ### Runtime and sandbox notes
 
 - Environment detection inspects the explicit environment argument (when supplied), then probes WOS script markers through `pcall`, LuaJIT, and `_VERSION`. No top-level global writes or privileged library reads are needed, so the engine loads cleanly in restricted sandboxes. The compiled engine is verified to have zero global writes and only sandbox-whitelisted global reads.
-- WOS/NecroDancer: use `dist/TinyLuaPhysics2D.lua` (UTF-8 BOM + CRLF) as a drop-in mod script. The WOS serializer backend uses `system.utils.serial.LJBuffer` when available; object finalizers use `system.utils.Proxy`.
+- WOS/NecroDancer: use `dist/TinyLuaPhysics2D.lua` (UTF-8, LF, no BOM; loadable with `require` on Lua 5.1–5.5 and LuaJIT) as a drop-in `TinyLuaPhysics2D.lua` mod script. The WOS serializer backend uses `system.utils.serial.LJBuffer` when available; object finalizers use `system.utils.Proxy`.
 - LuaJIT 2.1 uses `string.buffer` for the `LJBuffer` serializer backend when available; all other runtimes use the portable `Default` backend.
-- LuaLS (sumneko.lua) understands all public types, fields and methods through the annotations in `dist/TinyLuaPhysics.lua`; `TLP2D.WorldID`, `TLP2D.BodyID`, `TLP2D.MaterialRef`, `TLP2D.ShapeData`, `TLP2D.ContactSnapshot` and related aliases are defined in the file.
+- LuaLS (sumneko.lua) understands all public types, fields and methods through the annotations in `dist/TinyLuaPhysics2D.lua`; `TLP2D.WorldID`, `TLP2D.BodyID`, `TLP2D.MaterialRef`, `TLP2D.ShapeData`, `TLP2D.ContactSnapshot` and related aliases are defined in the file.
 
 ### Known limitations
 

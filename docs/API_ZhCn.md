@@ -6,8 +6,8 @@
 本文档完整介绍 TinyLuaPhysics2D 的所有公开模块、字段与函数，包括可选的面向对象封装层。引擎以单个表加载：
 
 ```lua
-local TLP2D = dofile("dist/TinyLuaPhysics.lua")
--- 或把 dist/?.lua 加入 package.path 后使用：local TLP2D = require("TinyLuaPhysics")
+local TLP2D = dofile("dist/TinyLuaPhysics2D.lua")
+-- 或把 dist/?.lua 加入 package.path 后使用：local TLP2D = require("TinyLuaPhysics2D")
 -- 压缩版：local TLP2D = dofile("dist/TinyLuaPhysicsMinified.lua")
 ```
 
@@ -255,7 +255,7 @@ local found = map:queryAABB(-1, -1, 10, 10) -- 去重后的新列表
 5. **安全序列化。** 快照按材质**名称**保存。在 `World.deserialize` 前必须用相同名称注册所有自定义材质；缺失材质会使反序列化失败且不修改世界。`Material.reset()` 会以内置材质重新占用 ID 1–8 且不迁移已有刚体，因此不要在存在自定义材质或现存世界时随意调用。
 
 ```lua
-local TLP2D = require("TinyLuaPhysics")
+local TLP2D = require("TinyLuaPhysics2D")
 local Material = TLP2D.Material
 
 -- 注册一种较重、低弹性、高摩擦的材质。
@@ -697,9 +697,9 @@ w:delete()
 ### 运行时与沙箱说明
 
 - 环境检测先检查显式环境参数（如果提供），再通过 `pcall` 探测 WOS 脚本标记、LuaJIT，最后使用 `_VERSION`。引擎顶层不需要写入全局变量，也不需要读取特权库，因此可以在受限沙箱中干净加载；编译后的引擎已通过验证：零全局写入，全局读取全部位于沙箱白名单内。
-- WOS/NecroDancer：把 `dist/TinyLuaPhysics2D.lua`（UTF-8 BOM + CRLF）直接作为模组脚本使用。WOS 上序列化在可用时使用 `system.utils.serial.LJBuffer`；对象终结器使用 `system.utils.Proxy`。
+- WOS/NecroDancer：把 `dist/TinyLuaPhysics2D.lua`（UTF-8、LF、无 BOM，可在 Lua 5.1–5.5 与 LuaJIT 上用 `require` 加载）直接作为 `TinyLuaPhysics2D.lua` 模组脚本使用。WOS 上序列化在可用时使用 `system.utils.serial.LJBuffer`；对象终结器使用 `system.utils.Proxy`。
 - LuaJIT 2.1 在可用时使用 `string.buffer` 作为 `LJBuffer` 序列化后端；其他运行时全部使用可移植的 `Default` 后端。
-- LuaLS（sumneko.lua）可通过 `dist/TinyLuaPhysics.lua` 中的类型标注理解所有公开类型、字段与方法；`TLP2D.WorldID`、`TLP2D.BodyID`、`TLP2D.MaterialRef`、`TLP2D.ShapeData`、`TLP2D.ContactSnapshot` 等别名均已在文件中定义。
+- LuaLS（sumneko.lua）可通过 `dist/TinyLuaPhysics2D.lua` 中的类型标注理解所有公开类型、字段与方法；`TLP2D.WorldID`、`TLP2D.BodyID`、`TLP2D.MaterialRef`、`TLP2D.ShapeData`、`TLP2D.ContactSnapshot` 等别名均已在文件中定义。
 
 ### 已知限制
 

@@ -43,14 +43,13 @@ TinyLuaPhysics2D 以单个纯 Lua 文件交付，适合需要紧凑、易于嵌�
 
 | 路径 | 说明 |
 | --- | --- |
-| [`dist/TinyLuaPhysics.lua`](dist/TinyLuaPhysics.lua) | 标准单文件引擎（UTF-8、LF、无 BOM）。通过 `dofile("dist/TinyLuaPhysics.lua")` 加载，或把 `dist/?.lua` 加入 `package.path` 后使用 `require("TinyLuaPhysics")`。 |
+| [`dist/TinyLuaPhysics2D.lua`](dist/TinyLuaPhysics2D.lua) | 标准单文件引擎（UTF-8、LF、无 BOM）。通过 `dofile("dist/TinyLuaPhysics2D.lua")` 加载，或把 `dist/?.lua` 加入 `package.path` 后使用 `require("TinyLuaPhysics2D")`。也可直接作为 `TinyLuaPhysics2D.lua` 放入 NecroDancer/WOS 模组。 |
 | [`dist/TinyLuaPhysicsMinified.lua`](dist/TinyLuaPhysicsMinified.lua) | 构建步骤使用 VS Code Lua Minify 插件（`luamin`）生成的压缩版本。 |
-| [`dist/TinyLuaPhysics2D.lua`](dist/TinyLuaPhysics2D.lua) | UTF-8 BOM + CRLF 版本，可直接作为 `TinyLuaPhysics2D.lua` 放入 NecroDancer/WOS 模组。 |
 
 ## 快速开始
 
 ```lua
-local TLP2D = dofile("dist/TinyLuaPhysics.lua")
+local TLP2D = dofile("dist/TinyLuaPhysics2D.lua")
 local World = TLP2D.World
 
 local world = World.create()
@@ -83,7 +82,7 @@ World.destroy(world)
 ### 面向对象 API
 
 ```lua
-local TLP2D = dofile("dist/TinyLuaPhysics.lua")
+local TLP2D = dofile("dist/TinyLuaPhysics2D.lua")
 
 local w = TLP2D.WorldObject.new()
 w:setGravity(0, -9.8)
@@ -108,7 +107,7 @@ w:delete()
 ### 自定义材质
 
 ```lua
-local TLP2D = dofile("dist/TinyLuaPhysics.lua")
+local TLP2D = dofile("dist/TinyLuaPhysics2D.lua")
 local Material = TLP2D.Material
 
 local clayID = Material.register(
@@ -148,8 +147,6 @@ TLP2D.World.destroy(world)
 | [API 参考](docs/API_ZhCn.md) | [API Reference](docs/API.md) |
 | [基准测试结果](docs/BENCHMARKS_ZhCn.md) | [Benchmark Results](docs/BENCHMARKS.md) |
 | [更新日志](docs/CHANGELOG_ZhCn.md) | [Changelog](docs/CHANGELOG.md) |
-
-英文文档：[README](README.md) · [API Reference](docs/API.md) · [Benchmark Results](docs/BENCHMARKS.md) · [Changelog](docs/CHANGELOG.md)
 
 ## 兼容性与验证
 

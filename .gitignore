@@ -1,5 +1,6 @@
 # Local toolchain and generated runtime artifacts (Lupa, LuaLS copy, logs)
 .tools/
+.user/
 
 # Python bytecode and caches
 __pycache__/
