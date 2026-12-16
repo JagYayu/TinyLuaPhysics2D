@@ -1,0 +1,94 @@
+# TinyLuaPhysics2D 更新日志
+
+[English](CHANGELOG.md) | **简体中文** · [README](../README_ZhCn.md)
+
+TinyLuaPhysics2D 的重要版本记录。本库是单个纯 Lua 文件，无外部依赖；运行时版本号也可通过 `TLP2D.version` 读取。
+
+维护说明：TinyLuaPhysics 最初由 JagYayu 创建并维护（v0.3）。自 v0.4.0 起，TinyLuaPhysics2D 由 JagYayu 主导并维护，AI 协助完成实现、测试、文档与基准测试工作。
+
+## 0.5.1
+
+### 修复
+
+- **严格沙箱环境中的碰撞回归（包括《节奏地牢：同步》Crypt of the NecroDancer: Synchrony 的 Mod）。** 速度求解器的摩擦分支在给 `impulseX` 与 `impulseY` 赋值时漏写了 `local`，无意中创建了全局变量。标准 Lua 会静默允许这种写法，但游戏的 Mod 沙箱会拒绝向未声明的全局变量写入。错误在第一个非零摩擦冲量处触发，并中断碰撞求解，导致物体仍在移动却不再相互碰撞。现在两个临时变量都是局部的，并新增了滑动摩擦回归测试，断言切向冲量非零且速度下降。
+- **沙箱安全的运行环境检测与对象终结器。** 移除了对特权全局变量（`newproxy`、`getmetatable`、`rawget`、`jit`）的顶层引用，改为带保护的探测，使引擎在默认 Mod 权限下可以正常加载并自动识别 LuaJIT-WOS。在 LuaJIT-WOS 上，对象终结器现在会忽略代理哨兵参数，此前这会导致终结器报错；Lua 5.1/LuaJIT 获取哨兵也不再依赖未加保护的全局变量。
+- **序列化后端检测** 现在使用字面量环境名称，`Serializer.type` 在所有运行时上都能正确选择。
+
+### 新增
+
+- 在七种标准 Lua/LuaJIT 运行时之外新增严格的 WOS 风格沙箱测试通道（`wos-luajit21`），包含全局白名单、访问即报错的全局环境、Proxy 终结器检查和 `LJBuffer` 桩。
+- 开发工具链新增字节码审计：编译后的引擎零全局写入，只读取白名单内的全局变量。
+- 新增 `dist/TinyLuaPhysics2D.lua`：UTF-8 BOM + CRLF 构建版本，可直接用于节奏地牢 Mod（仓库根目录的 `TinyLuaPhysics.lua` 保持无 BOM/LF）。
+
+### 文档
+
+- 为所有公开模块、函数、字段和枚举补充完整的 LuaDoc 注释与 LuaLS 类型标注；两个构建文件均无 Hint 级别的 LuaLS 诊断。
+- 新增中英文分文件的双语 API 参考、基准测试结果与本更新日志。
+
+## 0.5.0
+
+本次是物理部分的大幅重做版本。它改变了 `World.setIterations` 的含义以及默认步进行为。
+
+### 新增
+
+- **固定时间步。** `World.tick(world, deltaTime)` 现在把时间送入固定步长累加器（默认 1/60 秒，每次调用最多执行 8 步，超出部分的整步会被丢弃），并返回实际执行的步数。`World.step(world, deltaTime)` 按配置的子步数直接推进。可通过 `setFixedStep` / `getFixedStep` 与 `setSubSteps` / `getSubSteps` 配置。
+- **持久接触流形与热启动。** 接触信息按刚体对缓存在数值表中并跨帧复用；每次求解开始时应用上一帧累积的法向和切向冲量。`getContactCount` / `getContacts` 可获取只读调试快照。
+- **真正的求解器迭代。** `setIterations` / `getIterations`（别名 `setSolverIterations` / `getSolverIterations`）现在控制顺序冲量速度迭代次数；默认为 8，堆叠场景建议 8–12。
+- **稳定的多边形裁剪与特征 ID。** 多边形与多边形的接触使用参考面/入射面裁剪与相邻面滞回，并带有跨帧保持的接触特征 ID，改善接触点在帧间的一致性。
+- **休眠与岛屿。** 通过活动动态接触相连的刚体组成岛屿。低于可配置线速度/角速度阈值并持续足够长时间的岛屿会进入休眠，休眠后跳过积分、宽相查询和求解。运动中的刚体及运动学刚体会唤醒休眠岛屿。API：`isBodyAwake`、`wakeBody`、`sleepBody`、`setSleepingEnabled`、`getSleepingEnabled`、`setSleepSettings`、`getSleepSettings`。
+- **重力 API。** `setGravity` / `getGravity` 存储加速度，并在每个物理步对醒着的动态刚体施加一次。旧接口 `applyGravity` 仍按调用追加一次速度增量（配合与帧率无关的 `g * dt` 使用）。
+- **位置修正与恢复系数调节。** `setPositionIterations` / `getPositionIterations`、`setPositionCorrection` / `getPositionCorrection`、`setPenetrationSlop` / `getPenetrationSlop` 与 `setRestitutionThreshold` / `getRestitutionThreshold`。位置修正现在包含角向响应与穿透容差；恢复系数只在超过阈值速度时生效。
+- **刚体访问接口。** 新增 `getBodyVelocity`、`setBodyVelocity`、`changeBodyVelocity`、`getBodyAABB`、`getBodyMass`、`getBodyAngularMass`，以及 `getBodyShapeData` 别名。
+- **面向对象 API 覆盖。** `WorldObject` 与 `BodyObject` 包装器覆盖所有新增的步进、求解器、重力、休眠、调节、接触与序列化接口，并为全部刚体修改接口补齐包装器。
+
+### 变更
+
+- `World.tick` 默认使用固定步长累加，只有累积满一个固定步长才会推进；`World.step` 是用于测试和自定义循环的确定性单次推进接口。
+- `World.setIterations` 设置的是求解器迭代次数而非步进细分数；默认值为 `DefaultIterations = 8`、`DefaultSubSteps = 1`、`DefaultFixedTimeStep = 1/60`、`DefaultMaxSubSteps = 8`、`DefaultPositionIterations = 4`、`DefaultPositionCorrection = 0.8`、`DefaultPenetrationSlop = 0.005`、`DefaultRestitutionThreshold = 0.5`、`DefaultSleepLinearThreshold = 0.05`、`DefaultSleepAngularThreshold = 0.05`、`DefaultSleepTimeThreshold = 0.5`。
+- 位置修正使用配置的穿透容差与修正比例，静止时保留极小的穿透量，而不再每步把刚体完全推开。
+- 边界平面是无摩擦的平移约束，接触期间在每个速度迭代中投影；需要地面摩擦时应使用静态刚体。
+- 反序列化恢复的世界中，刚体初始为醒着状态且接触已清空；`deserialize` 会保留世界设置与网格大小。
+- 序列化后端根据运行环境选择（LuaJIT 2.1 上存在 `string.buffer` 时使用 `LJBuffer`，否则使用安全的 `Default` 文本后端）。
+
+### 修复
+
+- 修复求解器单次迭代、每步完全投影穿透以及接触点不持久所造成的堆叠抖动、漂移和需要极高迭代次数才稳定的问题。
+- 摩擦力的施加与角度无关（材质组合规则本来就与顺序无关）；求解器对每个接触分别处理恢复系数阈值以及静摩擦/动摩擦钳制。
+- 修复可能导致 LuaJIT 选错后端的序列化检测常量。
+- 修复边界上静止的堆叠可能被热启动接触冲量重新推入地面的问题；现在接触求解与边界速度投影交替进行。
+
+## 0.4.0
+
+### 新增
+
+- 新增 `DynAABBTree`（动态 AABB 树）与 `SpatialHashMap`（均匀网格宽相）模块，API 带校验和确定性的元素 ID；`World` 默认使用空间哈希宽相（网格大小 50，可通过 `setGridSize` 配置）。
+- 新增安全的纯 Lua `Serializer` 后端（不使用 `load`/`loadstring`），使用确定性字面量格式，按材质名称存储并校验整个快照；LuaJIT/WOS 在可用时可使用缓冲后端。
+- 原子且完整校验的 `World.deserialize`：任何错误都不会改动原世界。
+- 刚体与材质 ID 单调递增，读取接口与 `iterate*` 函数返回防御性拷贝，所有输入都有带说明的错误校验。
+- 完整碰撞 API：严格接触语义、SAT 多边形相交、多边形/多边形裁剪接触生成、圆/多边形及圆/圆接触辅助函数、AABB 检测。
+- 新增 `World.getBodyVelocity` / `setBodyVelocity`、`getBodyAABB`、`getBodyMass`、`getBodyAngularMass`、`getBodyShapeData` 及其面向对象包装器。
+- `Material.register` 支持带校验的自定义材质、内置材质注册表、`getDefaultMaterial` / `setDefaultMaterial`，以及摩擦组合模式（`Average`、`Minimum`、`Maximum`、`Multiply`）。
+- `Shape.predefinePolygon` 支持可复用的凸多边形，带顶点校验和逆时针规范化。
+
+### 变更
+
+- 围绕一致的逆质量求解器重构实现：静态与运动学刚体具有无限质量，不会被重力、碰撞或边界移动；只有动态刚体受重力、阻尼、碰撞与边界约束影响。
+- 运动学刚体按其指定线速度/角速度积分且不施加阻尼；动态刚体在积分前施加指数阻尼（`exp(-drag * dt)`）。
+- 统一支持 Lua 5.1–5.5、LuaJIT 2.x 与 LuaJIT-WOS 的环境检测；`TLP2D.Object` 是否可用不再受传给 `require` 的模块名影响。
+- 多边形转动惯量以刚体原点为参考并使用绝对面积计算；质量使用多边形面积的绝对值。
+- `Material.iterate` 返回防御性拷贝；材质名称唯一；`Shape.predefinePolygon` 要求唯一字符串名称。
+- 面向对象包装器在所有运行时上都能安全终结（Lua 5.1/LuaJIT 与 WOS 使用代理哨兵，Lua 5.2+ 使用表 `__gc`）；世界强引用其刚体包装器。
+
+### 修复
+
+- 向量归一化、线段最近点退化情况、`Utils.copyArray`（深度处理、循环引用）以及数字数组序列化。
+- 碰撞检测边界情况：包含的顶点、刚好接触的形状、退化多边形、法线方向和 polygon 朝向。
+- 形状或材质变化后的质量/惯量重算与脏标记；设置接口现在总是使缓存失效。
+- 空间哈希键冲突与宽相重复查询；空网格单元会被清理；更新或移除元素更安全。
+- 超出边界尺寸的刚体的边界碰撞处理、修正轴上的速度清零，以及旋转/速度设置接口的边界情况。
+- 序列化与世界恢复的边界情况（材质名称映射、形状校验、ID 校验、损坏的载荷）。
+- 移除公开模块中导出的私有辅助函数。
+
+## 0.3.0
+
+- JagYayu 编写的原始纯 Lua 2D 物理引擎（`TinyLuaPhysics.lua`）。以上版本的基线；原始文件作为历史参考保持不变。

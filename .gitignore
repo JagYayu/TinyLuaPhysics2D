@@ -1,0 +1,13 @@
+# Local toolchain and generated runtime artifacts (Lupa, LuaLS copy, logs)
+.tools/
+
+# Python bytecode and caches
+__pycache__/
+*.py[cod]
+
+# Editor / OS noise
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~

@@ -1,0 +1,94 @@
+# TinyLuaPhysics2D Changelog
+
+**English** | [简体中文](CHANGELOG_ZhCn.md) · [README](../README.md)
+
+All notable versions of TinyLuaPhysics2D. The library is a single pure-Lua file with no external dependencies; the version is also exposed at runtime as `TLP2D.version`.
+
+Maintenance: TinyLuaPhysics was originally created and maintained by JagYayu (v0.3). Since v0.4.0, TinyLuaPhysics2D has been directed and maintained by JagYayu, with AI assisting in implementation, testing, documentation, and benchmarking.
+
+## 0.5.1
+
+### Fixed
+
+- **Collision regression in strictly sandboxed Lua environments (including Crypt of the NecroDancer: Synchrony mods).** The friction branch of the velocity solver wrote `impulseX` and `impulseY` without `local`, unintentionally creating global variables. Standard Lua silently allows this, but the game's mod sandbox rejects writes to undeclared globals. The resulting error occurred on the first nonzero friction impulse and aborted collision solving, so bodies moved but no longer collided. Both temporaries are now local, and a sliding-friction regression test asserts nonzero tangent impulses and speed reduction.
+- **Sandbox-safe environment detection and object finalizers.** Removed top-level references to privileged globals (`newproxy`, `getmetatable`, `rawget`, `jit`) and replaced them with guarded probes, so the engine loads with the default mod permissions and detects LuaJIT-WOS automatically. On LuaJIT-WOS the object finalizer now ignores the proxy sentinel argument, which previously caused finalizer errors; Lua 5.1/LuaJIT sentinel acquisition no longer depends on unguarded globals.
+- **Serializer backend detection** now uses literal environment names, so `Serializer.type` is selected correctly on all runtimes.
+
+### Added
+
+- Strict WOS-style sandbox test pass (`wos-luajit21`) alongside the seven standard Lua/LuaJIT runtimes, with a global whitelist, throwing global access, Proxy-finalizer checking and `LJBuffer` stubs.
+- Bytecode audit in the development toolchain: zero global stores and only whitelisted global reads in the compiled engine.
+- `dist/TinyLuaPhysics2D.lua`: UTF-8 BOM + CRLF build for direct use in NecroDancer mods (the root `TinyLuaPhysics.lua` remains BOM-free/LF).
+
+### Documentation
+
+- Full LuaDoc comments and LuaLS type annotations for every public module, function, field and enum; zero Hint-level LuaLS diagnostics on both builds.
+- Added the bilingual API reference, benchmark results and this changelog in separate English and Chinese files.
+
+## 0.5.0
+
+This is the physics overhaul. It changes the meaning of `World.setIterations` and the default stepping behavior.
+
+### Added
+
+- **Fixed timestep.** `World.tick(world, deltaTime)` now feeds a fixed-step accumulator (default 1/60 s, at most 8 steps per call, excess whole steps dropped) and returns the number of steps executed. `World.step(world, deltaTime)` advances directly with the configured sub-steps. Use `setFixedStep` / `getFixedStep` and `setSubSteps` / `getSubSteps` to configure them.
+- **Persistent contact manifolds with warm starting.** Contacts are cached per body pair in numeric tables and reused across frames; accumulated normal and tangent impulses are applied at the start of each solve. `getContactCount` / `getContacts` expose read-only debug snapshots.
+- **True solver iterations.** `setIterations` / `getIterations` (aliases `setSolverIterations` / `getSolverIterations`) now control sequential-impulse velocity iterations; the default is 8, and 8–12 is recommended for stacks.
+- **Stable polygon clipping and feature IDs.** Polygon-polygon contacts use reference/incident face clipping with adjacent-face hysteresis and persistent contact feature IDs, improving continuity of contact points across frames.
+- **Sleeping and islands.** Bodies connected through active dynamic contacts form islands. Islands that stay below configurable linear/angular velocity thresholds for long enough go to sleep and skip integration, broadphase queries and solving. Moving bodies and moving kinematic bodies wake sleeping islands. APIs: `isBodyAwake`, `wakeBody`, `sleepBody`, `setSleepingEnabled`, `getSleepingEnabled`, `setSleepSettings`, `getSleepSettings`.
+- **Gravity API.** `setGravity` / `getGravity` store an acceleration applied to awake dynamic bodies once per physics step. The legacy `applyGravity` still adds a velocity delta per call (useful with frame-rate-independent `g * dt`).
+- **Position and restitution tuning.** `setPositionIterations` / `getPositionIterations`, `setPositionCorrection` / `getPositionCorrection`, `setPenetrationSlop` / `getPenetrationSlop` and `setRestitutionThreshold` / `getRestitutionThreshold`. Position correction now includes angular response and a penetration slop; restitution is applied only above the threshold velocity.
+- **Body accessors.** `getBodyVelocity`, `setBodyVelocity`, `changeBodyVelocity`, `getBodyAABB`, `getBodyMass`, `getBodyAngularMass`, plus `getBodyShapeData` alias.
+- **OO API coverage.** `WorldObject` and `BodyObject` wrappers expose all new stepping, solver, gravity, sleeping, tuning, contact and serialization APIs, and wrappers now exist for all body mutators.
+
+### Changed
+
+- `World.tick` uses fixed-step accumulation by default and only advances when a full fixed step has accumulated; `World.step` is the deterministic single-call advance for tests and custom loops.
+- `World.setIterations` sets solver iterations rather than step subdivisions; defaults are `DefaultIterations = 8`, `DefaultSubSteps = 1`, `DefaultFixedTimeStep = 1/60`, `DefaultMaxSubSteps = 8`, `DefaultPositionIterations = 4`, `DefaultPositionCorrection = 0.8`, `DefaultPenetrationSlop = 0.005`, `DefaultRestitutionThreshold = 0.5`, `DefaultSleepLinearThreshold = 0.05`, `DefaultSleepAngularThreshold = 0.05`, `DefaultSleepTimeThreshold = 0.5`.
+- Position correction uses the configured slop and correction fraction, so tiny resting penetration remains instead of fully projecting bodies apart every step.
+- Boundary planes are frictionless translational constraints and are projected every velocity iteration while touching; use static bodies when friction against a floor is required.
+- Restored worlds start with awake bodies and cleared contacts. World settings and grid size are preserved across `deserialize`.
+- Serializer backend selection is determined from the runtime environment (`LJBuffer` on LuaJIT 2.1 where `string.buffer` is available, otherwise the safe `Default` text backend).
+
+### Fixed
+
+- Stack jitter, drift and solver instability under high iteration counts caused by one-pass solving, repeated full penetration projection and non-persistent contact points.
+- Friction is now angle-independent in application (order-independent material combine rules were already applied); the solver handles restitution threshold and static/dynamic friction clamping per contact.
+- Serializer backend detection constants that could leave LuaJIT on the wrong backend.
+- Boundary-resting stacks could be pushed back into the floor by warm-started contact impulses; contact solving now alternates with boundary velocity projection.
+
+## 0.4.0
+
+### Added
+
+- `DynAABBTree` (dynamic AABB tree) and `SpatialHashMap` (uniform grid broadphase) modules with validated APIs and deterministic element IDs; `World` uses a spatial hash broadphase by default (grid size 50, configurable with `setGridSize`).
+- Safe pure-Lua `Serializer` backend (no `load`/`loadstring`), using a deterministic literal format that stores materials by name and validates the whole snapshot; LuaJIT/WOS can use a buffer backend when available.
+- Atomic, fully validated `World.deserialize`: any error leaves the world untouched.
+- Monotonic body and material IDs, defensive copies from getters and `iterate*` functions, input validation with descriptive error messages throughout.
+- Complete collision API: strict touching semantics, SAT polygon intersection, polygon/polygon clipping contact generation, circle/polygon and circle/circle contact helpers, AABB tests.
+- `World.getBodyVelocity` / `setBodyVelocity`, `getBodyAABB`, `getBodyMass`, `getBodyAngularMass`, `getBodyShapeData` and OO wrappers for them.
+- `Material.register` custom materials with validation, built-in material registry, `getDefaultMaterial` / `setDefaultMaterial`, and friction combine modes (`Average`, `Minimum`, `Maximum`, `Multiply`).
+- `Shape.predefinePolygon` for reusable convex polygons, with vertex validation and counter-clockwise normalization.
+
+### Changed
+
+- Rebuilt the implementation around a consistent inverse-mass solver: static and kinematic bodies have infinite mass and are never moved by gravity, collisions or boundaries; only dynamic bodies receive gravity, drag, collisions and boundary constraints.
+- Kinematic bodies integrate their prescribed linear/angular velocity without drag; dynamic bodies apply exponential drag (`exp(-drag * dt)`) before integration.
+- Unified environment detection for Lua 5.1–5.5, LuaJIT 2.x and LuaJIT-WOS; `TLP2D.Object` availability no longer depends on the module name passed to `require`.
+- Polygon inertia is computed about the body origin using absolute area; mass uses the absolute polygon area.
+- `Material.iterate` returns defensive copies; material names are unique; `Shape.predefinePolygon` requires unique string names.
+- Object-oriented wrappers are finalized safely on every runtime (proxy sentinels on Lua 5.1/LuaJIT and WOS, table `__gc` on Lua 5.2+); worlds own their body wrappers.
+
+### Fixed
+
+- Vector normalization, segment closest-point degeneracy, `Utils.copyArray` (depth handling, cycles) and number-array serialization.
+- Collision detection edge cases: contained vertices, touching shapes, degenerate polygons, normal orientation, polygon orientation.
+- Mass/inertia recalculation and dirty flags after shape or material changes; setters now always invalidate caches.
+- Spatial hash key collisions and duplicate broadphase queries; empty grid cells are removed; updating or removing elements is safe.
+- Boundary collision handling for oversized bodies, velocity zeroing on the corrected axis, and rotation/velocity setter edge cases.
+- Serializer and world restore edge cases (material name mapping, shape validation, ID validation, malformed payloads).
+- Removed private helper exports from public modules.
+
+## 0.3.0
+
+- Original pure-Lua 2D physics engine (`TinyLuaPhysics.lua`) by JagYayu. Baseline for the versions above; the original file is kept unchanged as a historical reference.
