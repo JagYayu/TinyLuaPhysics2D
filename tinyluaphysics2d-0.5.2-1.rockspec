@@ -4,8 +4,8 @@ package = "tinyluaphysics2d"
 version = "0.5.2-1"
 
 source = {
-	url = "git+https://github.com/JagYayu/TinyLuaPhysics2D.git",
-	tag = "v0.5.2",
+	url = "https://github.com/JagYayu/TinyLuaPhysics2D/archive/refs/tags/v0.5.2.tar.gz",
+	dir = "TinyLuaPhysics2D-0.5.2",
 }
 
 description = {
