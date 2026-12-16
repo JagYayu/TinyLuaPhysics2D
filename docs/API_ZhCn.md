@@ -1,13 +1,14 @@
 # TinyLuaPhysics2D API 参考
 
-版本：**0.5.1**  
+版本：**0.5.2**  
 [English](API.md) | **简体中文** · [README](../README_ZhCn.md)
 
 本文档完整介绍 TinyLuaPhysics2D 的所有公开模块、字段与函数，包括可选的面向对象封装层。引擎以单个表加载：
 
 ```lua
-local TLP2D = require("TinyLuaPhysics")
--- 或：local TLP2D = dofile("TinyLuaPhysics.lua")
+local TLP2D = dofile("dist/TinyLuaPhysics.lua")
+-- 或把 dist/?.lua 加入 package.path 后使用：local TLP2D = require("TinyLuaPhysics")
+-- 压缩版：local TLP2D = dofile("dist/TinyLuaPhysicsMinified.lua")
 ```
 
 两种方式都会返回 `TLP2D` 模块表。所有功能都可通过函数式 API（`TLP2D.World`、`TLP2D.Material` 等）使用；`TLP2D.WorldObject` / `TLP2D.BodyObject` 只是其上的可选封装。
@@ -60,7 +61,7 @@ local TLP2D = require("TinyLuaPhysics")
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
-| `TLP2D.version` | string | 库语义化版本，当前为 `"0.5.1"`。 |
+| `TLP2D.version` | string | 库语义化版本，当前为 `"0.5.2"`。 |
 | `TLP2D.Object` | boolean | 当前运行时是否提供面向对象 API（`WorldObject` / `BodyObject`）。 |
 | `TLP2D.Vector` | table | 标量向量数学辅助函数（第 3 节）。 |
 | `TLP2D.Utils` | table | 数组复制与序列化工具（第 4 节）。 |
@@ -698,7 +699,7 @@ w:delete()
 - 环境检测先检查显式环境参数（如果提供），再通过 `pcall` 探测 WOS 脚本标记、LuaJIT，最后使用 `_VERSION`。引擎顶层不需要写入全局变量，也不需要读取特权库，因此可以在受限沙箱中干净加载；编译后的引擎已通过验证：零全局写入，全局读取全部位于沙箱白名单内。
 - WOS/NecroDancer：把 `dist/TinyLuaPhysics2D.lua`（UTF-8 BOM + CRLF）直接作为模组脚本使用。WOS 上序列化在可用时使用 `system.utils.serial.LJBuffer`；对象终结器使用 `system.utils.Proxy`。
 - LuaJIT 2.1 在可用时使用 `string.buffer` 作为 `LJBuffer` 序列化后端；其他运行时全部使用可移植的 `Default` 后端。
-- LuaLS（sumneko.lua）可通过 `TinyLuaPhysics.lua` 中的类型标注理解所有公开类型、字段与方法；`TLP2D.WorldID`、`TLP2D.BodyID`、`TLP2D.MaterialRef`、`TLP2D.ShapeData`、`TLP2D.ContactSnapshot` 等别名均已在文件中定义。
+- LuaLS（sumneko.lua）可通过 `dist/TinyLuaPhysics.lua` 中的类型标注理解所有公开类型、字段与方法；`TLP2D.WorldID`、`TLP2D.BodyID`、`TLP2D.MaterialRef`、`TLP2D.ShapeData`、`TLP2D.ContactSnapshot` 等别名均已在文件中定义。
 
 ### 已知限制
 

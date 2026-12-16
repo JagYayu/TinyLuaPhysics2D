@@ -1,52 +1,65 @@
+<div align="center">
+
+<img src="docs/Icon.png" width="128" alt="TinyLuaPhysics2D icon" />
+
 # TinyLuaPhysics2D
 
-**English** | [简体中文](README_ZhCn.md)
+**A lightweight, zero-dependency 2D rigid-body physics engine written in pure Lua.**
 
-<img src="docs/Icon.png" width="120" alt="TinyLuaPhysics2D icon" />
+[![Version](https://img.shields.io/badge/version-0.5.2-2563eb.svg)](docs/CHANGELOG.md)
+[![Lua](https://img.shields.io/badge/Lua-5.1%20%7C%205.2%20%7C%205.3%20%7C%205.4%20%7C%205.5%20%7C%20LuaJIT-2d79c7.svg)](#compatibility-and-verification)
+[![License](https://img.shields.io/badge/license-WTFPL-16a34a.svg)](LICENSE)
+[![Tests](https://img.shields.io/badge/tests-2320%20passing-22c55e.svg)](#compatibility-and-verification)
 
-TinyLuaPhysics2D is a lightweight, zero-dependency 2D rigid-body physics engine written in pure Lua. It ships as a single file and is designed for games and simulations that need a compact, embeddable physics core, including the sandboxed Lua environment of Crypt of the NecroDancer (WOS) mods.
+**English** · [简体中文](README_ZhCn.md)
 
-Current version: **0.5.1**. TinyLuaPhysics was originally created and maintained by JagYayu (v0.3). Subsequent versions are maintained by JagYayu under the TinyLuaPhysics2D name, with AI assisting in implementation, testing, and documentation under his direction. Released under the WTFPL license.
+</div>
+
+---
+
+TinyLuaPhysics2D ships as a single pure-Lua file and is designed for games and simulations that need a compact, embeddable physics core — including the sandboxed Lua environment of Crypt of the NecroDancer (WOS) mods. Current version: **0.5.2**, released under the [WTFPL](LICENSE).
 
 ## Features
 
-- **Pure Lua, single file** — no native modules or external dependencies. Runs on Lua 5.1, 5.2, 5.3, 5.4, 5.5, LuaJIT 2.0/2.1 and inside the default WOS mod sandbox.
-- **Rigid-body simulation** — Static, Kinematic and Dynamic bodies with circle, rectangle and convex-polygon shapes; mass and rotational inertia derived from density and area.
-- **Materials** — eight built-in materials plus custom materials with density, restitution, static/dynamic friction, friction combine rule, and linear/angular drag.
+**Simulation**
+- **Rigid bodies** — Static, Kinematic and Dynamic bodies with mass and rotational inertia derived from shape and density.
+- **Shapes** — Circle, rectangle and convex-polygon shapes, plus named predefined polygons.
+- **Materials** — eight built-in materials and custom materials with density, restitution, static/dynamic friction, a friction-combine rule and linear/angular drag.
 - **Broadphase** — built-in `SpatialHashMap` (the default world broadphase) and a dynamic `DynAABBTree`.
-- **Collision detection** — AABB, circle-circle, circle-convex-polygon and SAT convex-polygon tests; strict overlap semantics (touching is not a collision); stable reference/incident-face polygon clipping with persistent feature IDs.
-- **Stable solver** — persistent contact manifolds, warm starting, sequential-impulse velocity solver with configurable iterations, slop/fraction-based position correction, restitution threshold, friction, substeps and boundary constraints.
-- **Time stepping** — fixed-timestep accumulator in `World.tick` with configurable step and catch-up cap, plus direct deterministic `World.step`, world gravity and the legacy `applyGravity` velocity-delta helper.
-- **Sleeping** — island-based sleeping, wake propagation, velocity thresholds and configurable timers; sleeping bodies are skipped by the solver and broadphase until woken.
-- **Serialization** — safe deterministic text format by default (never executes code), optional `LJBuffer` backend on LuaJIT 2.1 / WOS; materials are stored by name and snapshots are validated before replacing a world.
-- **Object-oriented API** — optional `WorldObject` / `BodyObject` wrappers with safe finalizers on every supported runtime.
-- **Developer-friendly** — full LuaLS type annotations and public API documentation; deterministic, allocation-conscious hot paths; OO and functional APIs share the same engine.
+
+**Stability & performance**
+- **Collision detection** — AABB, circle-circle, circle-convex-polygon and SAT convex-polygon tests with strict overlap semantics and stable reference/incident-face clipping.
+- **Stable solver** — persistent contact manifolds with feature IDs, warm starting, configurable sequential-impulse iterations, restitution threshold, friction, slop/fraction position correction and sub-steps.
+- **Time stepping** — fixed-timestep accumulator in `World.tick` with a configurable catch-up cap, plus deterministic direct stepping with `World.step`, world gravity and boundary constraints.
+- **Sleeping** — island-based sleeping and wake propagation; sleeping bodies skip broadphase and solver work until woken.
+
+**Integration**
+- **Serialization** — safe deterministic text format (never executes code) and an `LJBuffer` backend on LuaJIT 2.1 / WOS; materials are saved by name and snapshots are fully validated before replacing a world.
+- **Two APIs** — functional `TLP2D.World` / `TLP2D.Body` style calls and optional `WorldObject` / `BodyObject` wrappers with safe finalizers.
+- **Sandbox-safe** — automatic environment detection, no global writes and only sandbox-whitelisted global reads on Lua 5.1–5.5, LuaJIT 2.0/2.1 and the default WOS mod sandbox.
+- **Performance-oriented** — cached transforms and masses, numeric contact-pair caches, sleep-aware broadphase queries, defensive getters and full LuaLS type annotations.
 
 ## Files
 
-| File | Purpose |
-|---|---|
-| `TinyLuaPhysics.lua` | Single-file library (UTF-8 without BOM). Load with `require("TinyLuaPhysics")` or `dofile("TinyLuaPhysics.lua")`. |
-| `dist/TinyLuaPhysics2D.lua` | Same library with UTF-8 BOM + CRLF line endings, ready to drop into a NecroDancer/WOS mod as `TinyLuaPhysics2D.lua`. |
-| [docs/API.md](docs/API.md) | Complete API reference, module guides and examples (English). |
-| [docs/BENCHMARKS.md](docs/BENCHMARKS.md) | Benchmark methodology and detailed results (English). |
-| [docs/CHANGELOG.md](docs/CHANGELOG.md) | Version history (English). |
-
-Chinese documentation: [README_ZhCn.md](README_ZhCn.md), [docs/API_ZhCn.md](docs/API_ZhCn.md), [docs/BENCHMARKS_ZhCn.md](docs/BENCHMARKS_ZhCn.md), [docs/CHANGELOG_ZhCn.md](docs/CHANGELOG_ZhCn.md).
+| Path | Description |
+| --- | --- |
+| [`dist/TinyLuaPhysics.lua`](dist/TinyLuaPhysics.lua) | Standard single-file library (UTF-8, LF, no BOM). Load with `dofile("dist/TinyLuaPhysics.lua")`, or add `dist/?.lua` to `package.path` and use `require("TinyLuaPhysics")`. |
+| [`dist/TinyLuaPhysicsMinified.lua`](dist/TinyLuaPhysicsMinified.lua) | Minified build generated by the build step with the VS Code Lua Minify extension (`luamin`). |
+| [`dist/TinyLuaPhysics2D.lua`](dist/TinyLuaPhysics2D.lua) | UTF-8 BOM + CRLF build, ready to drop into a NecroDancer/WOS mod as `TinyLuaPhysics2D.lua`. |
 
 ## Quick start
 
 ```lua
-local TLP2D = require("TinyLuaPhysics")
+local TLP2D = dofile("dist/TinyLuaPhysics.lua")
 local World = TLP2D.World
 
 local world = World.create()
 World.setGravity(world, 0, -9.8)                 -- gravity in units/s^2
-World.setIterations(world, 8)                    -- velocity solver iterations (8-12 recommended)
+World.setIterations(world, 8)                    -- solver iterations (8-12 recommended)
 World.setBoundary(world, -100, -100, 100, 100)   -- optional invisible boundary
 
 local floor = World.createStaticBody(world)
-World.setBodyShapeRectangle(world, floor, 200, 2) -- full width and height
+World.setBodyShapeRectangle(world, floor, 200, 2) -- width and height
 World.setBodyMaterial(world, floor, "Steel")
 World.setBodyPosition(world, floor, 0, -10)       -- floor top at y = -9
 
@@ -67,10 +80,10 @@ print(TLP2D.version, x, y, vx, vy)
 World.destroy(world)
 ```
 
-Object-oriented style:
+### Object-oriented API
 
 ```lua
-local TLP2D = require("TinyLuaPhysics")
+local TLP2D = dofile("dist/TinyLuaPhysics.lua")
 
 local w = TLP2D.WorldObject.new()
 w:setGravity(0, -9.8)
@@ -92,13 +105,14 @@ print(box:isAwake(), box:getPosition())
 w:delete()
 ```
 
-## Adding a custom material
+### Custom material
 
 ```lua
+local TLP2D = dofile("dist/TinyLuaPhysics.lua")
 local Material = TLP2D.Material
 
 local clayID = Material.register(
-	"Clay",                           -- unique name (also usable in serialized snapshots)
+	"Clay",                           -- unique name (also used in serialized snapshots)
 	1.8,                              -- density > 0 (mass per unit area)
 	0.05,                             -- restitution in [0, 1]
 	0.6,                              -- static friction in [0, 1]
@@ -108,34 +122,41 @@ local clayID = Material.register(
 	0.1                               -- angular drag >= 0
 )
 
+local world = TLP2D.World.create()
+local ball = TLP2D.World.createDynamicBody(world)
 -- Assign by ID, name or material record.
-World.setBodyMaterial(world, ball, clayID) -- or "Clay"
+TLP2D.World.setBodyMaterial(world, ball, clayID) -- or "Clay"
+TLP2D.World.destroy(world)
 ```
 
-Custom materials must be registered before restoring a snapshot that references them, because snapshots store material names. You can also call `Material.setDefaultMaterial("Clay")` before creating bodies to make it the default material, and `World.setBodyMaterial(world, body, "Clay")` after creation. See [docs/API.md](docs/API.md) for the full material guide and built-in material properties.
+Custom materials must be registered before restoring a snapshot that references them, because snapshots store material names. You can also call `Material.setDefaultMaterial("Clay")` before creating bodies, or `World.setBodyMaterial(world, body, "Clay")` after creation. See the [API reference](docs/API.md) for the full material guide and built-in material properties.
 
-## Concepts at a glance
+## Core concepts
 
-- **Coordinates and units**: world units are arbitrary (meters, pixels, tiles — choose one convention); gravity is a world acceleration; rotations are in radians; positive rotation follows the standard math convention (+X towards +Y). Circle shapes store a radius; rectangles store full `width` and `height` centered on the body origin; polygons store convex local-space vertices and are normalized to counter-clockwise order.
-- **Bodies**: Static and Kinematic bodies behave as infinite mass. Kinematic bodies move by their prescribed velocity without gravity, drag or collision response. Dynamic bodies receive gravity, drag, collision impulses, boundary constraints and sleeping. New bodies have no shape until you assign one.
-- **Time stepping**: `World.tick(worldID, dt)` accumulates elapsed time and runs whole fixed steps (default 1/60 s, at most 8 per call), dropping excessive backlog. `World.step(worldID, dt)` advances directly and is useful for deterministic tests or your own loop. `subSteps` splits one advance into multiple physics steps; `iterations` controls solver iterations against cached contacts.
-- **Shapes and materials**: use `World.setBodyShapeCircle/Rectangle/Polygon` and `World.setBodyMaterial` on a body; keep references to the IDs returned by creation calls. Shapes and materials trigger mass/AABB/contact updates automatically.
+- **Coordinates and units**: world units are arbitrary (metres, pixels, tiles — just stay consistent); gravity is a world acceleration; rotations are in radians; positive rotation follows the standard math convention (+X towards +Y). Circles store a radius; rectangles store full `width` and `height` centred on the body origin; polygons store convex local-space vertices and are normalized to counter-clockwise order.
+- **Bodies**: Static and Kinematic bodies behave as infinite mass. Kinematic bodies move by their prescribed velocity without gravity, drag or collision response. Dynamic bodies receive gravity, drag, collision impulses, boundary constraints and sleeping. New bodies have no shape until one is assigned.
+- **Time stepping**: `World.tick(worldID, dt)` accumulates elapsed time and runs whole fixed steps (default 1/60 s, at most 8 per call), dropping excessive backlog. `World.step(worldID, dt)` advances directly for deterministic tests or your own loop. `subSteps` splits one advance into multiple physics steps; `iterations` controls solver iterations against cached contacts.
+- **Shapes and materials**: use `World.setBodyShapeCircle/Rectangle/Polygon` and `World.setBodyMaterial` on a body, and keep the IDs returned by creation calls. Shape and material changes automatically refresh mass, AABB and contacts.
 - **Sleeping**: dynamic bodies connected by active contacts form islands. Low-motion islands sleep after the configured time threshold and stop consuming solver/broadphase work; setters, collisions with moving bodies and kinematic motion wake them. Sleep is enabled by default.
-- **Serialization**: `World.serialize(worldID)` / `World.deserialize(worldID, buffer)` save and restore bodies, shape data, state and material names; world settings (gravity, timestep, solver, sleep, boundary, grid) are preserved by deserialization.
+- **Serialization**: `World.serialize(worldID)` / `World.deserialize(worldID, buffer)` save and restore bodies, shapes, state and material names; world settings (gravity, timestep, solver, sleep, boundary, grid) are preserved by deserialization.
 
 ## Documentation
 
-- [API Reference (English)](docs/API.md) · [API 参考（简体中文）](docs/API_ZhCn.md)
-- [Benchmark Results (English)](docs/BENCHMARKS.md) · [基准测试结果（简体中文）](docs/BENCHMARKS_ZhCn.md)
-- [Changelog (English)](docs/CHANGELOG.md) · [更新日志（简体中文）](docs/CHANGELOG_ZhCn.md)
-- [Chinese README](README_ZhCn.md)
+| English | 中文 |
+| --- | --- |
+| [README](README.md) | [README_ZhCn.md](README_ZhCn.md) |
+| [API Reference](docs/API.md) | [API 参考](docs/API_ZhCn.md) |
+| [Benchmark Results](docs/BENCHMARKS.md) | [基准测试结果](docs/BENCHMARKS_ZhCn.md) |
+| [Changelog](docs/CHANGELOG.md) | [更新日志](docs/CHANGELOG_ZhCn.md) |
+
+中文文档：[项目介绍](README_ZhCn.md) · [完整 API 参考](docs/API_ZhCn.md) · [基准测试结果](docs/BENCHMARKS_ZhCn.md) · [更新日志](docs/CHANGELOG_ZhCn.md)
 
 ## Compatibility and verification
 
 - Lua 5.1, 5.2, 5.3, 5.4, 5.5, LuaJIT 2.0/2.1 and the strict WOS/NecroDancer mod sandbox; environment detection is automatic and safe in restricted sandboxes.
-- Full LuaLS annotations (sumneko.lua 3.19.4 reports no diagnostics at Hint level on both built files).
-- Verified by a strict suite of 1160 tests across 8 runtime configurations (Lua 5.1–5.5, LuaJIT 2.0/2.1 and a strict WOS sandbox), plus a bytecode audit that enforces zero global writes and only sandbox-whitelisted global reads.
-- Written with performance in mind: cached transforms/masses, numeric contact-pair caches, warm-started persistent manifolds, sleep-aware broadphase queries, defensive getters and safe finalizers.
+- Verified by **2320 tests** across 16 runtime configurations (both the standard and minified builds on Lua 5.1–5.5, LuaJIT 2.0/2.1 and a strict WOS sandbox), plus a bytecode audit of both builds enforcing zero global writes and only sandbox-whitelisted global reads.
+- Full LuaLS annotations on the standard build (sumneko.lua 3.19.4 reports no diagnostics at Hint level).
+- Written for performance: cached transforms and masses, numeric contact-pair caches, warm-started persistent manifolds, sleep-aware broadphase queries, defensive getters and safe finalizers.
 
 ## Maintenance
 

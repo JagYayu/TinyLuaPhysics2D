@@ -1,47 +1,60 @@
+<div align="center">
+
+<img src="docs/Icon.png" width="128" alt="TinyLuaPhysics2D 图标" />
+
 # TinyLuaPhysics2D
 
-[English](README.md) | **简体中文**
+**轻量、零依赖、纯 Lua 实现的 2D 刚体物理引擎。**
 
-<img src="docs/Icon.png" width="120" alt="TinyLuaPhysics2D 图标" />
+[![Version](https://img.shields.io/badge/version-0.5.2-2563eb.svg)](docs/CHANGELOG_ZhCn.md)
+[![Lua](https://img.shields.io/badge/Lua-5.1%20%7C%205.2%20%7C%205.3%20%7C%205.4%20%7C%205.5%20%7C%20LuaJIT-2d79c7.svg)](#兼容性与验证)
+[![License](https://img.shields.io/badge/license-WTFPL-16a34a.svg)](LICENSE)
+[![Tests](https://img.shields.io/badge/tests-2320%20passing-22c55e.svg)](#兼容性与验证)
 
-TinyLuaPhysics2D 是一个零依赖、纯 Lua 实现的轻量级 2D 刚体物理引擎。它以单文件形式交付，适合需要紧凑、易于嵌入的物理核心的游戏与模拟项目，也可直接运行在 Crypt of the NecroDancer（WOS）模组的受限 Lua 沙箱中。
+[English](README.md) · **简体中文**
 
-当前版本：**0.5.1**。TinyLuaPhysics 最初由 JagYayu 创建并维护（v0.3）。后续版本由 JagYayu 以 TinyLuaPhysics2D 名称继续维护，AI 在其指导下协助完成实现、测试与文档工作。本项目在 WTFPL 许可证下发布。
+</div>
+
+---
+
+TinyLuaPhysics2D 以单个纯 Lua 文件交付，适合需要紧凑、易于嵌入的物理核心的游戏与模拟项目，也可以直接运行在 Crypt of the NecroDancer（WOS）模组的受限 Lua 沙箱中。当前版本：**0.5.2**，基于 [WTFPL](LICENSE) 许可证发布。
 
 ## 特点
 
-- **纯 Lua 单文件** —— 无原生模块、无外部依赖。支持 Lua 5.1、5.2、5.3、5.4、5.5、LuaJIT 2.0/2.1，以及 WOS 默认模组沙箱。
-- **刚体模拟** —— Static、Kinematic、Dynamic 三种刚体，支持圆形、矩形和凸多边形；质量和转动惯量由密度与面积自动计算。
-- **材质系统** —— 内置 8 种材质，并支持自定义材质：密度、恢复系数、静/动摩擦系数、摩擦力组合规则、线性/角阻尼。
+**模拟**
+- **刚体** —— 支持 Static、Kinematic、Dynamic 三种刚体，质量与转动惯量由形状和密度自动推导。
+- **形状** —— 圆形、矩形、凸多边形，以及具名的预定义多边形。
+- **材质** —— 内置 8 种材质，并支持自定义密度、恢复系数、静/动摩擦系数、摩擦力组合规则和线性/角阻尼。
 - **宽相** —— 内置 `SpatialHashMap`（世界默认宽相）和动态 `DynAABBTree`。
-- **碰撞检测** —— AABB、圆-圆、圆-凸多边形和 SAT 凸多边形检测；严格重叠语义（相切不算碰撞）；带持久 feature ID 的参考面/入射面裁剪流形。
-- **稳定的求解器** —— 持久接触流形、热启动、可配置迭代次数的顺序冲量速度求解器、带穿透容差/修正比例的位置求解器、恢复系数速度阈值、摩擦、子步和边界约束。
-- **时间步进** —— `World.tick` 提供固定时间步累加器（可配置步长与追赶上限）；`World.step` 用于确定性直接步进；支持世界重力加速度和旧版 `applyGravity` 速度增量接口。
-- **休眠系统** —— 基于岛屿的休眠、唤醒传播、速度阈值与可配置计时器；休眠刚体跳过求解与宽相，直到被唤醒。
-- **序列化** —— 默认使用安全、确定性的文本格式（永不执行代码），在 LuaJIT 2.1 / WOS 下可使用 `LJBuffer` 后端；材质按名称保存，反序列化前会完整校验，成功后原子替换世界刚体。
-- **面向对象 API** —— 可选的 `WorldObject` / `BodyObject` 包装器，在所有支持的运行时上都带有安全终结器。
-- **对开发者友好** —— 完整的 LuaLS 类型标注与公开 API 文档；注重确定性与低分配的热路径；面向对象与函数式 API 共用同一套引擎。
+
+**稳定性与性能**
+- **碰撞检测** —— AABB、圆-圆、圆-凸多边形和 SAT 凸多边形检测；严格重叠语义与稳定的参考面/入射面裁剪。
+- **稳定求解器** —— 带持久 feature ID 的接触流形、热启动、可配置的顺序冲量迭代次数、恢复系数阈值、摩擦、带穿透容差/修正比例的位置修正与子步。
+- **时间步进** —— `World.tick` 提供固定步长累加器与可配置的追赶上限；`World.step` 支持确定性直接步进；另有世界重力和边界约束。
+- **休眠** —— 基于岛屿的休眠与唤醒传播；休眠刚体会跳过宽相与求解器，直到被唤醒。
+
+**集成**
+- **序列化** —— 默认使用安全、确定性的文本格式（永不执行代码）；LuaJIT 2.1 / WOS 上可使用 `LJBuffer` 后端。材质按名称保存，快照在替换世界前会完整校验。
+- **两套 API** —— 函数式 `TLP2D.World` / `TLP2D.Body` 风格调用，以及可选的 `WorldObject` / `BodyObject` 包装器（带安全终结器）。
+- **沙箱安全** —— 自动检测运行环境；在 Lua 5.1–5.5、LuaJIT 2.0/2.1 与 WOS 默认 Mod 沙箱中零全局写入，仅读取沙箱白名单内的全局变量。
+- **注重性能** —— 缓存变换与质量、数字接触对缓存、感知休眠的宽相查询、防御性 getter 与完整的 LuaLS 类型标注。
 
 ## 文件说明
 
-| 文件 | 用途 |
-|---|---|
-| `TinyLuaPhysics.lua` | 单文件引擎（UTF-8，无 BOM）。通过 `require("TinyLuaPhysics")` 或 `dofile("TinyLuaPhysics.lua")` 加载。 |
-| `dist/TinyLuaPhysics2D.lua` | 同一引擎的 UTF-8 BOM + CRLF 版本，可直接作为 `TinyLuaPhysics2D.lua` 放入 NecroDancer/WOS 模组。 |
-| [docs/API_ZhCn.md](docs/API_ZhCn.md) | 完整 API 参考、模块详解与示例（中文）。 |
-| [docs/BENCHMARKS_ZhCn.md](docs/BENCHMARKS_ZhCn.md) | 基准测试方法与详细结果（中文）。 |
-| [docs/CHANGELOG_ZhCn.md](docs/CHANGELOG_ZhCn.md) | 版本更新日志（中文）。 |
-
-英文文档：[README.md](README.md)、[docs/API.md](docs/API.md)、[docs/BENCHMARKS.md](docs/BENCHMARKS.md)、[docs/CHANGELOG.md](docs/CHANGELOG.md)。
+| 路径 | 说明 |
+| --- | --- |
+| [`dist/TinyLuaPhysics.lua`](dist/TinyLuaPhysics.lua) | 标准单文件引擎（UTF-8、LF、无 BOM）。通过 `dofile("dist/TinyLuaPhysics.lua")` 加载，或把 `dist/?.lua` 加入 `package.path` 后使用 `require("TinyLuaPhysics")`。 |
+| [`dist/TinyLuaPhysicsMinified.lua`](dist/TinyLuaPhysicsMinified.lua) | 构建步骤使用 VS Code Lua Minify 插件（`luamin`）生成的压缩版本。 |
+| [`dist/TinyLuaPhysics2D.lua`](dist/TinyLuaPhysics2D.lua) | UTF-8 BOM + CRLF 版本，可直接作为 `TinyLuaPhysics2D.lua` 放入 NecroDancer/WOS 模组。 |
 
 ## 快速开始
 
 ```lua
-local TLP2D = require("TinyLuaPhysics")
+local TLP2D = dofile("dist/TinyLuaPhysics.lua")
 local World = TLP2D.World
 
 local world = World.create()
-World.setGravity(world, 0, -0.981)               -- 重力加速度，单位/秒^2
+World.setGravity(world, 0, -9.8)                 -- 重力加速度，单位/秒^2
 World.setIterations(world, 8)                    -- 速度求解迭代次数（推荐 8-12）
 World.setBoundary(world, -100, -100, 100, 100)   -- 可选：世界边界
 
@@ -67,10 +80,10 @@ print(TLP2D.version, x, y, vx, vy)
 World.destroy(world)
 ```
 
-面向对象写法：
+### 面向对象 API
 
 ```lua
-local TLP2D = require("TinyLuaPhysics")
+local TLP2D = dofile("dist/TinyLuaPhysics.lua")
 
 local w = TLP2D.WorldObject.new()
 w:setGravity(0, -9.8)
@@ -92,9 +105,10 @@ print(box:isAwake(), box:getPosition())
 w:delete()
 ```
 
-## 添加自定义材质
+### 自定义材质
 
 ```lua
+local TLP2D = dofile("dist/TinyLuaPhysics.lua")
 local Material = TLP2D.Material
 
 local clayID = Material.register(
@@ -108,13 +122,16 @@ local clayID = Material.register(
 	0.1                               -- 角阻尼 >= 0
 )
 
+local world = TLP2D.World.create()
+local ball = TLP2D.World.createDynamicBody(world)
 -- 可按 ID、名称或材质记录表指定。
-World.setBodyMaterial(world, ball, clayID) -- 或 "Clay"
+TLP2D.World.setBodyMaterial(world, ball, clayID) -- 或 "Clay"
+TLP2D.World.destroy(world)
 ```
 
-快照按材质名称保存，因此恢复包含自定义材质的世界之前必须先注册对应材质。也可以在创建刚体前调用 `Material.setDefaultMaterial("Clay")` 将其设为默认材质，创建后再用 `World.setBodyMaterial(world, body, "Clay")` 指定。完整材质说明和内置材质属性见 [docs/API_ZhCn.md](docs/API_ZhCn.md)。
+快照按材质名称保存，因此恢复包含自定义材质的世界之前必须先注册对应材质。也可以在创建刚体前调用 `Material.setDefaultMaterial("Clay")` 将其设为默认材质，创建后再用 `World.setBodyMaterial(world, body, "Clay")` 指定。完整材质说明和内置材质属性见 [API 参考](docs/API_ZhCn.md)。
 
-## 核心概念速览
+## 核心概念
 
 - **坐标与单位**：世界单位可自定义（米、像素、瓦片等，保持统一即可）；重力是世界加速度；旋转使用弧度；正旋转遵循标准数学约定（+X 朝 +Y 方向）。圆形保存半径；矩形保存以刚体原点为中心的完整 `width` 和 `height`；多边形保存刚体局部空间中的凸顶点，并会归一化为逆时针顺序。
 - **刚体类型**：Static 与 Kinematic 视为无限质量。Kinematic 按给定速度/角速度运动，不受重力、阻尼或碰撞响应影响。Dynamic 受重力、阻尼、碰撞冲量、边界约束与休眠影响。新建刚体默认没有碰撞形状，需要自行设置。
@@ -125,17 +142,21 @@ World.setBodyMaterial(world, ball, clayID) -- 或 "Clay"
 
 ## 文档
 
-- [API 参考（简体中文）](docs/API_ZhCn.md) · [API Reference (English)](docs/API.md)
-- [基准测试结果（简体中文）](docs/BENCHMARKS_ZhCn.md) · [Benchmark Results (English)](docs/BENCHMARKS.md)
-- [更新日志（简体中文）](docs/CHANGELOG_ZhCn.md) · [Changelog (English)](docs/CHANGELOG.md)
-- [English README](README.md)
+| 简体中文 | English |
+| --- | --- |
+| [README_ZhCn.md](README_ZhCn.md) | [README](README.md) |
+| [API 参考](docs/API_ZhCn.md) | [API Reference](docs/API.md) |
+| [基准测试结果](docs/BENCHMARKS_ZhCn.md) | [Benchmark Results](docs/BENCHMARKS.md) |
+| [更新日志](docs/CHANGELOG_ZhCn.md) | [Changelog](docs/CHANGELOG.md) |
+
+英文文档：[README](README.md) · [API Reference](docs/API.md) · [Benchmark Results](docs/BENCHMARKS.md) · [Changelog](docs/CHANGELOG.md)
 
 ## 兼容性与验证
 
 - 支持 Lua 5.1、5.2、5.3、5.4、5.5、LuaJIT 2.0/2.1 以及严格的 WOS/NecroDancer 模组沙箱；环境检测自动完成且在受限沙箱中安全。
-- 完整的 LuaLS 类型标注（sumneko.lua 3.19.4 在两个构建产物上以 Hint 级别检查均为 0 条诊断）。
-- 通过严格的 1160 项测试，覆盖 8 种运行时配置（Lua 5.1–5.5、LuaJIT 2.0/2.1 和严格 WOS 沙箱），并通过字节码审计确保零全局写入、全局读取全部位于沙箱白名单内。
-- 注重性能：缓存变换/质量、数字接触对缓存、热启动持久流形、感知休眠的宽相查询、防御性 getter 与安全终结器。
+- 通过 **2320 项测试**，覆盖 16 种运行时配置（标准版与压缩版分别运行在 Lua 5.1–5.5、LuaJIT 2.0/2.1 和严格 WOS 沙箱上），并对两个构建产物执行字节码审计，确保零全局写入、全局读取全部位于沙箱白名单内。
+- 标准版包含完整的 LuaLS 类型标注（sumneko.lua 3.19.4 在 Hint 级别检查下无任何诊断）。
+- 注重性能：缓存变换与质量、数字接触对缓存、热启动持久流形、感知休眠的宽相查询、防御性 getter 与安全终结器。
 
 ## 维护
 

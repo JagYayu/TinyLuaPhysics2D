@@ -1,9 +1,9 @@
 # TinyLuaPhysics2D Benchmark Results
 
-Version: **0.5.1**  
+Version: **0.5.2**  
 **English** | [简体中文](BENCHMARKS_ZhCn.md) · [README](../README.md)
 
-Benchmarks were generated on **2026-12-17T00:45:47+08:00** (Windows host, CPU **Intel Core i5-10400F**) by embedding Lua 5.1, 5.2, 5.3, 5.4, 5.5, LuaJIT 2.0 and LuaJIT 2.1 through Lupa 2.8. All timings are Lua `os.clock()` CPU time measured inside the Lupa process. Use these numbers to compare solver iteration counts, body counts and runtimes relative to each other on one machine — they are not absolute hardware scores. Deterministic simulation metrics (steps to sleep, drift, tilt, penetration depth, contact counts and serialized byte sizes) were measured in a separate deterministic run and are identical across runtimes unless explicitly noted below.
+Benchmarks were generated on **2026-12-17T02:25:09+08:00** (Windows host, CPU **Intel Core i5-10400F**) by embedding Lua 5.1, 5.2, 5.3, 5.4, 5.5, LuaJIT 2.0 and LuaJIT 2.1 through Lupa 2.8. All timings are Lua `os.clock()` CPU time measured inside the Lupa process. Use these numbers to compare solver iteration counts, body counts and runtimes relative to each other on one machine — they are not absolute hardware scores. Deterministic simulation metrics (steps to sleep, drift, tilt, penetration depth, contact counts and serialized byte sizes) were measured in a separate deterministic run and are identical across runtimes unless explicitly noted below.
 
 ## Summary
 
@@ -21,17 +21,17 @@ Benchmarks were generated on **2026-12-17T00:45:47+08:00** (Windows host, CPU **
 
 | Runtime | Serializer | 10-box 8-iter ms/step | Crowd settle step | Crowd active ms/step | Crowd resting ms/step | Crowd contacts | Serialize ms | Deserialize ms | Buffer bytes |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| lua51 | Default | 0.7033 | 480 | 9.8646 | 0.6500 | 341 | 13.500 | 24.100 | 48487 |
-| lua52 | Default | 0.7400 | 480 | 10.4417 | 0.6700 | 341 | 14.300 | 24.500 | 48487 |
-| lua53 | Default | 0.6933 | 480 | 9.1833 | 0.6400 | 341 | 15.000 | 23.600 | 48487 |
-| lua54 | Default | 0.5433 | 480 | 7.2354 | 0.4500 | 341 | 14.300 | 22.600 | 48487 |
-| lua55 | Default | 0.5267 | 480 | 7.5271 | 0.4533 | 341 | 12.400 | 21.500 | 48487 |
-| luajit20 | Default | 0.1833 | 660 | 3.3409 | 0.1233 | 360 | 7.400 | 9.900 | 48487 |
-| luajit21 | LJBuffer | 0.1100 | 480 | 2.3729 | 0.1733 | 341 | 0.300 | 1.500 | 58651 |
+| lua51 | Default | 0.7067 | 480 | 10.2104 | 0.6533 | 341 | 13.700 | 25.000 | 48487 |
+| lua52 | Default | 0.7467 | 480 | 11.0729 | 0.6667 | 341 | 14.400 | 25.500 | 48487 |
+| lua53 | Default | 0.7000 | 480 | 10.2625 | 0.6300 | 341 | 14.700 | 23.800 | 48487 |
+| lua54 | Default | 0.5200 | 480 | 7.9667 | 0.4767 | 341 | 15.200 | 24.500 | 48487 |
+| lua55 | Default | 0.5233 | 480 | 7.6438 | 0.4000 | 341 | 13.100 | 21.300 | 48487 |
+| luajit20 | Default | 0.1733 | 660 | 3.5621 | 0.1233 | 360 | 8.300 | 9.700 | 48487 |
+| luajit21 | LJBuffer | 0.1200 | 480 | 3.2188 | 0.2167 | 341 | 0.400 | 2.000 | 58651 |
 
-  LuaJIT 2.1 is the fastest runtime in these embedded runs (0.11 ms/step for the 10-box stack, 2.37 ms/step active in the crowd, 0.3 ms serialize / 1.5 ms deserialize with `LJBuffer`). Lua 5.4/5.5 and Lua 5.1–5.3 are in the 0.53–0.74 ms/step range for the 10-box stack. LuaJIT 2.0 runs with the `Default` serializer in this environment, and its crowd settles one chunk later (step 660, 360 contacts, max depth 0.01752) than all other runtimes (step 480, 341 contacts, max depth 0.01827). All 160 bodies are asleep at settlement and remain asleep after 300 additional steps, with resting crowd cost dropping to 0.12–0.67 ms/step.
+  LuaJIT 2.1 is the fastest runtime in these embedded runs (0.12 ms/step for the 10-box stack, 3.22 ms/step active in the crowd, 0.4 ms serialize / 2.0 ms deserialize with `LJBuffer`). Lua 5.4/5.5 and Lua 5.1–5.3 are in the 0.52–0.75 ms/step range for the 10-box stack. LuaJIT 2.0 runs with the `Default` serializer in this environment, and its crowd settles one chunk later (step 660, 360 contacts, max depth 0.01752) than all other runtimes (step 480, 341 contacts, max depth 0.01827). All 160 bodies are asleep at settlement and remain asleep after 300 additional steps, with resting crowd cost dropping to 0.12–0.67 ms/step.
 
-- **Serialization.** The 300-body snapshot is 48487 bytes in the deterministic `Default` text format on Lua 5.1–5.5 and LuaJIT 2.0. The LuaJIT 2.1 `LJBuffer` binary format is 58651 bytes; in this environment it is roughly 45× faster to serialize and 15× faster to deserialize than the Lua 5.4 `Default` backend. Binary buffers are runtime-specific and cannot be exchanged between backends.
+- **Serialization.** The 300-body snapshot is 48487 bytes in the deterministic `Default` text format on Lua 5.1–5.5 and LuaJIT 2.0. The LuaJIT 2.1 `LJBuffer` binary format is 58651 bytes; in this environment it is roughly 38× faster to serialize and 12× faster to deserialize than the Lua 5.4 `Default` backend. Binary buffers are runtime-specific and cannot be exchanged between backends.
 
 ## Methodology
 
@@ -44,7 +44,7 @@ Benchmarks were generated on **2026-12-17T00:45:47+08:00** (Windows host, CPU **
 
 ## Full results
 
-### Runtime `lua51` — TLP2D 0.5.1, serializer `Default`
+### Runtime `lua51` — TLP2D 0.5.2, serializer `Default`
 
 Stack stability — boxes in a stack on a static floor (friction enabled), gravity -10, sleeping enabled, 60 Hz `World.step`, 600-step cap. Times include the per-step sleep check.
 
@@ -54,189 +54,189 @@ Stack stability — boxes in a stack on a static floor (friction enabled), gravi
 | 2 | 4 | 33 | 4.00 | 0.00078 | 0.00010 | 0.00860 | 0 | yes |
 | 2 | 8 | 32 | 4.00 | 0.00032 | 0.00010 | 0.00860 | 0 | yes |
 | 2 | 12 | 32 | 5.00 | 0.00019 | 0.00010 | 0.00860 | 0 | yes |
-| 5 | 1 | >600 | 160.00 | 0.21495 | 0.00325 | 0.01208 | 5 | yes |
-| 5 | 4 | 46 | 12.00 | 0.01526 | 0.00094 | 0.01195 | 0 | yes |
+| 5 | 1 | >600 | 173.00 | 0.21495 | 0.00325 | 0.01208 | 5 | yes |
+| 5 | 4 | 46 | 15.00 | 0.01526 | 0.00094 | 0.01195 | 0 | yes |
+| 5 | 8 | 38 | 15.00 | 0.00793 | 0.00071 | 0.01183 | 0 | yes |
+| 5 | 12 | 39 | 18.00 | 0.01011 | 0.00069 | 0.01185 | 0 | yes |
+| 10 | 1 | >600 | 310.00 | 15.54933 | 5.32183 | 0.00814 | 3 | yes |
+| 10 | 4 | 274 | 175.00 | 0.28734 | 0.00752 | 0.01771 | 0 | yes |
+| 10 | 8 | 276 | 198.00 | 0.09127 | 0.00598 | 0.01754 | 0 | yes |
+| 10 | 12 | 403 | 326.00 | 0.09822 | 0.00594 | 0.01714 | 0 | yes |
+
+Stack throughput — same stack, sleeping disabled, 302 steps per measurement (including 2 warm-up steps), 60 Hz `World.step`.
+
+| Boxes | Solver iters | ms/step | Final drift | Final tilt (rad) | Final max depth | Contacts | Finite |
+|---:|---:|---:|---:|---:|---:|---:|:---:|
+| 2 | 1 | 0.0967 | 0.00170 | 0.00010 | 0.00860 | 2 | yes |
+| 2 | 4 | 0.1067 | 0.00056 | 0.00010 | 0.00860 | 2 | yes |
+| 2 | 8 | 0.1367 | 0.00024 | 0.00010 | 0.00860 | 2 | yes |
+| 2 | 12 | 0.1367 | 0.00016 | 0.00010 | 0.00860 | 2 | yes |
+| 5 | 1 | 0.2533 | 0.15944 | 0.00204 | 0.01219 | 5 | yes |
+| 5 | 4 | 0.3000 | 0.00891 | 0.00049 | 0.01182 | 5 | yes |
+| 5 | 8 | 0.3400 | 0.00725 | 0.00034 | 0.01185 | 5 | yes |
+| 5 | 12 | 0.3700 | 0.00887 | 0.00034 | 0.01185 | 5 | yes |
+| 10 | 1 | 0.5433 | 2.98601 | 0.10101 | 0.02651 | 10 | yes |
+| 10 | 4 | 0.6200 | 0.24438 | 0.00508 | 0.01739 | 10 | yes |
+| 10 | 8 | 0.7067 | 0.02337 | 0.00374 | 0.01740 | 10 | yes |
+| 10 | 12 | 0.9700 | 0.08117 | 0.00553 | 0.01729 | 10 | yes |
+
+Crowd — 120 circles (r=0.4) + 40 boxes (0.8×0.8) using the built-in `Wood` material, falling onto a static floor inside a bounded 40×40 world, grid size 2, default solver iterations (8), sleeping enabled, 60 Hz `World.step`. Active time is measured in 60-step chunks until all bodies sleep (1800-step cap).
+
+| Bodies | Steps to all asleep | Active CPU ms | Active ms/step | Awake at settlement | Contacts | Max depth | Max final speed | Next 300 steps ms/step | Awake after 300 more | Finite |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|:---:|
+| 160 | 480 | 4901.00 | 10.2104 | 0 | 341 | 0.01827 | 0.00000 | 0.6533 | 0 | yes |
+
+Serialization — 300 mixed bodies (circles, rectangles, triangles), 10 rounds through `World.serialize` / `World.deserialize` (validation, spatial-hash rebuild and contact reset are included in deserialize).
+
+| Serializer | Bodies restored | Buffer bytes | Serialize ms | Deserialize ms |
+|:---|---:|---:|---:|---:|
+| Default | 300 | 48487 | 13.700 | 25.000 |
+
+### Runtime `lua52` — TLP2D 0.5.2, serializer `Default`
+
+Stack stability — boxes in a stack on a static floor (friction enabled), gravity -10, sleeping enabled, 60 Hz `World.step`, 600-step cap. Times include the per-step sleep check.
+
+| Boxes | Solver iters | Steps to sleep | CPU ms | Peak drift | Peak tilt (rad) | Final max depth | Awake at end | Finite |
+|---:|---:|---:|---:|---:|---:|---:|---:|:---:|
+| 2 | 1 | 38 | 5.00 | 0.00348 | 0.00014 | 0.00867 | 0 | yes |
+| 2 | 4 | 33 | 5.00 | 0.00078 | 0.00010 | 0.00860 | 0 | yes |
+| 2 | 8 | 32 | 7.00 | 0.00032 | 0.00010 | 0.00860 | 0 | yes |
+| 2 | 12 | 32 | 6.00 | 0.00019 | 0.00010 | 0.00860 | 0 | yes |
+| 5 | 1 | >600 | 181.00 | 0.21495 | 0.00325 | 0.01208 | 5 | yes |
+| 5 | 4 | 46 | 22.00 | 0.01526 | 0.00094 | 0.01195 | 0 | yes |
+| 5 | 8 | 38 | 21.00 | 0.00793 | 0.00071 | 0.01183 | 0 | yes |
+| 5 | 12 | 39 | 16.00 | 0.01011 | 0.00069 | 0.01185 | 0 | yes |
+| 10 | 1 | >600 | 330.00 | 15.54933 | 5.32183 | 0.00814 | 3 | yes |
+| 10 | 4 | 274 | 178.00 | 0.28734 | 0.00752 | 0.01771 | 0 | yes |
+| 10 | 8 | 276 | 207.00 | 0.09127 | 0.00598 | 0.01754 | 0 | yes |
+| 10 | 12 | 403 | 343.00 | 0.09822 | 0.00594 | 0.01714 | 0 | yes |
+
+Stack throughput — same stack, sleeping disabled, 302 steps per measurement (including 2 warm-up steps), 60 Hz `World.step`.
+
+| Boxes | Solver iters | ms/step | Final drift | Final tilt (rad) | Final max depth | Contacts | Finite |
+|---:|---:|---:|---:|---:|---:|---:|:---:|
+| 2 | 1 | 0.1000 | 0.00170 | 0.00010 | 0.00860 | 2 | yes |
+| 2 | 4 | 0.1133 | 0.00056 | 0.00010 | 0.00860 | 2 | yes |
+| 2 | 8 | 0.1300 | 0.00024 | 0.00010 | 0.00860 | 2 | yes |
+| 2 | 12 | 0.1467 | 0.00016 | 0.00010 | 0.00860 | 2 | yes |
+| 5 | 1 | 0.2567 | 0.15944 | 0.00204 | 0.01219 | 5 | yes |
+| 5 | 4 | 0.3067 | 0.00891 | 0.00049 | 0.01182 | 5 | yes |
+| 5 | 8 | 0.3467 | 0.00725 | 0.00034 | 0.01185 | 5 | yes |
+| 5 | 12 | 0.4033 | 0.00887 | 0.00034 | 0.01185 | 5 | yes |
+| 10 | 1 | 0.5833 | 2.98601 | 0.10101 | 0.02651 | 10 | yes |
+| 10 | 4 | 0.6533 | 0.24438 | 0.00508 | 0.01739 | 10 | yes |
+| 10 | 8 | 0.7467 | 0.02337 | 0.00374 | 0.01740 | 10 | yes |
+| 10 | 12 | 0.8600 | 0.08117 | 0.00553 | 0.01729 | 10 | yes |
+
+Crowd — 120 circles (r=0.4) + 40 boxes (0.8×0.8) using the built-in `Wood` material, falling onto a static floor inside a bounded 40×40 world, grid size 2, default solver iterations (8), sleeping enabled, 60 Hz `World.step`. Active time is measured in 60-step chunks until all bodies sleep (1800-step cap).
+
+| Bodies | Steps to all asleep | Active CPU ms | Active ms/step | Awake at settlement | Contacts | Max depth | Max final speed | Next 300 steps ms/step | Awake after 300 more | Finite |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|:---:|
+| 160 | 480 | 5315.00 | 11.0729 | 0 | 341 | 0.01827 | 0.00000 | 0.6667 | 0 | yes |
+
+Serialization — 300 mixed bodies (circles, rectangles, triangles), 10 rounds through `World.serialize` / `World.deserialize` (validation, spatial-hash rebuild and contact reset are included in deserialize).
+
+| Serializer | Bodies restored | Buffer bytes | Serialize ms | Deserialize ms |
+|:---|---:|---:|---:|---:|
+| Default | 300 | 48487 | 14.400 | 25.500 |
+
+### Runtime `lua53` — TLP2D 0.5.2, serializer `Default`
+
+Stack stability — boxes in a stack on a static floor (friction enabled), gravity -10, sleeping enabled, 60 Hz `World.step`, 600-step cap. Times include the per-step sleep check.
+
+| Boxes | Solver iters | Steps to sleep | CPU ms | Peak drift | Peak tilt (rad) | Final max depth | Awake at end | Finite |
+|---:|---:|---:|---:|---:|---:|---:|---:|:---:|
+| 2 | 1 | 38 | 6.00 | 0.00348 | 0.00014 | 0.00867 | 0 | yes |
+| 2 | 4 | 33 | 6.00 | 0.00078 | 0.00010 | 0.00860 | 0 | yes |
+| 2 | 8 | 32 | 4.00 | 0.00032 | 0.00010 | 0.00860 | 0 | yes |
+| 2 | 12 | 32 | 7.00 | 0.00019 | 0.00010 | 0.00860 | 0 | yes |
+| 5 | 1 | >600 | 170.00 | 0.21495 | 0.00325 | 0.01208 | 5 | yes |
+| 5 | 4 | 46 | 13.00 | 0.01526 | 0.00094 | 0.01195 | 0 | yes |
 | 5 | 8 | 38 | 13.00 | 0.00793 | 0.00071 | 0.01183 | 0 | yes |
-| 5 | 12 | 39 | 17.00 | 0.01011 | 0.00069 | 0.01185 | 0 | yes |
-| 10 | 1 | >600 | 280.00 | 15.54933 | 5.32183 | 0.00814 | 3 | yes |
-| 10 | 4 | 274 | 185.00 | 0.28734 | 0.00752 | 0.01771 | 0 | yes |
-| 10 | 8 | 276 | 241.00 | 0.09127 | 0.00598 | 0.01754 | 0 | yes |
-| 10 | 12 | 403 | 346.00 | 0.09822 | 0.00594 | 0.01714 | 0 | yes |
+| 5 | 12 | 39 | 15.00 | 0.01011 | 0.00069 | 0.01185 | 0 | yes |
+| 10 | 1 | >600 | 273.00 | 15.54933 | 5.32183 | 0.00814 | 3 | yes |
+| 10 | 4 | 274 | 171.00 | 0.28734 | 0.00752 | 0.01771 | 0 | yes |
+| 10 | 8 | 276 | 208.00 | 0.09127 | 0.00598 | 0.01754 | 0 | yes |
+| 10 | 12 | 403 | 326.00 | 0.09822 | 0.00594 | 0.01714 | 0 | yes |
 
 Stack throughput — same stack, sleeping disabled, 302 steps per measurement (including 2 warm-up steps), 60 Hz `World.step`.
 
 | Boxes | Solver iters | ms/step | Final drift | Final tilt (rad) | Final max depth | Contacts | Finite |
 |---:|---:|---:|---:|---:|---:|---:|:---:|
 | 2 | 1 | 0.0933 | 0.00170 | 0.00010 | 0.00860 | 2 | yes |
-| 2 | 4 | 0.1033 | 0.00056 | 0.00010 | 0.00860 | 2 | yes |
-| 2 | 8 | 0.1200 | 0.00024 | 0.00010 | 0.00860 | 2 | yes |
-| 2 | 12 | 0.1400 | 0.00016 | 0.00010 | 0.00860 | 2 | yes |
-| 5 | 1 | 0.2433 | 0.15944 | 0.00204 | 0.01219 | 5 | yes |
-| 5 | 4 | 0.2800 | 0.00891 | 0.00049 | 0.01182 | 5 | yes |
-| 5 | 8 | 0.3233 | 0.00725 | 0.00034 | 0.01185 | 5 | yes |
-| 5 | 12 | 0.3700 | 0.00887 | 0.00034 | 0.01185 | 5 | yes |
-| 10 | 1 | 0.5533 | 2.98601 | 0.10101 | 0.02651 | 10 | yes |
-| 10 | 4 | 0.6167 | 0.24438 | 0.00508 | 0.01739 | 10 | yes |
-| 10 | 8 | 0.7033 | 0.02337 | 0.00374 | 0.01740 | 10 | yes |
-| 10 | 12 | 0.8200 | 0.08117 | 0.00553 | 0.01729 | 10 | yes |
-
-Crowd — 120 circles (r=0.4) + 40 boxes (0.8×0.8) using the built-in `Wood` material, falling onto a static floor inside a bounded 40×40 world, grid size 2, default solver iterations (8), sleeping enabled, 60 Hz `World.step`. Active time is measured in 60-step chunks until all bodies sleep (1800-step cap).
-
-| Bodies | Steps to all asleep | Active CPU ms | Active ms/step | Awake at settlement | Contacts | Max depth | Max final speed | Next 300 steps ms/step | Awake after 300 more | Finite |
-|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|:---:|
-| 160 | 480 | 4735.00 | 9.8646 | 0 | 341 | 0.01827 | 0.00000 | 0.6500 | 0 | yes |
-
-Serialization — 300 mixed bodies (circles, rectangles, triangles), 10 rounds through `World.serialize` / `World.deserialize` (validation, spatial-hash rebuild and contact reset are included in deserialize).
-
-| Serializer | Bodies restored | Buffer bytes | Serialize ms | Deserialize ms |
-|:---|---:|---:|---:|---:|
-| Default | 300 | 48487 | 13.500 | 24.100 |
-
-### Runtime `lua52` — TLP2D 0.5.1, serializer `Default`
-
-Stack stability — boxes in a stack on a static floor (friction enabled), gravity -10, sleeping enabled, 60 Hz `World.step`, 600-step cap. Times include the per-step sleep check.
-
-| Boxes | Solver iters | Steps to sleep | CPU ms | Peak drift | Peak tilt (rad) | Final max depth | Awake at end | Finite |
-|---:|---:|---:|---:|---:|---:|---:|---:|:---:|
-| 2 | 1 | 38 | 4.00 | 0.00348 | 0.00014 | 0.00867 | 0 | yes |
-| 2 | 4 | 33 | 4.00 | 0.00078 | 0.00010 | 0.00860 | 0 | yes |
-| 2 | 8 | 32 | 4.00 | 0.00032 | 0.00010 | 0.00860 | 0 | yes |
-| 2 | 12 | 32 | 6.00 | 0.00019 | 0.00010 | 0.00860 | 0 | yes |
-| 5 | 1 | >600 | 185.00 | 0.21495 | 0.00325 | 0.01208 | 5 | yes |
-| 5 | 4 | 46 | 13.00 | 0.01526 | 0.00094 | 0.01195 | 0 | yes |
-| 5 | 8 | 38 | 14.00 | 0.00793 | 0.00071 | 0.01183 | 0 | yes |
-| 5 | 12 | 39 | 15.00 | 0.01011 | 0.00069 | 0.01185 | 0 | yes |
-| 10 | 1 | >600 | 303.00 | 15.54933 | 5.32183 | 0.00814 | 3 | yes |
-| 10 | 4 | 274 | 188.00 | 0.28734 | 0.00752 | 0.01771 | 0 | yes |
-| 10 | 8 | 276 | 224.00 | 0.09127 | 0.00598 | 0.01754 | 0 | yes |
-| 10 | 12 | 403 | 347.00 | 0.09822 | 0.00594 | 0.01714 | 0 | yes |
-
-Stack throughput — same stack, sleeping disabled, 302 steps per measurement (including 2 warm-up steps), 60 Hz `World.step`.
-
-| Boxes | Solver iters | ms/step | Final drift | Final tilt (rad) | Final max depth | Contacts | Finite |
-|---:|---:|---:|---:|---:|---:|---:|:---:|
-| 2 | 1 | 0.0967 | 0.00170 | 0.00010 | 0.00860 | 2 | yes |
-| 2 | 4 | 0.1100 | 0.00056 | 0.00010 | 0.00860 | 2 | yes |
-| 2 | 8 | 0.1300 | 0.00024 | 0.00010 | 0.00860 | 2 | yes |
-| 2 | 12 | 0.1467 | 0.00016 | 0.00010 | 0.00860 | 2 | yes |
-| 5 | 1 | 0.2767 | 0.15944 | 0.00204 | 0.01219 | 5 | yes |
-| 5 | 4 | 0.3133 | 0.00891 | 0.00049 | 0.01182 | 5 | yes |
-| 5 | 8 | 0.3433 | 0.00725 | 0.00034 | 0.01185 | 5 | yes |
-| 5 | 12 | 0.4500 | 0.00887 | 0.00034 | 0.01185 | 5 | yes |
-| 10 | 1 | 0.5967 | 2.98601 | 0.10101 | 0.02651 | 10 | yes |
-| 10 | 4 | 0.6767 | 0.24438 | 0.00508 | 0.01739 | 10 | yes |
-| 10 | 8 | 0.7400 | 0.02337 | 0.00374 | 0.01740 | 10 | yes |
-| 10 | 12 | 0.9000 | 0.08117 | 0.00553 | 0.01729 | 10 | yes |
-
-Crowd — 120 circles (r=0.4) + 40 boxes (0.8×0.8) using the built-in `Wood` material, falling onto a static floor inside a bounded 40×40 world, grid size 2, default solver iterations (8), sleeping enabled, 60 Hz `World.step`. Active time is measured in 60-step chunks until all bodies sleep (1800-step cap).
-
-| Bodies | Steps to all asleep | Active CPU ms | Active ms/step | Awake at settlement | Contacts | Max depth | Max final speed | Next 300 steps ms/step | Awake after 300 more | Finite |
-|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|:---:|
-| 160 | 480 | 5012.00 | 10.4417 | 0 | 341 | 0.01827 | 0.00000 | 0.6700 | 0 | yes |
-
-Serialization — 300 mixed bodies (circles, rectangles, triangles), 10 rounds through `World.serialize` / `World.deserialize` (validation, spatial-hash rebuild and contact reset are included in deserialize).
-
-| Serializer | Bodies restored | Buffer bytes | Serialize ms | Deserialize ms |
-|:---|---:|---:|---:|---:|
-| Default | 300 | 48487 | 14.300 | 24.500 |
-
-### Runtime `lua53` — TLP2D 0.5.1, serializer `Default`
-
-Stack stability — boxes in a stack on a static floor (friction enabled), gravity -10, sleeping enabled, 60 Hz `World.step`, 600-step cap. Times include the per-step sleep check.
-
-| Boxes | Solver iters | Steps to sleep | CPU ms | Peak drift | Peak tilt (rad) | Final max depth | Awake at end | Finite |
-|---:|---:|---:|---:|---:|---:|---:|---:|:---:|
-| 2 | 1 | 38 | 3.00 | 0.00348 | 0.00014 | 0.00867 | 0 | yes |
-| 2 | 4 | 33 | 4.00 | 0.00078 | 0.00010 | 0.00860 | 0 | yes |
-| 2 | 8 | 32 | 4.00 | 0.00032 | 0.00010 | 0.00860 | 0 | yes |
-| 2 | 12 | 32 | 4.00 | 0.00019 | 0.00010 | 0.00860 | 0 | yes |
-| 5 | 1 | >600 | 159.00 | 0.21495 | 0.00325 | 0.01208 | 5 | yes |
-| 5 | 4 | 46 | 13.00 | 0.01526 | 0.00094 | 0.01195 | 0 | yes |
-| 5 | 8 | 38 | 12.00 | 0.00793 | 0.00071 | 0.01183 | 0 | yes |
-| 5 | 12 | 39 | 14.00 | 0.01011 | 0.00069 | 0.01185 | 0 | yes |
-| 10 | 1 | >600 | 271.00 | 15.54933 | 5.32183 | 0.00814 | 3 | yes |
-| 10 | 4 | 274 | 166.00 | 0.28734 | 0.00752 | 0.01771 | 0 | yes |
-| 10 | 8 | 276 | 199.00 | 0.09127 | 0.00598 | 0.01754 | 0 | yes |
-| 10 | 12 | 403 | 329.00 | 0.09822 | 0.00594 | 0.01714 | 0 | yes |
-
-Stack throughput — same stack, sleeping disabled, 302 steps per measurement (including 2 warm-up steps), 60 Hz `World.step`.
-
-| Boxes | Solver iters | ms/step | Final drift | Final tilt (rad) | Final max depth | Contacts | Finite |
-|---:|---:|---:|---:|---:|---:|---:|:---:|
-| 2 | 1 | 0.0967 | 0.00170 | 0.00010 | 0.00860 | 2 | yes |
 | 2 | 4 | 0.1133 | 0.00056 | 0.00010 | 0.00860 | 2 | yes |
-| 2 | 8 | 0.1233 | 0.00024 | 0.00010 | 0.00860 | 2 | yes |
-| 2 | 12 | 0.1433 | 0.00016 | 0.00010 | 0.00860 | 2 | yes |
-| 5 | 1 | 0.2400 | 0.15944 | 0.00204 | 0.01219 | 5 | yes |
-| 5 | 4 | 0.2700 | 0.00891 | 0.00049 | 0.01182 | 5 | yes |
-| 5 | 8 | 0.3200 | 0.00725 | 0.00034 | 0.01185 | 5 | yes |
-| 5 | 12 | 0.3633 | 0.00887 | 0.00034 | 0.01185 | 5 | yes |
-| 10 | 1 | 0.5167 | 2.98601 | 0.10101 | 0.02651 | 10 | yes |
-| 10 | 4 | 0.5967 | 0.24438 | 0.00508 | 0.01739 | 10 | yes |
-| 10 | 8 | 0.6933 | 0.02337 | 0.00374 | 0.01740 | 10 | yes |
-| 10 | 12 | 0.7767 | 0.08117 | 0.00553 | 0.01729 | 10 | yes |
+| 2 | 8 | 0.1267 | 0.00024 | 0.00010 | 0.00860 | 2 | yes |
+| 2 | 12 | 0.1467 | 0.00016 | 0.00010 | 0.00860 | 2 | yes |
+| 5 | 1 | 0.2433 | 0.15944 | 0.00204 | 0.01219 | 5 | yes |
+| 5 | 4 | 0.2867 | 0.00891 | 0.00049 | 0.01182 | 5 | yes |
+| 5 | 8 | 0.3400 | 0.00725 | 0.00034 | 0.01185 | 5 | yes |
+| 5 | 12 | 0.3833 | 0.00887 | 0.00034 | 0.01185 | 5 | yes |
+| 10 | 1 | 0.5900 | 2.98601 | 0.10101 | 0.02651 | 10 | yes |
+| 10 | 4 | 0.6167 | 0.24438 | 0.00508 | 0.01739 | 10 | yes |
+| 10 | 8 | 0.7000 | 0.02337 | 0.00374 | 0.01740 | 10 | yes |
+| 10 | 12 | 0.8100 | 0.08117 | 0.00553 | 0.01729 | 10 | yes |
 
 Crowd — 120 circles (r=0.4) + 40 boxes (0.8×0.8) using the built-in `Wood` material, falling onto a static floor inside a bounded 40×40 world, grid size 2, default solver iterations (8), sleeping enabled, 60 Hz `World.step`. Active time is measured in 60-step chunks until all bodies sleep (1800-step cap).
 
 | Bodies | Steps to all asleep | Active CPU ms | Active ms/step | Awake at settlement | Contacts | Max depth | Max final speed | Next 300 steps ms/step | Awake after 300 more | Finite |
 |---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|:---:|
-| 160 | 480 | 4408.00 | 9.1833 | 0 | 341 | 0.01827 | 0.00000 | 0.6400 | 0 | yes |
+| 160 | 480 | 4926.00 | 10.2625 | 0 | 341 | 0.01827 | 0.00000 | 0.6300 | 0 | yes |
 
 Serialization — 300 mixed bodies (circles, rectangles, triangles), 10 rounds through `World.serialize` / `World.deserialize` (validation, spatial-hash rebuild and contact reset are included in deserialize).
 
 | Serializer | Bodies restored | Buffer bytes | Serialize ms | Deserialize ms |
 |:---|---:|---:|---:|---:|
-| Default | 300 | 48487 | 15.000 | 23.600 |
+| Default | 300 | 48487 | 14.700 | 23.800 |
 
-### Runtime `lua54` — TLP2D 0.5.1, serializer `Default`
+### Runtime `lua54` — TLP2D 0.5.2, serializer `Default`
 
 Stack stability — boxes in a stack on a static floor (friction enabled), gravity -10, sleeping enabled, 60 Hz `World.step`, 600-step cap. Times include the per-step sleep check.
 
 | Boxes | Solver iters | Steps to sleep | CPU ms | Peak drift | Peak tilt (rad) | Final max depth | Awake at end | Finite |
 |---:|---:|---:|---:|---:|---:|---:|---:|:---:|
 | 2 | 1 | 38 | 3.00 | 0.00348 | 0.00014 | 0.00867 | 0 | yes |
-| 2 | 4 | 33 | 2.00 | 0.00078 | 0.00010 | 0.00860 | 0 | yes |
+| 2 | 4 | 33 | 4.00 | 0.00078 | 0.00010 | 0.00860 | 0 | yes |
 | 2 | 8 | 32 | 3.00 | 0.00032 | 0.00010 | 0.00860 | 0 | yes |
 | 2 | 12 | 32 | 3.00 | 0.00019 | 0.00010 | 0.00860 | 0 | yes |
-| 5 | 1 | >600 | 118.00 | 0.21495 | 0.00325 | 0.01208 | 5 | yes |
-| 5 | 4 | 46 | 9.00 | 0.01526 | 0.00094 | 0.01195 | 0 | yes |
-| 5 | 8 | 38 | 8.00 | 0.00793 | 0.00071 | 0.01183 | 0 | yes |
-| 5 | 12 | 39 | 10.00 | 0.01011 | 0.00069 | 0.01185 | 0 | yes |
-| 10 | 1 | >600 | 219.00 | 15.54933 | 5.32183 | 0.00814 | 3 | yes |
-| 10 | 4 | 274 | 128.00 | 0.28734 | 0.00752 | 0.01771 | 0 | yes |
-| 10 | 8 | 276 | 143.00 | 0.09127 | 0.00598 | 0.01754 | 0 | yes |
-| 10 | 12 | 403 | 228.00 | 0.09822 | 0.00594 | 0.01714 | 0 | yes |
+| 5 | 1 | >600 | 121.00 | 0.21495 | 0.00325 | 0.01208 | 5 | yes |
+| 5 | 4 | 46 | 10.00 | 0.01526 | 0.00094 | 0.01195 | 0 | yes |
+| 5 | 8 | 38 | 10.00 | 0.00793 | 0.00071 | 0.01183 | 0 | yes |
+| 5 | 12 | 39 | 11.00 | 0.01011 | 0.00069 | 0.01185 | 0 | yes |
+| 10 | 1 | >600 | 234.00 | 15.54933 | 5.32183 | 0.00814 | 3 | yes |
+| 10 | 4 | 274 | 178.00 | 0.28734 | 0.00752 | 0.01771 | 0 | yes |
+| 10 | 8 | 276 | 179.00 | 0.09127 | 0.00598 | 0.01754 | 0 | yes |
+| 10 | 12 | 403 | 241.00 | 0.09822 | 0.00594 | 0.01714 | 0 | yes |
 
 Stack throughput — same stack, sleeping disabled, 302 steps per measurement (including 2 warm-up steps), 60 Hz `World.step`.
 
 | Boxes | Solver iters | ms/step | Final drift | Final tilt (rad) | Final max depth | Contacts | Finite |
 |---:|---:|---:|---:|---:|---:|---:|:---:|
-| 2 | 1 | 0.0733 | 0.00170 | 0.00010 | 0.00860 | 2 | yes |
+| 2 | 1 | 0.0900 | 0.00170 | 0.00010 | 0.00860 | 2 | yes |
 | 2 | 4 | 0.0833 | 0.00056 | 0.00010 | 0.00860 | 2 | yes |
-| 2 | 8 | 0.0900 | 0.00024 | 0.00010 | 0.00860 | 2 | yes |
+| 2 | 8 | 0.0933 | 0.00024 | 0.00010 | 0.00860 | 2 | yes |
 | 2 | 12 | 0.1000 | 0.00016 | 0.00010 | 0.00860 | 2 | yes |
-| 5 | 1 | 0.1900 | 0.15944 | 0.00204 | 0.01219 | 5 | yes |
-| 5 | 4 | 0.2067 | 0.00891 | 0.00049 | 0.01182 | 5 | yes |
-| 5 | 8 | 0.2333 | 0.00725 | 0.00034 | 0.01185 | 5 | yes |
-| 5 | 12 | 0.2600 | 0.00887 | 0.00034 | 0.01185 | 5 | yes |
-| 10 | 1 | 0.4200 | 2.98601 | 0.10101 | 0.02651 | 10 | yes |
-| 10 | 4 | 0.4633 | 0.24438 | 0.00508 | 0.01739 | 10 | yes |
-| 10 | 8 | 0.5433 | 0.02337 | 0.00374 | 0.01740 | 10 | yes |
-| 10 | 12 | 0.5933 | 0.08117 | 0.00553 | 0.01729 | 10 | yes |
+| 5 | 1 | 0.1967 | 0.15944 | 0.00204 | 0.01219 | 5 | yes |
+| 5 | 4 | 0.2200 | 0.00891 | 0.00049 | 0.01182 | 5 | yes |
+| 5 | 8 | 0.2367 | 0.00725 | 0.00034 | 0.01185 | 5 | yes |
+| 5 | 12 | 0.2633 | 0.00887 | 0.00034 | 0.01185 | 5 | yes |
+| 10 | 1 | 0.4133 | 2.98601 | 0.10101 | 0.02651 | 10 | yes |
+| 10 | 4 | 0.4667 | 0.24438 | 0.00508 | 0.01739 | 10 | yes |
+| 10 | 8 | 0.5200 | 0.02337 | 0.00374 | 0.01740 | 10 | yes |
+| 10 | 12 | 0.5700 | 0.08117 | 0.00553 | 0.01729 | 10 | yes |
 
 Crowd — 120 circles (r=0.4) + 40 boxes (0.8×0.8) using the built-in `Wood` material, falling onto a static floor inside a bounded 40×40 world, grid size 2, default solver iterations (8), sleeping enabled, 60 Hz `World.step`. Active time is measured in 60-step chunks until all bodies sleep (1800-step cap).
 
 | Bodies | Steps to all asleep | Active CPU ms | Active ms/step | Awake at settlement | Contacts | Max depth | Max final speed | Next 300 steps ms/step | Awake after 300 more | Finite |
 |---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|:---:|
-| 160 | 480 | 3473.00 | 7.2354 | 0 | 341 | 0.01827 | 0.00000 | 0.4500 | 0 | yes |
+| 160 | 480 | 3824.00 | 7.9667 | 0 | 341 | 0.01827 | 0.00000 | 0.4767 | 0 | yes |
 
 Serialization — 300 mixed bodies (circles, rectangles, triangles), 10 rounds through `World.serialize` / `World.deserialize` (validation, spatial-hash rebuild and contact reset are included in deserialize).
 
 | Serializer | Bodies restored | Buffer bytes | Serialize ms | Deserialize ms |
 |:---|---:|---:|---:|---:|
-| Default | 300 | 48487 | 14.300 | 22.600 |
+| Default | 300 | 48487 | 15.200 | 24.500 |
 
-### Runtime `lua55` — TLP2D 0.5.1, serializer `Default`
+### Runtime `lua55` — TLP2D 0.5.2, serializer `Default`
 
 Stack stability — boxes in a stack on a static floor (friction enabled), gravity -10, sleeping enabled, 60 Hz `World.step`, 600-step cap. Times include the per-step sleep check.
 
@@ -244,112 +244,112 @@ Stack stability — boxes in a stack on a static floor (friction enabled), gravi
 |---:|---:|---:|---:|---:|---:|---:|---:|:---:|
 | 2 | 1 | 38 | 3.00 | 0.00348 | 0.00014 | 0.00867 | 0 | yes |
 | 2 | 4 | 33 | 3.00 | 0.00078 | 0.00010 | 0.00860 | 0 | yes |
-| 2 | 8 | 32 | 3.00 | 0.00032 | 0.00010 | 0.00860 | 0 | yes |
-| 2 | 12 | 32 | 3.00 | 0.00019 | 0.00010 | 0.00860 | 0 | yes |
-| 5 | 1 | >600 | 119.00 | 0.21495 | 0.00325 | 0.01208 | 5 | yes |
-| 5 | 4 | 46 | 10.00 | 0.01526 | 0.00094 | 0.01195 | 0 | yes |
+| 2 | 8 | 32 | 4.00 | 0.00032 | 0.00010 | 0.00860 | 0 | yes |
+| 2 | 12 | 32 | 4.00 | 0.00019 | 0.00010 | 0.00860 | 0 | yes |
+| 5 | 1 | >600 | 130.00 | 0.21495 | 0.00325 | 0.01208 | 5 | yes |
+| 5 | 4 | 46 | 11.00 | 0.01526 | 0.00094 | 0.01195 | 0 | yes |
 | 5 | 8 | 38 | 10.00 | 0.00793 | 0.00071 | 0.01183 | 0 | yes |
 | 5 | 12 | 39 | 11.00 | 0.01011 | 0.00069 | 0.01185 | 0 | yes |
-| 10 | 1 | >600 | 229.00 | 15.54933 | 5.32183 | 0.00814 | 3 | yes |
-| 10 | 4 | 274 | 130.00 | 0.28734 | 0.00752 | 0.01771 | 0 | yes |
-| 10 | 8 | 276 | 146.00 | 0.09127 | 0.00598 | 0.01754 | 0 | yes |
-| 10 | 12 | 403 | 248.00 | 0.09822 | 0.00594 | 0.01714 | 0 | yes |
+| 10 | 1 | >600 | 233.00 | 15.54933 | 5.32183 | 0.00814 | 3 | yes |
+| 10 | 4 | 274 | 199.00 | 0.28734 | 0.00752 | 0.01771 | 0 | yes |
+| 10 | 8 | 276 | 189.00 | 0.09127 | 0.00598 | 0.01754 | 0 | yes |
+| 10 | 12 | 403 | 278.00 | 0.09822 | 0.00594 | 0.01714 | 0 | yes |
 
 Stack throughput — same stack, sleeping disabled, 302 steps per measurement (including 2 warm-up steps), 60 Hz `World.step`.
 
 | Boxes | Solver iters | ms/step | Final drift | Final tilt (rad) | Final max depth | Contacts | Finite |
 |---:|---:|---:|---:|---:|---:|---:|:---:|
-| 2 | 1 | 0.0767 | 0.00170 | 0.00010 | 0.00860 | 2 | yes |
+| 2 | 1 | 0.0833 | 0.00170 | 0.00010 | 0.00860 | 2 | yes |
 | 2 | 4 | 0.0833 | 0.00056 | 0.00010 | 0.00860 | 2 | yes |
 | 2 | 8 | 0.0933 | 0.00024 | 0.00010 | 0.00860 | 2 | yes |
 | 2 | 12 | 0.1133 | 0.00016 | 0.00010 | 0.00860 | 2 | yes |
-| 5 | 1 | 0.1967 | 0.15944 | 0.00204 | 0.01219 | 5 | yes |
-| 5 | 4 | 0.2633 | 0.00891 | 0.00049 | 0.01182 | 5 | yes |
-| 5 | 8 | 0.2733 | 0.00725 | 0.00034 | 0.01185 | 5 | yes |
-| 5 | 12 | 0.2733 | 0.00887 | 0.00034 | 0.01185 | 5 | yes |
-| 10 | 1 | 0.4200 | 2.98601 | 0.10101 | 0.02651 | 10 | yes |
-| 10 | 4 | 0.4933 | 0.24438 | 0.00508 | 0.01739 | 10 | yes |
-| 10 | 8 | 0.5267 | 0.02337 | 0.00374 | 0.01740 | 10 | yes |
-| 10 | 12 | 0.6367 | 0.08117 | 0.00553 | 0.01729 | 10 | yes |
+| 5 | 1 | 0.1900 | 0.15944 | 0.00204 | 0.01219 | 5 | yes |
+| 5 | 4 | 0.2133 | 0.00891 | 0.00049 | 0.01182 | 5 | yes |
+| 5 | 8 | 0.2400 | 0.00725 | 0.00034 | 0.01185 | 5 | yes |
+| 5 | 12 | 0.2700 | 0.00887 | 0.00034 | 0.01185 | 5 | yes |
+| 10 | 1 | 0.4167 | 2.98601 | 0.10101 | 0.02651 | 10 | yes |
+| 10 | 4 | 0.4867 | 0.24438 | 0.00508 | 0.01739 | 10 | yes |
+| 10 | 8 | 0.5233 | 0.02337 | 0.00374 | 0.01740 | 10 | yes |
+| 10 | 12 | 0.6233 | 0.08117 | 0.00553 | 0.01729 | 10 | yes |
 
 Crowd — 120 circles (r=0.4) + 40 boxes (0.8×0.8) using the built-in `Wood` material, falling onto a static floor inside a bounded 40×40 world, grid size 2, default solver iterations (8), sleeping enabled, 60 Hz `World.step`. Active time is measured in 60-step chunks until all bodies sleep (1800-step cap).
 
 | Bodies | Steps to all asleep | Active CPU ms | Active ms/step | Awake at settlement | Contacts | Max depth | Max final speed | Next 300 steps ms/step | Awake after 300 more | Finite |
 |---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|:---:|
-| 160 | 480 | 3613.00 | 7.5271 | 0 | 341 | 0.01827 | 0.00000 | 0.4533 | 0 | yes |
+| 160 | 480 | 3669.00 | 7.6438 | 0 | 341 | 0.01827 | 0.00000 | 0.4000 | 0 | yes |
 
 Serialization — 300 mixed bodies (circles, rectangles, triangles), 10 rounds through `World.serialize` / `World.deserialize` (validation, spatial-hash rebuild and contact reset are included in deserialize).
 
 | Serializer | Bodies restored | Buffer bytes | Serialize ms | Deserialize ms |
 |:---|---:|---:|---:|---:|
-| Default | 300 | 48487 | 12.400 | 21.500 |
+| Default | 300 | 48487 | 13.100 | 21.300 |
 
-### Runtime `luajit20` — TLP2D 0.5.1, serializer `Default`
+### Runtime `luajit20` — TLP2D 0.5.2, serializer `Default`
 
 Stack stability — boxes in a stack on a static floor (friction enabled), gravity -10, sleeping enabled, 60 Hz `World.step`, 600-step cap. Times include the per-step sleep check.
 
 | Boxes | Solver iters | Steps to sleep | CPU ms | Peak drift | Peak tilt (rad) | Final max depth | Awake at end | Finite |
 |---:|---:|---:|---:|---:|---:|---:|---:|:---:|
 | 2 | 1 | 38 | 10.00 | 0.00348 | 0.00014 | 0.00867 | 0 | yes |
-| 2 | 4 | 33 | 5.00 | 0.00078 | 0.00010 | 0.00860 | 0 | yes |
+| 2 | 4 | 33 | 3.00 | 0.00078 | 0.00010 | 0.00860 | 0 | yes |
 | 2 | 8 | 32 | 2.00 | 0.00032 | 0.00010 | 0.00860 | 0 | yes |
 | 2 | 12 | 32 | 1.00 | 0.00019 | 0.00010 | 0.00860 | 0 | yes |
-| 5 | 1 | >600 | 46.00 | 0.21495 | 0.00325 | 0.01208 | 5 | yes |
-| 5 | 4 | 46 | 5.00 | 0.01526 | 0.00094 | 0.01195 | 0 | yes |
+| 5 | 1 | >600 | 50.00 | 0.21495 | 0.00325 | 0.01208 | 5 | yes |
+| 5 | 4 | 46 | 4.00 | 0.01526 | 0.00094 | 0.01195 | 0 | yes |
 | 5 | 8 | 38 | 4.00 | 0.00793 | 0.00071 | 0.01183 | 0 | yes |
-| 5 | 12 | 39 | 4.00 | 0.01011 | 0.00069 | 0.01185 | 0 | yes |
-| 10 | 1 | >600 | 129.00 | 15.54933 | 5.32183 | 0.00814 | 3 | yes |
-| 10 | 4 | 274 | 38.00 | 0.28734 | 0.00752 | 0.01771 | 0 | yes |
-| 10 | 8 | 276 | 40.00 | 0.09127 | 0.00598 | 0.01754 | 0 | yes |
-| 10 | 12 | 403 | 70.00 | 0.09822 | 0.00594 | 0.01714 | 0 | yes |
+| 5 | 12 | 39 | 7.00 | 0.01011 | 0.00069 | 0.01185 | 0 | yes |
+| 10 | 1 | >600 | 121.00 | 15.54933 | 5.32183 | 0.00814 | 3 | yes |
+| 10 | 4 | 274 | 61.00 | 0.28734 | 0.00752 | 0.01771 | 0 | yes |
+| 10 | 8 | 276 | 46.00 | 0.09127 | 0.00598 | 0.01754 | 0 | yes |
+| 10 | 12 | 403 | 78.00 | 0.09822 | 0.00594 | 0.01714 | 0 | yes |
 
 Stack throughput — same stack, sleeping disabled, 302 steps per measurement (including 2 warm-up steps), 60 Hz `World.step`.
 
 | Boxes | Solver iters | ms/step | Final drift | Final tilt (rad) | Final max depth | Contacts | Finite |
 |---:|---:|---:|---:|---:|---:|---:|:---:|
-| 2 | 1 | 0.0267 | 0.00170 | 0.00010 | 0.00860 | 2 | yes |
-| 2 | 4 | 0.0200 | 0.00056 | 0.00010 | 0.00860 | 2 | yes |
+| 2 | 1 | 0.0200 | 0.00170 | 0.00010 | 0.00860 | 2 | yes |
+| 2 | 4 | 0.0233 | 0.00056 | 0.00010 | 0.00860 | 2 | yes |
 | 2 | 8 | 0.0267 | 0.00024 | 0.00010 | 0.00860 | 2 | yes |
 | 2 | 12 | 0.0333 | 0.00016 | 0.00010 | 0.00860 | 2 | yes |
-| 5 | 1 | 0.0500 | 0.15944 | 0.00204 | 0.01219 | 5 | yes |
-| 5 | 4 | 0.0567 | 0.00891 | 0.00049 | 0.01182 | 5 | yes |
-| 5 | 8 | 0.0700 | 0.00725 | 0.00034 | 0.01185 | 5 | yes |
-| 5 | 12 | 0.1633 | 0.00887 | 0.00034 | 0.01185 | 5 | yes |
-| 10 | 1 | 0.1367 | 2.98601 | 0.10101 | 0.02651 | 10 | yes |
-| 10 | 4 | 0.1933 | 0.24438 | 0.00508 | 0.01739 | 10 | yes |
-| 10 | 8 | 0.1833 | 0.02337 | 0.00374 | 0.01740 | 10 | yes |
-| 10 | 12 | 0.2000 | 0.08117 | 0.00553 | 0.01729 | 10 | yes |
+| 5 | 1 | 0.0533 | 0.15944 | 0.00204 | 0.01219 | 5 | yes |
+| 5 | 4 | 0.0633 | 0.00891 | 0.00049 | 0.01182 | 5 | yes |
+| 5 | 8 | 0.0733 | 0.00725 | 0.00034 | 0.01185 | 5 | yes |
+| 5 | 12 | 0.0900 | 0.00887 | 0.00034 | 0.01185 | 5 | yes |
+| 10 | 1 | 0.1133 | 2.98601 | 0.10101 | 0.02651 | 10 | yes |
+| 10 | 4 | 0.1333 | 0.24438 | 0.00508 | 0.01739 | 10 | yes |
+| 10 | 8 | 0.1733 | 0.02337 | 0.00374 | 0.01740 | 10 | yes |
+| 10 | 12 | 0.1933 | 0.08117 | 0.00553 | 0.01729 | 10 | yes |
 
 Crowd — 120 circles (r=0.4) + 40 boxes (0.8×0.8) using the built-in `Wood` material, falling onto a static floor inside a bounded 40×40 world, grid size 2, default solver iterations (8), sleeping enabled, 60 Hz `World.step`. Active time is measured in 60-step chunks until all bodies sleep (1800-step cap).
 
 | Bodies | Steps to all asleep | Active CPU ms | Active ms/step | Awake at settlement | Contacts | Max depth | Max final speed | Next 300 steps ms/step | Awake after 300 more | Finite |
 |---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|:---:|
-| 160 | 660 | 2205.00 | 3.3409 | 0 | 360 | 0.01752 | 0.00000 | 0.1233 | 0 | yes |
+| 160 | 660 | 2351.00 | 3.5621 | 0 | 360 | 0.01752 | 0.00000 | 0.1233 | 0 | yes |
 
 Serialization — 300 mixed bodies (circles, rectangles, triangles), 10 rounds through `World.serialize` / `World.deserialize` (validation, spatial-hash rebuild and contact reset are included in deserialize).
 
 | Serializer | Bodies restored | Buffer bytes | Serialize ms | Deserialize ms |
 |:---|---:|---:|---:|---:|
-| Default | 300 | 48487 | 7.400 | 9.900 |
+| Default | 300 | 48487 | 8.300 | 9.700 |
 
-### Runtime `luajit21` — TLP2D 0.5.1, serializer `LJBuffer`
+### Runtime `luajit21` — TLP2D 0.5.2, serializer `LJBuffer`
 
 Stack stability — boxes in a stack on a static floor (friction enabled), gravity -10, sleeping enabled, 60 Hz `World.step`, 600-step cap. Times include the per-step sleep check.
 
 | Boxes | Solver iters | Steps to sleep | CPU ms | Peak drift | Peak tilt (rad) | Final max depth | Awake at end | Finite |
 |---:|---:|---:|---:|---:|---:|---:|---:|:---:|
-| 2 | 1 | 38 | 8.00 | 0.00348 | 0.00014 | 0.00867 | 0 | yes |
-| 2 | 4 | 33 | 1.00 | 0.00078 | 0.00010 | 0.00860 | 0 | yes |
-| 2 | 8 | 32 | 2.00 | 0.00032 | 0.00010 | 0.00860 | 0 | yes |
-| 2 | 12 | 32 | 2.00 | 0.00019 | 0.00010 | 0.00860 | 0 | yes |
-| 5 | 1 | >600 | 27.00 | 0.21495 | 0.00325 | 0.01208 | 5 | yes |
-| 5 | 4 | 46 | 5.00 | 0.01526 | 0.00094 | 0.01195 | 0 | yes |
+| 2 | 1 | 38 | 11.00 | 0.00348 | 0.00014 | 0.00867 | 0 | yes |
+| 2 | 4 | 33 | 2.00 | 0.00078 | 0.00010 | 0.00860 | 0 | yes |
+| 2 | 8 | 32 | 1.00 | 0.00032 | 0.00010 | 0.00860 | 0 | yes |
+| 2 | 12 | 32 | 1.00 | 0.00019 | 0.00010 | 0.00860 | 0 | yes |
+| 5 | 1 | >600 | 44.00 | 0.21495 | 0.00325 | 0.01208 | 5 | yes |
+| 5 | 4 | 46 | 3.00 | 0.01526 | 0.00094 | 0.01195 | 0 | yes |
 | 5 | 8 | 38 | 3.00 | 0.00793 | 0.00071 | 0.01183 | 0 | yes |
-| 5 | 12 | 39 | 3.00 | 0.01011 | 0.00069 | 0.01185 | 0 | yes |
-| 10 | 1 | >600 | 75.00 | 15.54933 | 5.32183 | 0.00814 | 3 | yes |
-| 10 | 4 | 274 | 26.00 | 0.28734 | 0.00752 | 0.01771 | 0 | yes |
-| 10 | 8 | 276 | 32.00 | 0.09127 | 0.00598 | 0.01754 | 0 | yes |
-| 10 | 12 | 403 | 55.00 | 0.09822 | 0.00594 | 0.01714 | 0 | yes |
+| 5 | 12 | 39 | 4.00 | 0.01011 | 0.00069 | 0.01185 | 0 | yes |
+| 10 | 1 | >600 | 95.00 | 15.54933 | 5.32183 | 0.00814 | 3 | yes |
+| 10 | 4 | 274 | 33.00 | 0.28734 | 0.00752 | 0.01771 | 0 | yes |
+| 10 | 8 | 276 | 39.00 | 0.09127 | 0.00598 | 0.01754 | 0 | yes |
+| 10 | 12 | 403 | 60.00 | 0.09822 | 0.00594 | 0.01714 | 0 | yes |
 
 Stack throughput — same stack, sleeping disabled, 302 steps per measurement (including 2 warm-up steps), 60 Hz `World.step`.
 
@@ -360,22 +360,22 @@ Stack throughput — same stack, sleeping disabled, 302 steps per measurement (i
 | 2 | 8 | 0.0100 | 0.00024 | 0.00010 | 0.00860 | 2 | yes |
 | 2 | 12 | 0.0133 | 0.00016 | 0.00010 | 0.00860 | 2 | yes |
 | 5 | 1 | 0.0333 | 0.15944 | 0.00204 | 0.01219 | 5 | yes |
-| 5 | 4 | 0.0367 | 0.00891 | 0.00049 | 0.01182 | 5 | yes |
-| 5 | 8 | 0.0467 | 0.00725 | 0.00034 | 0.01185 | 5 | yes |
-| 5 | 12 | 0.0667 | 0.00887 | 0.00034 | 0.01185 | 5 | yes |
-| 10 | 1 | 0.0700 | 2.98601 | 0.10101 | 0.02651 | 10 | yes |
-| 10 | 4 | 0.0867 | 0.24438 | 0.00508 | 0.01739 | 10 | yes |
-| 10 | 8 | 0.1100 | 0.02337 | 0.00374 | 0.01740 | 10 | yes |
+| 5 | 4 | 0.0667 | 0.00891 | 0.00049 | 0.01182 | 5 | yes |
+| 5 | 8 | 0.0533 | 0.00725 | 0.00034 | 0.01185 | 5 | yes |
+| 5 | 12 | 0.0833 | 0.00887 | 0.00034 | 0.01185 | 5 | yes |
+| 10 | 1 | 0.0767 | 2.98601 | 0.10101 | 0.02651 | 10 | yes |
+| 10 | 4 | 0.1167 | 0.24438 | 0.00508 | 0.01739 | 10 | yes |
+| 10 | 8 | 0.1200 | 0.02337 | 0.00374 | 0.01740 | 10 | yes |
 | 10 | 12 | 0.1367 | 0.08117 | 0.00553 | 0.01729 | 10 | yes |
 
 Crowd — 120 circles (r=0.4) + 40 boxes (0.8×0.8) using the built-in `Wood` material, falling onto a static floor inside a bounded 40×40 world, grid size 2, default solver iterations (8), sleeping enabled, 60 Hz `World.step`. Active time is measured in 60-step chunks until all bodies sleep (1800-step cap).
 
 | Bodies | Steps to all asleep | Active CPU ms | Active ms/step | Awake at settlement | Contacts | Max depth | Max final speed | Next 300 steps ms/step | Awake after 300 more | Finite |
 |---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|:---:|
-| 160 | 480 | 1139.00 | 2.3729 | 0 | 341 | 0.01827 | 0.00000 | 0.1733 | 0 | yes |
+| 160 | 480 | 1545.00 | 3.2188 | 0 | 341 | 0.01827 | 0.00000 | 0.2167 | 0 | yes |
 
 Serialization — 300 mixed bodies (circles, rectangles, triangles), 10 rounds through `World.serialize` / `World.deserialize` (validation, spatial-hash rebuild and contact reset are included in deserialize).
 
 | Serializer | Bodies restored | Buffer bytes | Serialize ms | Deserialize ms |
 |:---|---:|---:|---:|---:|
-| LJBuffer | 300 | 58651 | 0.300 | 1.500 |
+| LJBuffer | 300 | 58651 | 0.400 | 2.000 |

@@ -1,13 +1,14 @@
 # TinyLuaPhysics2D API Reference
 
-Version: **0.5.1**  
+Version: **0.5.2**  
 **English** | [简体中文](API_ZhCn.md) · [README](../README.md)
 
 This reference documents every public module, field and function of TinyLuaPhysics2D, including the optional object-oriented layer. The library is loaded as one table:
 
 ```lua
-local TLP2D = require("TinyLuaPhysics")
--- or: local TLP2D = dofile("TinyLuaPhysics.lua")
+local TLP2D = dofile("dist/TinyLuaPhysics.lua")
+-- or add dist/?.lua to package.path and use: local TLP2D = require("TinyLuaPhysics")
+-- minified build: local TLP2D = dofile("dist/TinyLuaPhysicsMinified.lua")
 ```
 
 Both forms return the `TLP2D` module table. All functionality is available through the functional API (`TLP2D.World`, `TLP2D.Material`, ...); `TLP2D.WorldObject` / `TLP2D.BodyObject` are optional wrappers over it.
@@ -60,7 +61,7 @@ Both forms return the `TLP2D` module table. All functionality is available throu
 
 | Field | Type | Description |
 |---|---|---|
-| `TLP2D.version` | string | Library semantic version, currently `"0.5.1"`. |
+| `TLP2D.version` | string | Library semantic version, currently `"0.5.2"`. |
 | `TLP2D.Object` | boolean | True when the object-oriented API (`WorldObject` / `BodyObject`) is available in this runtime. |
 | `TLP2D.Vector` | table | Scalar vector math helpers (section 3). |
 | `TLP2D.Utils` | table | Array/copy/serialization utilities (section 4). |
@@ -698,7 +699,7 @@ w:delete()
 - Environment detection inspects the explicit environment argument (when supplied), then probes WOS script markers through `pcall`, LuaJIT, and `_VERSION`. No top-level global writes or privileged library reads are needed, so the engine loads cleanly in restricted sandboxes. The compiled engine is verified to have zero global writes and only sandbox-whitelisted global reads.
 - WOS/NecroDancer: use `dist/TinyLuaPhysics2D.lua` (UTF-8 BOM + CRLF) as a drop-in mod script. The WOS serializer backend uses `system.utils.serial.LJBuffer` when available; object finalizers use `system.utils.Proxy`.
 - LuaJIT 2.1 uses `string.buffer` for the `LJBuffer` serializer backend when available; all other runtimes use the portable `Default` backend.
-- LuaLS (sumneko.lua) understands all public types, fields and methods through the annotations in `TinyLuaPhysics.lua`; `TLP2D.WorldID`, `TLP2D.BodyID`, `TLP2D.MaterialRef`, `TLP2D.ShapeData`, `TLP2D.ContactSnapshot` and related aliases are defined in the file.
+- LuaLS (sumneko.lua) understands all public types, fields and methods through the annotations in `dist/TinyLuaPhysics.lua`; `TLP2D.WorldID`, `TLP2D.BodyID`, `TLP2D.MaterialRef`, `TLP2D.ShapeData`, `TLP2D.ContactSnapshot` and related aliases are defined in the file.
 
 ### Known limitations
 

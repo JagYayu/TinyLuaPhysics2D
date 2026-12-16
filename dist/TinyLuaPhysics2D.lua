@@ -1,9 +1,10 @@
-﻿-- TinyLuaPhysics2D v0.5.1
+﻿-- TinyLuaPhysics2D v0.5.2
 -- A tiny 2D physics engine written in pure Lua, licensed under WTFPL.
 -- Original v0.3 by JagYayu; hardening and completion of unfinished modules.
 --
 -- Supported Lua environments: Lua 5.1, 5.2, 5.3, 5.4, 5.5 and LuaJIT 2.x.
--- Load with dofile("TinyLuaPhysics.lua"), or with require("TinyLuaPhysics").
+-- Load with dofile("dist/TinyLuaPhysics.lua") in this repository, or copy the
+-- file onto package.path and use require("TinyLuaPhysics").
 -- The explicit environment override (load(chunk, name, mode, ENV_LUA_JIT)) is
 -- still accepted. Recognized environment strings are listed below.
 --
@@ -18,7 +19,7 @@ local physicsInternal = {}
 
 --- Semantic version of the library.
 ---@type string
-TLP2D.version = "0.5.1"
+TLP2D.version = "0.5.2"
 
 --#region Public type definitions
 
