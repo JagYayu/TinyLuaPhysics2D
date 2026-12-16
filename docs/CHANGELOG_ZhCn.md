@@ -10,7 +10,7 @@ TinyLuaPhysics2D 的重要版本记录。本库是单个纯 Lua 文件，无外�
 
 ### 新增
 
-- **压缩构建版本。** 每次构建现在还会生成 `dist/TinyLuaPhysicsMinified.lua`，使用 VS Code 的 Lua Minify 插件内置 `luamin` 引擎从标准库生成。压缩文件大小约为标准版的 38%，行为完全一致。
+- **压缩构建版本。** 每次构建现在还会生成 `dist/TinyLuaPhysics2DMinified.lua`，使用 VS Code 的 Lua Minify 插件内置 `luamin` 引擎从标准库生成。压缩文件大小约为标准版的 38%，行为完全一致。
 - **压缩版验证。** 测试运行器现在会在全部 8 种运行时配置（Lua 5.1–5.5、LuaJIT 2.0/2.1 和严格 WOS 沙箱）上同时测试标准版与压缩版；字节码全局变量审计也覆盖两个构建。
 - 版本更新到 **0.5.2**。
 

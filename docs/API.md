@@ -8,7 +8,7 @@ This reference documents every public module, field and function of TinyLuaPhysi
 ```lua
 local TLP2D = dofile("dist/TinyLuaPhysics2D.lua")
 -- or add dist/?.lua to package.path and use: local TLP2D = require("TinyLuaPhysics2D")
--- minified build: local TLP2D = dofile("dist/TinyLuaPhysicsMinified.lua")
+-- minified build: local TLP2D = dofile("dist/TinyLuaPhysics2DMinified.lua")
 ```
 
 Both forms return the `TLP2D` module table. All functionality is available through the functional API (`TLP2D.World`, `TLP2D.Material`, ...); `TLP2D.WorldObject` / `TLP2D.BodyObject` are optional wrappers over it.

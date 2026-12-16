@@ -10,7 +10,7 @@ Maintenance: TinyLuaPhysics was originally created and maintained by JagYayu (v0
 
 ### Added
 
-- **Minified build.** Each build now also emits `dist/TinyLuaPhysicsMinified.lua`, generated from the standard library with the VS Code Lua Minify extension's bundled `luamin` engine. The minified file is about 38% of the standard build's size and preserves identical behavior.
+- **Minified build.** Each build now also emits `dist/TinyLuaPhysics2DMinified.lua`, generated from the standard library with the VS Code Lua Minify extension's bundled `luamin` engine. The minified file is about 38% of the standard build's size and preserves identical behavior.
 - **Minified-build verification.** The test runner now exercises both the standard and minified builds across all eight runtime configurations (Lua 5.1–5.5, LuaJIT 2.0/2.1 and the strict WOS sandbox), and the bytecode global audit covers both builds.
 - Version updated to **0.5.2**.
 

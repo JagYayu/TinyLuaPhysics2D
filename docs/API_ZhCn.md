@@ -8,7 +8,7 @@
 ```lua
 local TLP2D = dofile("dist/TinyLuaPhysics2D.lua")
 -- 或把 dist/?.lua 加入 package.path 后使用：local TLP2D = require("TinyLuaPhysics2D")
--- 压缩版：local TLP2D = dofile("dist/TinyLuaPhysicsMinified.lua")
+-- 压缩版：local TLP2D = dofile("dist/TinyLuaPhysics2DMinified.lua")
 ```
 
 两种方式都会返回 `TLP2D` 模块表。所有功能都可通过函数式 API（`TLP2D.World`、`TLP2D.Material` 等）使用；`TLP2D.WorldObject` / `TLP2D.BodyObject` 只是其上的可选封装。
