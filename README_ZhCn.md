@@ -2,6 +2,8 @@
 
 [English](README.md) | **简体中文**
 
+<img src="docs/Icon.png" width="120" alt="TinyLuaPhysics2D 图标" />
+
 TinyLuaPhysics2D 是一个零依赖、纯 Lua 实现的轻量级 2D 刚体物理引擎。它以单文件形式交付，适合需要紧凑、易于嵌入的物理核心的游戏与模拟项目，也可直接运行在 Crypt of the NecroDancer（WOS）模组的受限 Lua 沙箱中。
 
 当前版本：**0.5.1**。TinyLuaPhysics 最初由 JagYayu 创建并维护（v0.3）。后续版本由 JagYayu 以 TinyLuaPhysics2D 名称继续维护，AI 在其指导下协助完成实现、测试与文档工作。本项目在 WTFPL 许可证下发布。
@@ -141,4 +143,4 @@ TinyLuaPhysics2D 由 JagYayu 维护。原始引擎（v0.3）由他编写并维�
 
 ## 许可证
 
-WTFPL —— 可自由使用、修改和分发。
+[WTFPL](LICENSE) —— 可自由使用、修改和分发。

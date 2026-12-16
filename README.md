@@ -2,6 +2,8 @@
 
 **English** | [简体中文](README_ZhCn.md)
 
+<img src="docs/Icon.png" width="120" alt="TinyLuaPhysics2D icon" />
+
 TinyLuaPhysics2D is a lightweight, zero-dependency 2D rigid-body physics engine written in pure Lua. It ships as a single file and is designed for games and simulations that need a compact, embeddable physics core, including the sandboxed Lua environment of Crypt of the NecroDancer (WOS) mods.
 
 Current version: **0.5.1**. TinyLuaPhysics was originally created and maintained by JagYayu (v0.3). Subsequent versions are maintained by JagYayu under the TinyLuaPhysics2D name, with AI assisting in implementation, testing, and documentation under his direction. Released under the WTFPL license.
@@ -141,4 +143,4 @@ TinyLuaPhysics2D is maintained by JagYayu. The original engine (v0.3) was writte
 
 ## License
 
-WTFPL — free to use, modify and distribute.
+[WTFPL](LICENSE) — free to use, modify and distribute.

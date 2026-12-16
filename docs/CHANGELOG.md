@@ -25,6 +25,11 @@ Maintenance: TinyLuaPhysics was originally created and maintained by JagYayu (v0
 - Full LuaDoc comments and LuaLS type annotations for every public module, function, field and enum; zero Hint-level LuaLS diagnostics on both builds.
 - Added the bilingual API reference, benchmark results and this changelog in separate English and Chinese files.
 
+### Repository
+
+- Integrated the original repository history and assets: the WTFPL `LICENSE` file and `docs/Icon.png` are retained.
+- The legacy root `TinyLuaPhysics2D.lua` (v0.3) is superseded by `TinyLuaPhysics.lua` and the WOS-ready `dist/TinyLuaPhysics2D.lua` build; `docs/README_ZH_CN.md` now redirects to `README_ZhCn.md`.
+
 ## 0.5.0
 
 This is the physics overhaul. It changes the meaning of `World.setIterations` and the default stepping behavior.

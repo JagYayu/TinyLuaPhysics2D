@@ -25,6 +25,11 @@ TinyLuaPhysics2D 的重要版本记录。本库是单个纯 Lua 文件，无外�
 - 为所有公开模块、函数、字段和枚举补充完整的 LuaDoc 注释与 LuaLS 类型标注；两个构建文件均无 Hint 级别的 LuaLS 诊断。
 - 新增中英文分文件的双语 API 参考、基准测试结果与本更新日志。
 
+### 仓库
+
+- 整合原有仓库历史与资源：保留 WTFPL `LICENSE` 文件与 `docs/Icon.png` 图标。
+- 旧版根目录 `TinyLuaPhysics2D.lua`（v0.3）由单文件库 `TinyLuaPhysics.lua` 与可直接用于 WOS 的 `dist/TinyLuaPhysics2D.lua` 取代；`docs/README_ZH_CN.md` 现在重定向到 `README_ZhCn.md`。
+
 ## 0.5.0
 
 本次是物理部分的大幅重做版本。它改变了 `World.setIterations` 的含义以及默认步进行为。
