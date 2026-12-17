@@ -1,8 +1,8 @@
--- TinyLuaPhysics2D v0.5.2
+-- TinyLuaPhysics2D v0.6.0
 -- A tiny 2D physics engine written in pure Lua, licensed under WTFPL.
 -- Original v0.3 by JagYayu; hardening and completion of unfinished modules.
 --
--- Supported Lua environments: Lua 5.1, 5.2, 5.3, 5.4, 5.5 and LuaJIT 2.x.
+-- Supported Lua environments: Lua 5.1, 5.2, 5.3, 5.4, 5.5, LuaJIT 2.x and Luau.
 -- Load with dofile("dist/TinyLuaPhysics2D.lua") in this repository, or copy the
 -- file onto package.path and use require("TinyLuaPhysics2D").
 -- The explicit environment override (load(chunk, name, mode, ENV_LUA_JIT)) is
@@ -19,7 +19,7 @@ local physicsInternal = {}
 
 --- Semantic version of the library.
 ---@type string
-TLP2D.version = "0.5.2"
+TLP2D.version = "0.6.0"
 
 --#region Public type definitions
 
@@ -178,6 +178,7 @@ local knownEnvironments = {
 	["Lua 5.5"] = true,
 	["LuaJIT"] = true,
 	["LuaJIT-WOS"] = true, -- WOS game engine environment (Crypt of the Necrodancer: Synchrony)
+	["Luau"] = true,
 }
 
  -- When loaded through require(), Lua passes the module name as the first
@@ -974,7 +975,6 @@ end
 ---@return TLP2D.DynAABBTree tree New empty tree.
 function TLP2D.DynAABBTree.new()
 	local tree = {
-		_gridSize = nil,
 		_elementLatestID = 0,
 		_elements = {},
 		_nodes = {},
@@ -1497,6 +1497,41 @@ function TLP2D.DynAABBTree.query(tree, minX, minY, maxX, maxY)
 	return tree:queryAABB(minX, minY, maxX, maxY)
 end
 
+--- Private allocation-free query used by the World broadphase. Instead of
+--- returning a fresh array it fills a caller-provided reusable results table
+--- and returns the number of written entries. The caller owns both tables.
+function physicsInternal.dynTreeQueryInto(tree, minX, minY, maxX, maxY, stack, results)
+	minX, minY, maxX, maxY = dynBoundsNormalize(minX, minY, maxX, maxY, 1)
+	if not tree._root then
+		return 0
+	end
+	local nodes = tree._nodes
+	local stackSize = 1
+	stack[1] = tree._root
+	local count = 0
+	while stackSize > 0 do
+		local nodeID = stack[stackSize]
+		stack[stackSize] = nil
+		stackSize = stackSize - 1
+		local node = nodes[nodeID]
+		if node and node.maxX >= minX and node.minX <= maxX and node.maxY >= minY and node.minY <= maxY then
+			if node.left then
+				stackSize = stackSize + 1
+				stack[stackSize] = node.left
+				stackSize = stackSize + 1
+				stack[stackSize] = node.right
+			else
+				local element = tree._elements[node.elementID]
+				if element then
+					count = count + 1
+					results[count] = element
+				end
+			end
+		end
+	end
+	return count
+end
+
 --#endregion
 
 --#region SpatialHashMap
@@ -1509,8 +1544,36 @@ TLP2D.SpatialHashMap = {}
 
 local spatialHashMapMetatable = { __index = TLP2D.SpatialHashMap }
 
-local spatialHashMapMaximumCells = 100000
-local spatialHashMapDefaultGridSize = 50
+--- Default cell size used by SpatialHashMap.new() when gridSize is omitted.
+--- This value is public and mutable; changing it affects newly created hashes
+--- only. Positive finite numbers are valid.
+---@type number
+TLP2D.SpatialHashMap.DefaultGridSize = 50
+--- Default maximum footprint (in cells) allowed per element when maximumCells
+--- is omitted. Public and mutable; changing it affects newly created hashes
+--- only. Positive integers are valid.
+---@type integer
+TLP2D.SpatialHashMap.DefaultMaximumCells = 100000
+
+local function spatialHashMapValidateGridSize(gridSize, argIndex, argName, level)
+	if not isNumber(gridSize) or gridSize <= 0 then
+		error(
+			string_format("bad argument #%d '%s': finite number greater than 0 expected", argIndex, argName),
+			(level or 1) + 1
+		)
+	end
+	return gridSize
+end
+
+local function spatialHashMapValidateMaximumCells(maximumCells, argIndex, argName, level)
+	if not isInteger(maximumCells) or maximumCells < 1 then
+		error(
+			string_format("bad argument #%d '%s': positive integer expected got %s", argIndex, argName, tostring(maximumCells)),
+			(level or 1) + 1
+		)
+	end
+	return maximumCells
+end
 
 local function spatialHashMapValidateBounds(minX, minY, maxX, maxY, level)
 	if not (isNumber(minX) and isNumber(minY) and isNumber(maxX) and isNumber(maxY)) then
@@ -1526,18 +1589,22 @@ local function spatialHashMapValidateBounds(minX, minY, maxX, maxY, level)
 end
 
 --- Create an empty spatial hash.
----@param gridSize? number Positive finite cell size in world units (default 50).
+---@param gridSize? number Positive finite cell size in world units. Defaults to TLP2D.SpatialHashMap.DefaultGridSize.
+---@param maximumCells? integer Maximum cells one element or query may span. Defaults to TLP2D.SpatialHashMap.DefaultMaximumCells.
 ---@return TLP2D.SpatialHashMap spatialHashMap New empty spatial hash.
-function TLP2D.SpatialHashMap.new(gridSize)
+function TLP2D.SpatialHashMap.new(gridSize, maximumCells)
 	if gridSize == nil then
-		gridSize = spatialHashMapDefaultGridSize
+		gridSize = TLP2D.SpatialHashMap.DefaultGridSize
 	end
-	if not isNumber(gridSize) or gridSize <= 0 then
-		error("bad argument #1 'gridSize': finite number greater than 0 expected", 2)
+	if maximumCells == nil then
+		maximumCells = TLP2D.SpatialHashMap.DefaultMaximumCells
 	end
+	spatialHashMapValidateGridSize(gridSize, 1, "gridSize", 2)
+	spatialHashMapValidateMaximumCells(maximumCells, 2, "maximumCells", 2)
 	local spatialHashMap = {
 		_gridSize = gridSize,
 		_invGridSize = 1 / gridSize,
+		_maximumCells = maximumCells,
 		_elementLatestID = 0,
 		_elements = {},
 		_gridMap = {},
@@ -1613,6 +1680,12 @@ function TLP2D.SpatialHashMap:getGridSize()
 	return self._gridSize
 end
 
+--- Current maximum number of cells one element or query may span.
+---@return integer maximumCells Positive integer cell limit.
+function TLP2D.SpatialHashMap:getMaximumCells()
+	return self._maximumCells
+end
+
 --- Count allocated elements, including those without bounds.
 ---@return integer count Total allocated element count.
 function TLP2D.SpatialHashMap:getElementCount()
@@ -1645,7 +1718,7 @@ local function spatialHashMapGetCellRange(self, minX, minY, maxX, maxY)
 	local maxGridY = math_floor(maxY * invGridSize)
 	local width = maxGridX - minGridX + 1
 	local height = maxGridY - minGridY + 1
-	if width <= 0 or height <= 0 or not isNumber(width) or not isNumber(height) or width * height > spatialHashMapMaximumCells then
+	if width <= 0 or height <= 0 or not isNumber(width) or not isNumber(height) or width * height > self._maximumCells then
 		error("argument bounds span too many spatial hash cells", 0)
 	end
 	return minGridX, minGridY, maxGridX, maxGridY
@@ -1731,7 +1804,7 @@ function TLP2D.SpatialHashMap:addElement(customData)
 end
 
 --- Allocate and insert an element spanning the given world-space AABB. The
---- bounds must not touch more than 100000 cells.
+--- bounds must not touch more than the instance maximumCells value.
 ---@param minX number Minimum X extent.
 ---@param minY number Minimum Y extent.
 ---@param maxX number Maximum X extent.
@@ -1859,14 +1932,44 @@ function TLP2D.SpatialHashMap:queryAABB(minX, minY, maxX, maxY)
 	return results
 end
 
+--- Private allocation-free query used by the World broadphase. It writes
+--- deduplicated element records into the caller-provided results table and
+--- returns the count. The caller owns the results table and the scratch state
+--- table (a reusable seen table plus a monotonically increasing stamp).
+function physicsInternal.spatialHashMapQueryInto(self, minX, minY, maxX, maxY, scratch, results)
+	minX, minY, maxX, maxY = spatialHashMapValidateBounds(minX, minY, maxX, maxY, 1)
+	local minGridX, minGridY, maxGridX, maxGridY = spatialHashMapGetCellRange(self, minX, minY, maxX, maxY)
+	local gridMap = self._gridMap
+	local stamp = scratch.stamp + 1
+	scratch.stamp = stamp
+	local seen = scratch.seen
+	local count = 0
+	for gy = minGridY, maxGridY do
+		for gx = minGridX, maxGridX do
+			local grid = gridMap[self:hashGrid(gx, gy)]
+			if grid then
+				local list = grid.list
+				for i = 1, #list do
+					local element = list[i]
+					local elementID = element.elementID
+					if seen[elementID] ~= stamp then
+						seen[elementID] = stamp
+						count = count + 1
+						results[count] = element
+					end
+				end
+			end
+		end
+	end
+	return count
+end
+
 --- Change the cell size and re-bucket every placed element. The new footprint
 --- of every element is validated before any state changes, so an error leaves
 --- the hash unchanged.
 ---@param gridSize number Positive finite cell size in world units.
 function TLP2D.SpatialHashMap:setGridSize(gridSize)
-	if not isNumber(gridSize) or gridSize <= 0 then
-		error("bad argument #1 'gridSize': finite number greater than 0 expected", 2)
-	end
+	spatialHashMapValidateGridSize(gridSize, 1, "gridSize", 2)
 	if gridSize == self._gridSize then
 		return
 	end
@@ -1880,10 +1983,8 @@ function TLP2D.SpatialHashMap:setGridSize(gridSize)
 			local minGridY = math_floor(element.minY * inv)
 			local maxGridX = math_floor(element.maxX * inv)
 			local maxGridY = math_floor(element.maxY * inv)
-			if
-				(maxGridX - minGridX + 1) * (maxGridY - minGridY + 1) > spatialHashMapMaximumCells
-				or not isNumber((maxGridX - minGridX + 1) * (maxGridY - minGridY + 1))
-			then
+			local footprint = (maxGridX - minGridX + 1) * (maxGridY - minGridY + 1)
+			if footprint > self._maximumCells or not isNumber(footprint) then
 				error("new grid size makes an existing element span too many cells", 2)
 			end
 			placed[#placed + 1] = elementID
@@ -1901,6 +2002,31 @@ function TLP2D.SpatialHashMap:setGridSize(gridSize)
 		local element = self._elements[elementID]
 		spatialHashMapEmplaceElement(self, elementID, element, element.minX, element.minY, element.maxX, element.maxY)
 	end
+end
+
+--- Change the per-element/per-query cell footprint cap and validate every
+--- existing placement before mutating. Lowering the cap below an existing
+--- element footprint raises and leaves the hash unchanged.
+---@param maximumCells integer Positive integer cell limit.
+function TLP2D.SpatialHashMap:setMaximumCells(maximumCells)
+	spatialHashMapValidateMaximumCells(maximumCells, 1, "maximumCells", 2)
+	if maximumCells == self._maximumCells then
+		return
+	end
+	local invGridSize = self._invGridSize
+	for _, element in pairs(self._elements) do
+		if element.minX ~= nil then
+			local minGridX = math_floor(element.minX * invGridSize)
+			local minGridY = math_floor(element.minY * invGridSize)
+			local maxGridX = math_floor(element.maxX * invGridSize)
+			local maxGridY = math_floor(element.maxY * invGridSize)
+			local footprint = (maxGridX - minGridX + 1) * (maxGridY - minGridY + 1)
+			if footprint > maximumCells or not isNumber(footprint) then
+				error("new maximumCells is smaller than an existing element footprint", 2)
+			end
+		end
+	end
+	self._maximumCells = maximumCells
 end
 
 --#endregion
@@ -2582,14 +2708,11 @@ function TLP2D.Collision.intersectPolygonWithPolygon(x1, y1, vertices1, x2, y2, 
 end
 
 --- Vertices are supplied in world space. The normal points from the polygon
---- (first shape) toward the circle (second shape). The polygon position x1,y1
---- is accepted for API compatibility and density-aware orientation; all
---- geometric tests use the world-space vertices and circle center.
+--- (first shape) toward the circle (second shape); all geometric tests use
+--- the world-space vertices and circle center.
 --- Returns nil, 0, 0 for separated, touching or invalid input. When the
 --- circle center lies inside the polygon the depth pushes it out through the
 --- nearest boundary point.
----@param _x1 number Polygon reference position X (kept for compatibility).
----@param _y1 number Polygon reference position Y (kept for compatibility).
 ---@param vertices1 TLP2D.Vertex[] Convex polygon world-space vertices.
 ---@param x2 number Circle center X.
 ---@param y2 number Circle center Y.
@@ -2597,8 +2720,7 @@ end
 ---@return number? depth Penetration depth when overlapping, nil otherwise.
 ---@return number normalX Unit normal X from polygon to circle (0 when no hit).
 ---@return number normalY Unit normal Y from polygon to circle (0 when no hit).
-function TLP2D.Collision.intersectPolygonWithCircle(_x1, _y1, vertices1, x2, y2, r2)
-	local _ = _x1 or _y1 -- compatibility arguments are documented but unused
+function TLP2D.Collision.intersectPolygonWithCircle(vertices1, x2, y2, r2)
 	if not collisionPolygonIsUsable(vertices1) or not isNumber(x2) or not isNumber(y2) or not isNumber(r2) then
 		return nil, 0, 0
 	end
@@ -2630,15 +2752,10 @@ end
 --- polygons. Returns a fresh contact table. Each contact point is
 --- { x, y, featureID, depth }: featureID stays stable while the same clipped
 --- vertex/edge pair remains active, and depth is that point's penetration.
---- Optional normal arguments are accepted for API compatibility (the clipping
---- builder derives the canonical normal from the reference face).
 ---@param vertices1 TLP2D.Vertex[] Polygon 1 world-space vertices.
 ---@param vertices2 TLP2D.Vertex[] Polygon 2 world-space vertices.
----@param _normalX? number Optional normal X kept for API compatibility.
----@param _normalY? number Optional normal Y kept for API compatibility.
 ---@return TLP2D.PolygonContact contact Fresh clipped contact points (count 0 when separated/invalid).
-function TLP2D.Collision.contactPolygonWithPolygon(vertices1, vertices2, _normalX, _normalY)
-	local _ = _normalX or _normalY -- compatibility arguments are documented but unused
+function TLP2D.Collision.contactPolygonWithPolygon(vertices1, vertices2)
 	if not collisionPolygonIsUsable(vertices1) or not collisionPolygonIsUsable(vertices2) then
 		return collisionNewContact(0)
 	end
@@ -2682,14 +2799,11 @@ end
 
 --- Closest point on the polygon boundary to the circle center. Returns count
 --- 0 for malformed or empty polygons instead of a stale contact.
----@param _x1 number Polygon reference position X (kept for compatibility).
----@param _y1 number Polygon reference position Y (kept for compatibility).
 ---@param vertices1 TLP2D.Vertex[] Convex polygon world-space vertices.
 ---@param x2 number Circle center X.
 ---@param y2 number Circle center Y.
 ---@return TLP2D.PointContact contact Fresh {count = 1, list = {{x, y}, {0, 0}}} or count 0 when invalid.
-function TLP2D.Collision.contactPolygonWithCircle(_x1, _y1, vertices1, x2, y2)
-	local _ = _x1 or _y1 -- compatibility arguments are documented but unused
+function TLP2D.Collision.contactPolygonWithCircle(vertices1, x2, y2)
 	if not collisionPolygonIsUsable(vertices1) or not isNumber(x2) or not isNumber(y2) then
 		return collisionNewContact(0)
 	end
@@ -2845,7 +2959,9 @@ function TLP2D.Material.contains(materialIDOrName)
 end
 
 --- Return a detached copy of the current default material record.
----@return TLP2D.MaterialData materialData Copy of the default material.
+--- Returns nil when no default material is set (after
+--- Material.reset(true)).
+---@return TLP2D.MaterialData? materialData Copy of the default material, or nil.
 function TLP2D.Material.getDefaultMaterial()
 	local copy = materialCopy(materialDefault)
 	---@cast copy TLP2D.MaterialData
@@ -2948,40 +3064,58 @@ function TLP2D.Material.count()
 	return #materialsList
 end
 
---- Reset the registry to the eight built-in materials (Glass, Ice, Lead,
---- Plastic, Rubber, Steel, Stone, Wood) and set Wood as default. IDs restart
---- from 1; existing body material IDs are not remapped.
-function TLP2D.Material.reset()
+--- Reset the material registry. With no argument (or false) the eight
+--- built-in materials (Glass, Ice, Lead, Plastic, Rubber, Steel, Stone, Wood)
+--- are registered and Wood becomes the default. With withoutDefaultMaterials
+--- = true the registry is left empty and no default material is set:
+--- TLP2D.Material.getDefaultMaterial() returns nil and
+--- TLP2D.Body.DefaultMaterial becomes 0. New bodies can still be created and
+--- report material ID 0 (meaning "no material"), but simulating a world that
+--- contains a body without a registered material raises an error until a
+--- material is assigned with TLP2D.World.setBodyMaterial or a new default is
+--- registered with Material.register + Material.setDefaultMaterial. IDs
+--- restart from 1; existing body material IDs are not remapped.
+---@param withoutDefaultMaterials? boolean True to leave the registry empty.
+function TLP2D.Material.reset(withoutDefaultMaterials)
+	if withoutDefaultMaterials ~= nil and type(withoutDefaultMaterials) ~= "boolean" then
+		error(
+			"bad argument #1 'withoutDefaultMaterials': boolean expected got " .. type(withoutDefaultMaterials),
+			2
+		)
+	end
 	materials = {}
 	materialsList = {}
 	materialLatestID = 0
 	materialDefault = nil
 
-	for _, params in ipairs({
-		{ "Glass", 2.5, 0.1, 0.3, 0.25, TLP2D_Material_FrictionCombine_Average, 0.06, 0.02 },
-		{ "Ice", 0.9, 0.05, 0.05, 0.01, TLP2D_Material_FrictionCombine_Average, 0.03, 0.01 },
-		{ "Lead", 11.3, 0.05, 0.3, 0.28, TLP2D_Material_FrictionCombine_Average, 0.03, 0.05 },
-		{ "Plastic", 1.2, 0.4, 0.4, 0.35, TLP2D_Material_FrictionCombine_Average, 0.12, 0.06 },
-		{ "Rubber", 1.1, 0.8, 0.9, 0.75, TLP2D_Material_FrictionCombine_Average, 0.3, 0.2 },
-		{ "Steel", 7.8, 0.03, 0.35, 0.30, TLP2D_Material_FrictionCombine_Average, 0.06, 0.03 },
-		{ "Stone", 2.4, 0.1, 0.45, 0.40, TLP2D_Material_FrictionCombine_Average, 0.15, 0.04 },
-		{ "Wood", 0.6, 0.3, 0.5, 0.45, TLP2D_Material_FrictionCombine_Average, 0.25, 0.08 },
-	}) do
-		TLP2D.Material.register(
-			params[1],
-			params[2],
-			params[3],
-			params[4],
-			params[5],
-			params[6],
-			params[7],
-			params[8]
-		)
+	if not withoutDefaultMaterials then
+		for _, params in ipairs({
+			{ "Glass", 2.5, 0.1, 0.3, 0.25, TLP2D_Material_FrictionCombine_Average, 0.06, 0.02 },
+			{ "Ice", 0.9, 0.05, 0.05, 0.01, TLP2D_Material_FrictionCombine_Average, 0.03, 0.01 },
+			{ "Lead", 11.3, 0.05, 0.3, 0.28, TLP2D_Material_FrictionCombine_Average, 0.03, 0.05 },
+			{ "Plastic", 1.2, 0.4, 0.4, 0.35, TLP2D_Material_FrictionCombine_Average, 0.12, 0.06 },
+			{ "Rubber", 1.1, 0.8, 0.9, 0.75, TLP2D_Material_FrictionCombine_Average, 0.3, 0.2 },
+			{ "Steel", 7.8, 0.03, 0.35, 0.30, TLP2D_Material_FrictionCombine_Average, 0.06, 0.03 },
+			{ "Stone", 2.4, 0.1, 0.45, 0.40, TLP2D_Material_FrictionCombine_Average, 0.15, 0.04 },
+			{ "Wood", 0.6, 0.3, 0.5, 0.45, TLP2D_Material_FrictionCombine_Average, 0.25, 0.08 },
+		}) do
+			TLP2D.Material.register(
+				params[1],
+				params[2],
+				params[3],
+				params[4],
+				params[5],
+				params[6],
+				params[7],
+				params[8]
+			)
+		end
+
+		materialDefault = materials["Wood"]
 	end
 
-	materialDefault = materials["Wood"]
 	if TLP2D.Body then
-		TLP2D.Body.DefaultMaterial = materialDefault.id
+		TLP2D.Body.DefaultMaterial = materialDefault and materialDefault.id or 0
 	end
 end
 
@@ -3147,8 +3281,8 @@ end
 --#endregion
 --#region Body
 
---- Body type enum and legacy default state constants. Bodies are created via
---- TLP2D.World (or WorldObject) and are identified by positive body IDs.
+--- Body type enum and the active default material field. Bodies are created
+--- via TLP2D.World (or WorldObject) and are identified by positive body IDs.
 TLP2D.Body = {}
 
 local BODY_DATA_ID = 1
@@ -3174,40 +3308,12 @@ local TLP2D_Body_Type_Static = TLP2D.Body.Type.Static
 local TLP2D_Body_Type_Kinematic = TLP2D.Body.Type.Kinematic
 local TLP2D_Body_Type_Dynamic = TLP2D.Body.Type.Dynamic
 
---- Legacy default body ID (0 means no body).
----@type TLP2D.BodyID
-TLP2D.Body.DefaultID = 0
---- Default body type used by legacy code (Dynamic).
----@type TLP2D.BodyType
-TLP2D.Body.DefaultType = TLP2D_Body_Type_Dynamic
---- Default initial X position for newly created legacy bodies.
----@type number
-TLP2D.Body.DefaultPositionX = 0
---- Default initial Y position for newly created legacy bodies.
----@type number
-TLP2D.Body.DefaultPositionY = 0
---- Default initial linear velocity X.
----@type number
-TLP2D.Body.DefaultLinearVelocityX = 0
---- Default initial linear velocity Y.
----@type number
-TLP2D.Body.DefaultLinearVelocityY = 0
---- Default initial rotation in radians.
----@type number
-TLP2D.Body.DefaultRotation = 0
---- Default initial angular velocity in radians per second.
----@type number
-TLP2D.Body.DefaultAngularVelocity = 0
 --- ID of the active default material. Kept in sync by
---- TLP2D.Material.setDefaultMaterial() and TLP2D.Material.reset().
+--- TLP2D.Material.setDefaultMaterial() and TLP2D.Material.reset(). Zero means
+--- no default material (after Material.reset(true)); bodies created in that
+--- state have material ID 0 and must be assigned a material before simulation.
 ---@type TLP2D.MaterialID
-TLP2D.Body.DefaultMaterial = materialDefault.id
---- Default initial shape type (None).
----@type TLP2D.BodyShape
-TLP2D.Body.DefaultShape = TLP2D_Shape_Type_None
---- Default initial shape payload (0 for no shape).
----@type TLP2D.ShapeData
-TLP2D.Body.DefaultShapeData = 0
+TLP2D.Body.DefaultMaterial = materialDefault and materialDefault.id or 0
 
 local function TLP2D_Body_create(bodyID, bodyType, materialID, shape, shapeData)
 	local bodyData = {
@@ -3234,6 +3340,8 @@ local function TLP2D_Body_create(bodyID, bodyType, materialID, shape, shapeData)
 		angularMass = 0,
 		invAngularMass = 0,
 		spatialHashMapElementID = nil,
+		treeElementID = nil,
+		broadphasePlacement = 0,
 		spatialHashDirty = false,
 		awake = true,
 		sleepTime = 0,
@@ -3250,7 +3358,7 @@ local function TLP2D_Body_create(bodyID, bodyType, materialID, shape, shapeData)
 end
 
 local function bodyMaterial(bodyData)
-	return materials[bodyData[BODY_DATA_MATERIAL]] or materialDefault
+	return materials[bodyData[BODY_DATA_MATERIAL]]
 end
 
 local function bodyResetTransformedVertices(vertices)
@@ -3510,6 +3618,15 @@ local function bodyUpdateMass(bodyData, bodyCache)
 	end
 	local func = bodyUpdateMassFunctions[bodyData[BODY_DATA_SHAPE]]
 	if func then
+		if not bodyMaterial(bodyData) then
+			error(
+				string_format(
+					"body %s has no material; assign one with World.setBodyMaterial before using its mass",
+					tostring(bodyData[BODY_DATA_ID])
+				),
+				0
+			)
+		end
 		func(bodyData, bodyCache)
 	else
 		bodyCache.mass = 0
@@ -3519,8 +3636,11 @@ end
 
 local function TLP2D_Body_getMass(bodyData, bodyCache)
 	if bodyCache.needUpdateMass then
-		bodyCache.needUpdateMass = false
+		-- Update before clearing the dirty flag: if the update raises (for example
+		-- a dynamic shaped body without a material), the cache must stay dirty
+		-- so a later call retries instead of returning stale zeros.
 		bodyUpdateMass(bodyData, bodyCache)
+		bodyCache.needUpdateMass = false
 		bodyCache.needUpdateAngularMass = true
 	end
 	return bodyCache.mass, bodyCache.invMass
@@ -3638,8 +3758,8 @@ local function TLP2D_Body_getAngularMass(bodyData, bodyCache)
 		if bodyCache.needUpdateMass then
 			TLP2D_Body_getMass(bodyData, bodyCache)
 		end
-		bodyCache.needUpdateAngularMass = false
 		bodyUpdateAngularMass(bodyData, bodyCache)
+		bodyCache.needUpdateAngularMass = false
 	end
 	return bodyCache.angularMass, bodyCache.invAngularMass
 end
@@ -4193,6 +4313,9 @@ local function serializerBuildEnvelope(latestBodyID, bodiesData)
 		end
 		local materialData = materials[bodyData[BODY_DATA_MATERIAL]]
 		if not materialData then
+			if bodyData[BODY_DATA_MATERIAL] == 0 then
+				error(context .. ": has no material; assign one with World.setBodyMaterial before serializing", 0)
+			end
 			error(context .. ": unknown material id " .. tostring(bodyData[BODY_DATA_MATERIAL]), 0)
 		end
 		local shape = bodyData[BODY_DATA_SHAPE]
@@ -4508,17 +4631,10 @@ TLP2D.World = {}
 
 --- Default velocity-solver iterations per physics substep.
 ---@type integer
-TLP2D.World.DefaultIterations = 8
---- Alias constant for the default solver iteration count; kept equal to
---- DefaultIterations for compatibility with solver-iteration naming.
----@type integer
 TLP2D.World.DefaultSolverIterations = 8
 --- Default number of equal physics substeps per advance (step/fixed tick).
 ---@type integer
 TLP2D.World.DefaultSubSteps = 1
---- Default spatial-hash cell size in world units.
----@type number
-TLP2D.World.DefaultGridSize = 50
 --- Default fixed timestep in seconds (1/60).
 ---@type number
 TLP2D.World.DefaultFixedTimeStep = 1 / 60
@@ -4533,7 +4649,7 @@ TLP2D.World.DefaultSleepLinearThreshold = 0.05
 TLP2D.World.DefaultSleepAngularThreshold = 0.05
 --- Default seconds of continuous low motion before an island sleeps.
 ---@type number
-TLP2D.World.DefaultSleepTimeThreshold = 0.5
+TLP2D.World.DefaultSleepTimeThreshold = 0.25
 --- Default position-correction iterations per physics substep.
 ---@type integer
 TLP2D.World.DefaultPositionIterations = 4
@@ -4615,40 +4731,109 @@ function worldState.wakeAllDynamic(worldData)
 	end
 end
 
-function worldState.syncBodySpatialHash(worldData, bodyID)
+function worldState.syncBodyBroadphase(worldData, bodyID)
 	local bodyData = worldData.bodiesData[bodyID]
 	local bodyCache = worldData.bodyCaches[bodyID]
-	local spatialHashMap = worldData.spatialHashMap
-	if not bodyData or not bodyCache or not spatialHashMap then
+	if not bodyData or not bodyCache then
 		return
 	end
-	local elementID = bodyCache.spatialHashMapElementID
-	if not elementID then
-		return
-	end
-	if not spatialHashMap:containsElement(elementID) then
-		return
-	end
-	if bodyHasCollisionShape(bodyData) then
-		local aabb = TLP2D_Body_getTransformedAABB(bodyData, bodyCache)
-		spatialHashMap:updateElement(elementID, aabb[1], aabb[2], aabb[3], aabb[4])
+	local mode = worldData.broadphase
+	local bodyType = bodyData[BODY_DATA_TYPE]
+	local targetKind
+	if mode == "tree" then
+		targetKind = 2
+	elseif mode == "hash" then
+		targetKind = 1
+	elseif bodyType == TLP2D_Body_Type_Static then
+		targetKind = 1
 	else
-		spatialHashMap:updateElement(elementID)
-		bodyCache.needUpdateTransform = false
+		targetKind = 2
+	end
+	if not bodyHasCollisionShape(bodyData) then
+		targetKind = 0
+	end
+	local currentKind = bodyCache.broadphasePlacement or 0
+	local spatialHashMap = worldData.spatialHashMap
+	local broadphaseTree = worldData.broadphaseTree
+	if currentKind ~= targetKind then
+		if currentKind == 1 then
+			if spatialHashMap and bodyCache.spatialHashMapElementID then
+				spatialHashMap:updateElement(bodyCache.spatialHashMapElementID)
+			end
+		elseif currentKind == 2 then
+			if broadphaseTree and bodyCache.treeElementID then
+				broadphaseTree:updateElement(bodyCache.treeElementID)
+			end
+		end
+		bodyCache.broadphasePlacement = targetKind
+	end
+	if targetKind == 1 then
+		if spatialHashMap and bodyCache.spatialHashMapElementID then
+			local aabb = TLP2D_Body_getTransformedAABB(bodyData, bodyCache)
+			spatialHashMap:updateElement(
+				bodyCache.spatialHashMapElementID,
+				aabb[1],
+				aabb[2],
+				aabb[3],
+				aabb[4]
+			)
+		end
+	elseif targetKind == 2 then
+		if broadphaseTree and bodyCache.treeElementID then
+			local aabb = TLP2D_Body_getTransformedAABB(bodyData, bodyCache)
+			broadphaseTree:updateElement(
+				bodyCache.treeElementID,
+				aabb[1],
+				aabb[2],
+				aabb[3],
+				aabb[4]
+			)
+		end
 	end
 	bodyCache.spatialHashDirty = false
 end
 
-function worldState.syncAllSpatialHash(worldData)
+function worldState.syncAllBroadphase(worldData)
 	local bodyIDs = worldData.bodyIDs
 	for i = 1, #bodyIDs do
-		worldState.syncBodySpatialHash(worldData, bodyIDs[i])
+		worldState.syncBodyBroadphase(worldData, bodyIDs[i])
 	end
 end
 
 function worldState.resetContacts(worldData)
 	worldData.contacts = {}
 	worldData.contactCache = {}
+end
+
+function worldState.assertBodiesHaveMaterials(worldData)
+	local bodiesData = worldData.bodiesData
+	local bodyIDs = worldData.bodyIDs
+	for i = 1, #bodyIDs do
+		local bodyID = bodyIDs[i]
+		local bodyData = bodiesData[bodyID]
+		if bodyData then
+			local materialID = bodyData[BODY_DATA_MATERIAL]
+			if not materials[materialID] then
+				if materialID == 0 then
+					error(
+						string_format(
+							"cannot simulate: body %d has no material; assign one with World.setBodyMaterial(worldID, bodyID, material) or Material.setDefaultMaterial before stepping",
+							bodyID
+						),
+						0
+					)
+				end
+				error(
+					string_format(
+						"cannot simulate: body %d references unknown material id %s; assign a registered material with World.setBodyMaterial",
+						bodyID,
+						tostring(materialID)
+					),
+					0
+				)
+			end
+		end
+	end
 end
 
 function worldState.createBody(worldID, bodyType)
@@ -4659,7 +4844,7 @@ function worldState.createBody(worldID, bodyType)
 	local bodyData, bodyCache = TLP2D_Body_create(
 		bodyID,
 		bodyType,
-		materialDefault.id,
+		materialDefault and materialDefault.id or 0,
 		TLP2D_Shape_Type_None,
 		0
 	)
@@ -4667,6 +4852,9 @@ function worldState.createBody(worldID, bodyType)
 	worldData.bodyCaches[bodyID] = bodyCache
 	if worldData.spatialHashMap then
 		bodyCache.spatialHashMapElementID = worldData.spatialHashMap:addElement(bodyID)
+	end
+	if worldData.broadphaseTree then
+		bodyCache.treeElementID = worldData.broadphaseTree:addElement(bodyID)
 	end
 	return bodyID
 end
@@ -4681,14 +4869,34 @@ function worldState.getBodyDataOrError(worldID, bodyID)
 end
 
 --- Create a new independent physics world with default timestep, solver,
---- gravity (0, 0), sleep, position-correction and spatial-hash settings.
+--- gravity (0, 0), sleep, position-correction and broadphase settings. The
+--- optional options table configures the spatial hash: { gridSize = number,
+--- maximumCells = integer }. Omitted fields use the current
+--- TLP2D.SpatialHashMap.DefaultGridSize / DefaultMaximumCells values.
+---@param options? { gridSize?: number, maximumCells?: integer } Optional spatial-hash settings.
 ---@return TLP2D.WorldID worldID Positive ID of the new world.
-function TLP2D.World.create()
+function TLP2D.World.create(options)
+	if options ~= nil and type(options) ~= "table" then
+		error("bad argument #1 'options': table expected got " .. type(options), 2)
+	end
+	if options then
+		for key in pairs(options) do
+			if key ~= "gridSize" and key ~= "maximumCells" then
+				error("bad argument #1 'options': unknown option '" .. tostring(key) .. "'", 2)
+			end
+		end
+	end
+	local gridSize, maximumCells
+	if options then
+		gridSize = options.gridSize
+		maximumCells = options.maximumCells
+	end
+	local spatialHashMap = TLP2D.SpatialHashMap.new(gridSize, maximumCells)
 	local worldID = worldState.latestID + 1
 	worldState.latestID = worldID
 	local worldData = {
 		id = worldID,
-		iterations = TLP2D.World.DefaultIterations,
+		iterations = TLP2D.World.DefaultSolverIterations,
 		subSteps = TLP2D.World.DefaultSubSteps,
 		fixedStep = TLP2D.World.DefaultFixedTimeStep,
 		maxSubSteps = TLP2D.World.DefaultMaxSubSteps,
@@ -4708,7 +4916,12 @@ function TLP2D.World.create()
 		bodyCaches = {},
 		bodyIDs = {},
 		boundary = nil,
-		spatialHashMap = TLP2D.SpatialHashMap.new(TLP2D.World.DefaultGridSize),
+		broadphase = "hybrid",
+		spatialHashMap = spatialHashMap,
+		broadphaseTree = TLP2D.DynAABBTree.new(),
+		queryStack = {},
+		queryResults = {},
+		spatialQueryScratch = { seen = {}, stamp = 0 },
 		freeBodyIDList = {},
 		stepIndex = 0,
 		contacts = {},
@@ -4764,6 +4977,9 @@ function TLP2D.World.clearBodies(worldID)
 	if worldData.spatialHashMap then
 		worldData.spatialHashMap:clearElements()
 	end
+	if worldData.broadphaseTree then
+		worldData.broadphaseTree:clearElements()
+	end
 	worldState.resetContacts(worldData)
 end
 
@@ -4814,6 +5030,10 @@ function TLP2D.World.destroyBody(worldID, bodyID)
 	if bodyCache and bodyCache.spatialHashMapElementID and worldData.spatialHashMap then
 		worldData.spatialHashMap:removeElement(bodyCache.spatialHashMapElementID)
 		bodyCache.spatialHashMapElementID = nil
+	end
+	if bodyCache and bodyCache.treeElementID and worldData.broadphaseTree then
+		worldData.broadphaseTree:removeElement(bodyCache.treeElementID)
+		bodyCache.treeElementID = nil
 	end
 	bodiesData[bodyID] = nil
 	worldData.bodyCaches[bodyID] = nil
@@ -5057,14 +5277,6 @@ function TLP2D.World.getBodyData(worldID, bodyID)
 	return worldState.copyShapeData(bodyData[BODY_DATA_SHAPE], bodyData[BODY_DATA_SHAPE_DATA])
 end
 
---- Alias of TLP2D.World.getBodyData: returns a detached copy of shape data.
----@param worldID TLP2D.WorldID World ID.
----@param bodyID TLP2D.BodyID Body ID.
----@return TLP2D.ShapeData shapeData Copy of the shape payload.
-function TLP2D.World.getBodyShapeData(worldID, bodyID)
-	return TLP2D.World.getBodyData(worldID, bodyID)
-end
-
 function worldState.setBodyShape(worldID, bodyID, shape, shapeData)
 	local bodyData, worldData = worldState.getBodyDataOrError(worldID, bodyID)
 	bodyData[BODY_DATA_SHAPE] = shape
@@ -5200,16 +5412,16 @@ end
 --- Get the number of velocity-solver iterations per physics substep.
 ---@param worldID TLP2D.WorldID World ID.
 ---@return integer iterations Solver iteration count.
-function TLP2D.World.getIterations(worldID)
+function TLP2D.World.getSolverIterations(worldID)
 	return worldState.getDataOrError(worldID).iterations
 end
 
 --- Set velocity-solver iterations per physics substep. Positive values are
 --- floored and clamped to at least 1; zero or negative values reset to
---- TLP2D.World.DefaultIterations. Non-numbers and non-finite values raise.
+--- TLP2D.World.DefaultSolverIterations. Non-numbers and non-finite values raise.
 ---@param worldID TLP2D.WorldID World ID.
 ---@param iterations number Solver iteration count.
-function TLP2D.World.setIterations(worldID, iterations)
+function TLP2D.World.setSolverIterations(worldID, iterations)
 	if type(iterations) ~= "number" then
 		error("bad argument #2 'iterations': number expected got " .. type(iterations), 2)
 	elseif not isNumber(iterations) then
@@ -5220,17 +5432,10 @@ function TLP2D.World.setIterations(worldID, iterations)
 			iterations = 1
 		end
 	else
-		iterations = TLP2D.World.DefaultIterations
+		iterations = TLP2D.World.DefaultSolverIterations
 	end
 	worldState.getDataOrError(worldID).iterations = iterations
 end
-
--- Alias of TLP2D.World.setIterations(worldID, iterations): sets velocity-solver
--- iterations per physics substep with the same validation and reset behavior.
-TLP2D.World.setSolverIterations = TLP2D.World.setIterations
--- Alias of TLP2D.World.getIterations(worldID): returns velocity-solver
--- iterations per physics substep.
-TLP2D.World.getSolverIterations = TLP2D.World.getIterations
 
 --- Get how many equal physics substeps each direct step/fixed tick is split into.
 ---@param worldID TLP2D.WorldID World ID.
@@ -5525,30 +5730,6 @@ function TLP2D.World.getSleepSettings(worldID)
 	return worldData.sleepLinearThreshold, worldData.sleepAngularThreshold, worldData.sleepTimeThreshold
 end
 
---- Legacy helper: add (x, y) directly to the velocity of every awake dynamic
---- body. Static, kinematic and sleeping bodies are unaffected and no bodies
---- are woken. Call with (gravityX * dt, gravityY * dt), or use
---- World.setGravity() for automatic per-substep acceleration.
----@param worldID TLP2D.WorldID World ID.
----@param x number Velocity delta X.
----@param y number Velocity delta Y.
-function TLP2D.World.applyGravity(worldID, x, y)
-	assertFiniteNumber(x, 2, "x", 1)
-	assertFiniteNumber(y, 3, "y", 1)
-	local worldData = worldState.getDataOrError(worldID)
-	local bodiesData = worldData.bodiesData
-	local bodyIDs = worldData.bodyIDs
-	local bodyCaches = worldData.bodyCaches
-	for i = 1, #bodyIDs do
-		local bodyID = bodyIDs[i]
-		local bodyData = bodiesData[bodyID]
-		if bodyData and bodyData[BODY_DATA_TYPE] == TLP2D_Body_Type_Dynamic and bodyCaches[bodyID].awake then
-			bodyData[BODY_DATA_LINEAR_VELOCITY_X] = bodyData[BODY_DATA_LINEAR_VELOCITY_X] + x
-			bodyData[BODY_DATA_LINEAR_VELOCITY_Y] = bodyData[BODY_DATA_LINEAR_VELOCITY_Y] + y
-		end
-	end
-end
-
 --- Get the world's rectangular boundary. When no boundary is set returns
 --- nil, 0, 0, 0.
 ---@param worldID TLP2D.WorldID World ID.
@@ -5608,7 +5789,51 @@ end
 function TLP2D.World.setGridSize(worldID, size)
 	local worldData = worldState.getDataOrError(worldID)
 	worldData.spatialHashMap:setGridSize(size)
-	worldState.syncAllSpatialHash(worldData)
+	worldState.syncAllBroadphase(worldData)
+end
+
+--- Get the spatial-hash maximum cell footprint.
+---@param worldID TLP2D.WorldID World ID.
+---@return integer maximumCells Positive integer cell limit.
+function TLP2D.World.getSpatialHashMapMaximumCells(worldID)
+	return worldState.getDataOrError(worldID).spatialHashMap:getMaximumCells()
+end
+
+--- Set the spatial-hash maximum cell footprint (positive integer). Lowering
+--- the limit below an existing element footprint raises without changes.
+---@param worldID TLP2D.WorldID World ID.
+---@param maximumCells integer Positive integer cell limit.
+function TLP2D.World.setSpatialHashMapMaximumCells(worldID, maximumCells)
+	local worldData = worldState.getDataOrError(worldID)
+	worldData.spatialHashMap:setMaximumCells(maximumCells)
+end
+
+--- Get the active broadphase backend mode.
+---@param worldID TLP2D.WorldID World ID.
+---@return "hybrid"|"hash"|"tree" mode Active broadphase mode.
+function TLP2D.World.getBroadphase(worldID)
+	return worldState.getDataOrError(worldID).broadphase
+end
+
+--- Select the broadphase backend. "hybrid" stores dynamic and kinematic
+--- bodies in DynAABBTree and static bodies in SpatialHashMap; "hash" stores
+--- every body in SpatialHashMap; "tree" stores every body in DynAABBTree.
+--- Switching modes re-buckets every placed body without resetting contacts.
+---@param worldID TLP2D.WorldID World ID.
+---@param mode "hybrid"|"hash"|"tree" Broadphase backend mode.
+function TLP2D.World.setBroadphase(worldID, mode)
+	if mode ~= "hybrid" and mode ~= "hash" and mode ~= "tree" then
+		error(
+			"bad argument #2 'mode': 'hybrid', 'hash' or 'tree' expected got " .. tostring(mode),
+			2
+		)
+	end
+	local worldData = worldState.getDataOrError(worldID)
+	if worldData.broadphase == mode then
+		return
+	end
+	worldData.broadphase = mode
+	worldState.syncAllBroadphase(worldData)
 end
 function worldState.createContactRecord(worldData, lowerID, higherID)
 	local contact = {
@@ -5977,33 +6202,155 @@ function worldState.broadphase(worldData, stepIndex)
 	local bodiesData = worldData.bodiesData
 	local bodyCaches = worldData.bodyCaches
 	local bodyIDs = worldData.bodyIDs
+	local mode = worldData.broadphase
 	local spatialHashMap = worldData.spatialHashMap
+	local broadphaseTree = worldData.broadphaseTree
+	local queryStack = worldData.queryStack
+	local queryResults = worldData.queryResults
+	local spatialQueryScratch = worldData.spatialQueryScratch
+	local activeCount = 0
+	local staticCount = 0
 	for i = 1, #bodyIDs do
 		local bodyID = bodyIDs[i]
 		local bodyData = bodiesData[bodyID]
 		local bodyCache = bodyCaches[bodyID]
 		if bodyData and bodyCache then
 			local bodyType = bodyData[BODY_DATA_TYPE]
-			local active = false
-			if bodyType == TLP2D_Body_Type_Dynamic then
-				active = bodyCache.awake == true
-			elseif bodyType == TLP2D_Body_Type_Kinematic then
-				active = bodyData[BODY_DATA_LINEAR_VELOCITY_X] ~= 0
-					or bodyData[BODY_DATA_LINEAR_VELOCITY_Y] ~= 0
-					or bodyData[BODY_DATA_ANGULAR_VELOCITY] ~= 0
+			if bodyType == TLP2D_Body_Type_Static then
+				if bodyHasCollisionShape(bodyData) then
+					staticCount = staticCount + 1
+				end
+			else
+				local active = false
+				if bodyType == TLP2D_Body_Type_Dynamic then
+					active = bodyCache.awake == true
+				elseif bodyType == TLP2D_Body_Type_Kinematic then
+					active = bodyData[BODY_DATA_LINEAR_VELOCITY_X] ~= 0
+						or bodyData[BODY_DATA_LINEAR_VELOCITY_Y] ~= 0
+						or bodyData[BODY_DATA_ANGULAR_VELOCITY] ~= 0
+				end
+				if active and bodyHasCollisionShape(bodyData) then
+					bodyCache.broadphaseActive = true
+					activeCount = activeCount + 1
+				end
 			end
-			if active and bodyHasCollisionShape(bodyData) then
-				bodyCache.broadphaseActive = true
+		end
+	end
+	if activeCount == 0 then
+		return
+	end
+	-- Hybrid static pass: when there are few static bodies relative to active
+	-- bodies, query the dynamic tree once per static AABB instead of querying
+	-- the spatial hash once per active body. Hits are buffered per active body
+	-- and reported before that body's tree results, so static contacts keep the
+	-- deterministic body-order discovery of the hash backend while broadphase
+	-- work stays proportional to the smaller side.
+	local useStaticPass = mode == "hybrid" and staticCount > 0 and staticCount * 4 <= activeCount
+	if useStaticPass then
+		for i = 1, #bodyIDs do
+			local bodyID = bodyIDs[i]
+			local bodyData = bodiesData[bodyID]
+			local bodyCache = bodyCaches[bodyID]
+			if bodyData and bodyCache and bodyData[BODY_DATA_TYPE] == TLP2D_Body_Type_Static
+				and bodyHasCollisionShape(bodyData) then
 				local aabb = TLP2D_Body_getTransformedAABB(bodyData, bodyCache)
-				if spatialHashMap then
-					local candidates = spatialHashMap:queryAABB(aabb[1], aabb[2], aabb[3], aabb[4])
-					for c = 1, #candidates do
-						worldState.tryPair(worldData, bodyID, candidates[c].customData, stepIndex)
+				local count = physicsInternal.dynTreeQueryInto(
+					broadphaseTree,
+					aabb[1],
+					aabb[2],
+					aabb[3],
+					aabb[4],
+					queryStack,
+					queryResults
+				)
+				for c = 1, count do
+					local otherID = queryResults[c].customData
+					local otherCache = bodyCaches[otherID]
+					if otherCache and otherCache.broadphaseActive then
+						local hits = otherCache.broadphaseStaticHits
+						if not hits then
+							hits = {}
+							otherCache.broadphaseStaticHits = hits
+						end
+						hits[#hits + 1] = bodyID
 					end
-				else
-					for j = 1, #bodyIDs do
-						worldState.tryPair(worldData, bodyID, bodyIDs[j], stepIndex)
+					queryResults[c] = nil
+				end
+			end
+		end
+	end
+	for i = 1, #bodyIDs do
+		local bodyID = bodyIDs[i]
+		local bodyData = bodiesData[bodyID]
+		local bodyCache = bodyCaches[bodyID]
+		if bodyData and bodyCache and bodyCache.broadphaseActive then
+			local aabb = TLP2D_Body_getTransformedAABB(bodyData, bodyCache)
+			if useStaticPass then
+				local hits = bodyCache.broadphaseStaticHits
+				if hits then
+					for h = 1, #hits do
+						worldState.tryPair(worldData, bodyID, hits[h], stepIndex)
+						hits[h] = nil
 					end
+				end
+			end
+			if mode == "hash" then
+				local count = physicsInternal.spatialHashMapQueryInto(
+					spatialHashMap,
+					aabb[1],
+					aabb[2],
+					aabb[3],
+					aabb[4],
+					spatialQueryScratch,
+					queryResults
+				)
+				for c = 1, count do
+					worldState.tryPair(worldData, bodyID, queryResults[c].customData, stepIndex)
+					queryResults[c] = nil
+				end
+			elseif mode == "tree" or (mode == "hybrid" and (useStaticPass or staticCount == 0)) then
+				local count = physicsInternal.dynTreeQueryInto(
+					broadphaseTree,
+					aabb[1],
+					aabb[2],
+					aabb[3],
+					aabb[4],
+					queryStack,
+					queryResults
+				)
+				for c = 1, count do
+					worldState.tryPair(worldData, bodyID, queryResults[c].customData, stepIndex)
+					queryResults[c] = nil
+				end
+			else
+				-- Hybrid fallback: many static bodies relative to active bodies.
+				-- Query the hash (statics) first and the tree (dynamic/kinematic)
+				-- second, keeping static contacts ahead of dynamic contacts.
+				local count = physicsInternal.spatialHashMapQueryInto(
+					spatialHashMap,
+					aabb[1],
+					aabb[2],
+					aabb[3],
+					aabb[4],
+					spatialQueryScratch,
+					queryResults
+				)
+				for c = 1, count do
+					worldState.tryPair(worldData, bodyID, queryResults[c].customData, stepIndex)
+					queryResults[c] = nil
+				end
+				count = physicsInternal.dynTreeQueryInto(
+					broadphaseTree,
+					aabb[1],
+					aabb[2],
+					aabb[3],
+					aabb[4],
+					queryStack,
+					queryResults
+				)
+				for c = 1, count do
+					worldState.tryPair(worldData, bodyID, queryResults[c].customData, stepIndex)
+					queryResults[c] = nil
 				end
 			end
 		end
@@ -6253,7 +6600,7 @@ function worldState.physicsStep(worldData, deltaTime)
 		local bodyID = bodyIDs[i]
 		local bodyCache = bodyCaches[bodyID]
 		if bodyCache.spatialHashDirty or bodyCache.needUpdateTransform then
-			worldState.syncBodySpatialHash(worldData, bodyID)
+			worldState.syncBodyBroadphase(worldData, bodyID)
 		end
 	end
 	worldState.broadphase(worldData, stepIndex)
@@ -6267,6 +6614,7 @@ function worldState.physicsStep(worldData, deltaTime)
 end
 
 function worldState.advance(worldData, deltaTime)
+	worldState.assertBodiesHaveMaterials(worldData)
 	local subSteps = worldData.subSteps
 	local subDeltaTime = deltaTime / subSteps
 	for _ = 1, subSteps do
@@ -6465,7 +6813,7 @@ function worldState.validateRestoreBody(bodyID, bodyData)
 	}
 end
 
-function worldState.buildBodiesFromDeserialized(latestBodyID, bodiesData, gridSize)
+function worldState.buildBodiesFromDeserialized(latestBodyID, bodiesData, gridSize, maximumCells, broadphase)
 	if not isInteger(latestBodyID) or latestBodyID < 0 then
 		error("latestBodyID must be a non-negative integer", 0)
 	end
@@ -6492,7 +6840,8 @@ function worldState.buildBodiesFromDeserialized(latestBodyID, bodiesData, gridSi
 	local newBodiesData = {}
 	local newBodyCaches = {}
 	local newBodyIDs = {}
-	local newSpatialHashMap = TLP2D.SpatialHashMap.new(gridSize)
+	local newSpatialHashMap = TLP2D.SpatialHashMap.new(gridSize, maximumCells)
+	local newBroadphaseTree = TLP2D.DynAABBTree.new()
 	for i = 1, #validated do
 		local validatedBody = validated[i]
 		local bodyID = validatedBody[1]
@@ -6507,13 +6856,36 @@ function worldState.buildBodiesFromDeserialized(latestBodyID, bodiesData, gridSi
 			bodyData[index] = validatedBody[index]
 		end
 		bodyCache.spatialHashMapElementID = newSpatialHashMap:addElement(bodyID)
+		bodyCache.treeElementID = newBroadphaseTree:addElement(bodyID)
 		worldState.markBodyGeometryDirty(bodyCache)
 		newBodiesData[bodyID] = bodyData
 		newBodyCaches[bodyID] = bodyCache
 		newBodyIDs[#newBodyIDs + 1] = bodyID
 		if bodyHasCollisionShape(bodyData) then
 			local aabb = TLP2D_Body_getTransformedAABB(bodyData, bodyCache)
-			newSpatialHashMap:updateElement(bodyCache.spatialHashMapElementID, aabb[1], aabb[2], aabb[3], aabb[4])
+			local bodyType = bodyData[BODY_DATA_TYPE]
+			local kind
+			if broadphase == "tree" then
+				kind = 2
+			elseif broadphase == "hash" then
+				kind = 1
+			elseif bodyType == TLP2D_Body_Type_Static then
+				kind = 1
+			else
+				kind = 2
+			end
+			if kind == 1 then
+				newSpatialHashMap:updateElement(
+					bodyCache.spatialHashMapElementID,
+					aabb[1],
+					aabb[2],
+					aabb[3],
+					aabb[4]
+				)
+			else
+				newBroadphaseTree:updateElement(bodyCache.treeElementID, aabb[1], aabb[2], aabb[3], aabb[4])
+			end
+			bodyCache.broadphasePlacement = kind
 		end
 		bodyCache.spatialHashDirty = false
 	end
@@ -6523,6 +6895,7 @@ function worldState.buildBodiesFromDeserialized(latestBodyID, bodiesData, gridSi
 		bodyCaches = newBodyCaches,
 		bodyIDs = newBodyIDs,
 		spatialHashMap = newSpatialHashMap,
+		broadphaseTree = newBroadphaseTree,
 	}
 end
 
@@ -6544,7 +6917,16 @@ function TLP2D.World.deserialize(worldID, bodiesBuffer)
 		error("bad argument #2 'bodiesBuffer': failed to deserialize bodies: " .. tostring(latestBodyID), 2)
 	end
 	local gridSize = worldData.spatialHashMap:getGridSize()
-	local buildOK, built = pcall(worldState.buildBodiesFromDeserialized, latestBodyID, bodiesData, gridSize)
+	local maximumCells = worldData.spatialHashMap:getMaximumCells()
+	local broadphase = worldData.broadphase
+	local buildOK, built = pcall(
+		worldState.buildBodiesFromDeserialized,
+		latestBodyID,
+		bodiesData,
+		gridSize,
+		maximumCells,
+		broadphase
+	)
 	if not buildOK then
 		error("bad argument #2 'bodiesBuffer': invalid serialized bodies: " .. tostring(built), 2)
 	end
@@ -6553,6 +6935,7 @@ function TLP2D.World.deserialize(worldID, bodiesBuffer)
 	worldData.bodyCaches = built.bodyCaches
 	worldData.bodyIDs = built.bodyIDs
 	worldData.spatialHashMap = built.spatialHashMap
+	worldData.broadphaseTree = built.broadphaseTree
 	worldData.freeBodyIDList = {}
 	worldData.contacts = {}
 	worldData.contactCache = {}
@@ -6576,7 +6959,7 @@ if env == "LuaJIT-WOS" then
  			end,
 		})
 	end
-elseif env == "LuaJIT" or env == "Lua 5.1" then
+elseif env == "LuaJIT" or env == "Lua 5.1" or env == "Luau" then
 	-- Lua 5.1 / LuaJIT only honour __gc on userdata, not on tables. A tiny
 	-- newproxy() sentinel is stored in the object and finalizes it when the
 	-- object (and therefore the sentinel) becomes unreachable. The public
@@ -6604,6 +6987,16 @@ elseif env == "LuaJIT" or env == "Lua 5.1" then
 		end
 	end
 elseif env == "Lua 5.2" or env == "Lua 5.3" or env == "Lua 5.4" or env == "Lua 5.5" then
+	setObjectMetatable = function(object, index, gc)
+		return setmetatable(object, {
+			__index = index,
+			__gc = gc,
+		})
+	end
+end
+
+if setObjectMetatable == nil and env == "Luau" then
+	-- Luau builds without newproxy can rely on the native table __gc hook.
 	setObjectMetatable = function(object, index, gc)
 		return setmetatable(object, {
 			__index = index,
@@ -6790,7 +7183,7 @@ if setObjectMetatable then
 	--- rectangle { width, height }, polygon vertex list or 0 when shapeless).
 	---@return TLP2D.ShapeData shapeData Copy of the shape payload.
 	function TLP2D.BodyObject:getShapeData()
-		return TLP2D.World.getBodyShapeData(self._world._worldID, self._bodyID)
+		return TLP2D.World.getBodyData(self._world._worldID, self._bodyID)
 	end
 
 	--- Get the circle radius, or 0 for non-circle shapes.
@@ -6889,12 +7282,13 @@ if setObjectMetatable then
 	---@field _bodies TLP2D.BodyObject[] Body wrappers owned by this world.
 	TLP2D.WorldObject = {}
 
-	--- Create a new WorldObject wrapping a fresh physics world with default
-	--- settings.
+	--- Create a new WorldObject wrapping a fresh physics world. Accepts the
+	--- same optional options table as TLP2D.World.create(options).
+	---@param options? { gridSize?: number, maximumCells?: integer } Optional spatial-hash configuration.
 	---@return TLP2D.WorldObject worldObject New world wrapper.
-	function TLP2D.WorldObject.new()
+	function TLP2D.WorldObject.new(options)
 		local worldObject = {
-			_worldID = TLP2D.World.create(),
+			_worldID = TLP2D.World.create(options),
 			_bodies = {},
 		}
 		setObjectMetatable(worldObject, TLP2D.WorldObject, TLP2D.WorldObject.delete)
@@ -6986,14 +7380,6 @@ if setObjectMetatable then
 		TLP2D.World.clearBodies(self._worldID)
 	end
 
-	--- Legacy helper: add (x, y) directly to the velocity of every awake dynamic
-	--- body without waking sleeping bodies.
-	---@param x number Velocity delta X.
-	---@param y number Velocity delta Y.
-	function TLP2D.WorldObject:applyGravity(x, y)
-		TLP2D.World.applyGravity(self._worldID, x, y)
-	end
-
 	--- Get the world's rectangular boundary; returns nil, 0, 0, 0 when disabled.
 	---@return number? minX Minimum X, or nil when disabled.
 	---@return number minY Minimum Y.
@@ -7013,19 +7399,6 @@ if setObjectMetatable then
 		TLP2D.World.setBoundary(self._worldID, minX, minY, maxX, maxY)
 	end
 
-	--- Get velocity-solver iterations per physics substep.
-	---@return integer iterations Solver iteration count.
-	function TLP2D.WorldObject:getIterations()
-		return TLP2D.World.getIterations(self._worldID)
-	end
-
-	--- Set velocity-solver iterations per physics substep (positive values are
-	--- floored and clamped to at least 1; <= 0 resets to the default).
-	---@param iterations number Solver iteration count.
-	function TLP2D.WorldObject:setIterations(iterations)
-		TLP2D.World.setIterations(self._worldID, iterations)
-	end
-
 	--- Get the spatial-hash cell size in world units.
 	---@return number gridSize Positive cell size.
 	function TLP2D.WorldObject:getGridSize()
@@ -7036,6 +7409,30 @@ if setObjectMetatable then
 	---@param size number Positive finite cell size.
 	function TLP2D.WorldObject:setGridSize(size)
 		TLP2D.World.setGridSize(self._worldID, size)
+	end
+
+	--- Get the spatial-hash maximum cell footprint.
+	---@return integer maximumCells Positive integer cell limit.
+	function TLP2D.WorldObject:getSpatialHashMapMaximumCells()
+		return TLP2D.World.getSpatialHashMapMaximumCells(self._worldID)
+	end
+
+	--- Set the spatial-hash maximum cell footprint (positive integer).
+	---@param maximumCells integer Positive integer cell limit.
+	function TLP2D.WorldObject:setSpatialHashMapMaximumCells(maximumCells)
+		TLP2D.World.setSpatialHashMapMaximumCells(self._worldID, maximumCells)
+	end
+
+	--- Get the broadphase backend mode.
+	---@return "hybrid"|"hash"|"tree" mode Active broadphase mode.
+	function TLP2D.WorldObject:getBroadphase()
+		return TLP2D.World.getBroadphase(self._worldID)
+	end
+
+	--- Select the broadphase backend: "hybrid", "hash" or "tree".
+	---@param mode "hybrid"|"hash"|"tree" Broadphase mode.
+	function TLP2D.WorldObject:setBroadphase(mode)
+		TLP2D.World.setBroadphase(self._worldID, mode)
 	end
 
 	--- Advance the simulation through the fixed-timestep accumulator. Returns
@@ -7053,13 +7450,14 @@ if setObjectMetatable then
 		TLP2D.World.step(self._worldID, deltaTime)
 	end
 
-	--- Alias of WorldObject:getIterations(): velocity-solver iterations per substep.
+	--- Get velocity-solver iterations per physics substep.
 	---@return integer iterations Solver iteration count.
 	function TLP2D.WorldObject:getSolverIterations()
 		return TLP2D.World.getSolverIterations(self._worldID)
 	end
 
-	--- Alias of WorldObject:setIterations(): sets velocity-solver iterations.
+	--- Set velocity-solver iterations per physics substep (positive values are
+	--- floored and clamped to at least 1; <= 0 resets to the default).
 	---@param iterations number Solver iteration count.
 	function TLP2D.WorldObject:setSolverIterations(iterations)
 		TLP2D.World.setSolverIterations(self._worldID, iterations)

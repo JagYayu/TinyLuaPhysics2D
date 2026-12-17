@@ -6,6 +6,38 @@ All notable versions of TinyLuaPhysics2D. The library is a single pure-Lua file 
 
 Maintenance: TinyLuaPhysics was originally created and maintained by JagYayu (v0.3). Since v0.4.0, TinyLuaPhysics2D has been directed and maintained by JagYayu, with AI assisting in implementation, testing, documentation, and benchmarking.
 
+## 0.6.0
+
+### Added
+
+- **Hybrid broadphase.** `World` now uses both broadphase structures together: static bodies live in the `SpatialHashMap` and dynamic/kinematic bodies live in the `DynAABBTree`. `World.setBroadphase(worldID, mode)` / `World.getBroadphase(worldID)` select `'hybrid'` (default), `'hash'` or `'tree'`; switching modes moves placements without changing positions, contacts, feature IDs, accumulated impulses or sleep state. OO wrappers `world:setBroadphase` / `world:getBroadphase` are provided.
+- **Configurable spatial hash defaults.** `SpatialHashMap.DefaultGridSize` (50) and `SpatialHashMap.DefaultMaximumCells` (100000) are public mutable defaults; each hash can override them via `SpatialHashMap.new(gridSize, maximumCells)` or `map:setMaximumCells(maximumCells)`. Worlds accept `World.create({gridSize=..., maximumCells=...})` (and `WorldObject.new(options)`), validate unknown options, allocate the world ID only after validation succeeds, and expose `World.getSpatialHashMapMaximumCells` / `World.setSpatialHashMapMaximumCells` (plus OO wrappers). Existing footprints are validated before mutations and errors are atomic.
+- **Materialless startup mode.** `Material.reset(withoutDefaultMaterials)` accepts an optional boolean. With `true` no built-in materials are registered, the registry is empty, the default material is `nil`, `TLP2D.Body.DefaultMaterial` is 0 and material IDs restart at 1 on future registration. A Dynamic shaped body without a material (or with an unknown ID) raises a descriptive error on mass queries, `World.step`/`tick` and `serialize`; `World.setBodyMaterial` or `Material.setDefaultMaterial` restores validity. Static/Kinematic and shapeless bodies can still be stepped.
+- **Luau support.** The engine now recognizes Luau automatically and runs in the Lua 5.1-compatible subset (no `load`, `require`, `collectgarbage` or `bit` usage). The OO layer uses a `newproxy` sentinel when available and falls back to table `__gc`; `Serializer.type` is `"Default"`. A Node.js `luau-web` WASM test harness (`tests/run_luau.mjs`) runs the full suite on both builds and is part of the default `run_tests.py` runtime set.
+- **Hybrid broadphase optimizations.** When static bodies are few relative to active bodies, each static AABB queries the dynamic tree once and its hits are buffered per active body (reported before that body's tree results) instead of querying the spatial hash per active body. The default sleep time threshold is now 0.25 s (faster resting response and more consistent resting behavior between broadphase modes).
+- **New test suites.** `test_config.lua`, `test_broadphase.lua` and `test_material.lua` cover configurable defaults, world options, per-mode physics/contacts/sleep/deserialization equivalence and materialless behavior. Total suite: **3024 tests** across 18 configurations (standard + minified on Lua 5.1–5.5, LuaJIT 2.0/2.1, Luau and the strict WOS sandbox).
+
+### Changed
+
+- World stepping and solving use the hybrid broadphase by default; sleeping bodies are still retained in their configured structure so moving bodies can find and wake them. `World.deserialize` preserves the target world's broadphase mode, grid size and maximum cells.
+- The spatial-hash defaults are no longer hard-coded inside the module: they live only on `TLP2D.SpatialHashMap` (`DefaultGridSize`, `DefaultMaximumCells`) and are read when a hash or world is created.
+- The active default-material field remains `TLP2D.Body.DefaultMaterial`; solver iteration tuning is exposed as `TLP2D.World.DefaultSolverIterations` together with `getSolverIterations` / `setSolverIterations`.
+- Tests now also run under Luau (via `luau-web` WASM) and minified builds; `collectgarbage`-dependent finalizer tests are skipped where the runtime does not expose or execute finalizers.
+
+### Removed
+
+- Removed legacy `World.applyGravity` (and `world:applyGravity`) — use `World.setGravity` / `world:setGravity` for per-step gravity acceleration.
+- Removed `World.getIterations` / `World.setIterations` and OO aliases; use `World.getSolverIterations` / `World.setSolverIterations`. Removed `World.DefaultIterations`.
+- Removed `World.DefaultGridSize`; spatial-hash defaults now live on `SpatialHashMap`. Removed `World.getBodyShapeData` (use `World.getBodyData`).
+- Removed all legacy `TLP2D.Body.Default*` constants except `DefaultMaterial`.
+- Removed compatibility-only parameters from `Collision.intersectPolygonWithCircle`, `Collision.contactPolygonWithCircle` and `Collision.contactPolygonWithPolygon`.
+- Removed the legacy `docs/README_ZH_CN.md` redirect and stale development doc fragments; documentation now describes only the current API.
+
+### Benchmarks and verification
+
+- Both standard and minified builds pass the runtime test matrix, the strict WOS sandbox pass, the bytecode global audit (zero global writes, only whitelisted global reads) and the LuaLS Hint-level check.
+- Updated benchmark tooling adds broadphase-mode measurements (`hybrid` / `hash` / `tree`) and runs on LuaJIT/Lua 5.1–5.5 plus Luau; see [BENCHMARKS.md](BENCHMARKS.md).
+
 ## 0.5.2
 
 ### Added

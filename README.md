@@ -6,10 +6,10 @@
 
 **A lightweight, zero-dependency 2D rigid-body physics engine written in pure Lua.**
 
-[![Version](https://img.shields.io/badge/version-0.5.2-2563eb.svg)](docs/CHANGELOG.md)
-[![Lua](https://img.shields.io/badge/Lua-5.1%20%7C%205.2%20%7C%205.3%20%7C%205.4%20%7C%205.5%20%7C%20LuaJIT-2d79c7.svg)](#compatibility-and-verification)
+[![Version](https://img.shields.io/badge/version-0.6.0-2563eb.svg)](docs/CHANGELOG.md)
+[![Lua](https://img.shields.io/badge/Lua-5.1%20%7C%205.2%20%7C%205.3%20%7C%205.4%20%7C%205.5%20%7C%20LuaJIT%20%7C%20Luau-2d79c7.svg)](#compatibility-and-verification)
 [![License](https://img.shields.io/badge/license-WTFPL-16a34a.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-2320%20passing-22c55e.svg)](#compatibility-and-verification)
+[![Tests](https://img.shields.io/badge/tests-3024%20passing-22c55e.svg)](#compatibility-and-verification)
 
 **English** · [简体中文](README_ZhCn.md)
 
@@ -17,15 +17,15 @@
 
 ---
 
-TinyLuaPhysics2D ships as a single pure-Lua file and is designed for games and simulations that need a compact, embeddable physics core — including the sandboxed Lua environment of Crypt of the NecroDancer (WOS) mods. Current version: **0.5.2**, released under the [WTFPL](LICENSE).
+TinyLuaPhysics2D ships as a single pure-Lua file and is designed for games and simulations that need a compact, embeddable physics core — including the sandboxed Lua environment of Crypt of the NecroDancer (WOS) mods, and runs on LuaJIT, Lua 5.1–5.5 and Luau. Current version: **0.6.0**, released under the [WTFPL](LICENSE).
 
 ## Features
 
 **Simulation**
 - **Rigid bodies** — Static, Kinematic and Dynamic bodies with mass and rotational inertia derived from shape and density.
 - **Shapes** — Circle, rectangle and convex-polygon shapes, plus named predefined polygons.
-- **Materials** — eight built-in materials and custom materials with density, restitution, static/dynamic friction, a friction-combine rule and linear/angular drag.
-- **Broadphase** — built-in `SpatialHashMap` (the default world broadphase) and a dynamic `DynAABBTree`.
+- **Materials** — eight built-in materials and custom materials with density, restitution, static/dynamic friction, a friction-combine rule and linear/angular drag. `Material.reset(true)` starts with an empty registry for applications that only want their own materials; a Dynamic shaped body without a material raises an explicit error when mass is queried, simulated or serialized.
+- **Broadphase** — worlds combine a dynamic `DynAABBTree` and a `SpatialHashMap` in the default `'hybrid'` mode (static bodies in the hash, dynamic/kinematic bodies in the tree), with selectable `'hash'` and `'tree'` modes. Spatial-hash grid size and maximum cells are configurable per instance/world or through the public `SpatialHashMap.DefaultGridSize` / `DefaultMaximumCells` defaults.
 
 **Stability & performance**
 - **Collision detection** — AABB, circle-circle, circle-convex-polygon and SAT convex-polygon tests with strict overlap semantics and stable reference/incident-face clipping.
@@ -36,7 +36,7 @@ TinyLuaPhysics2D ships as a single pure-Lua file and is designed for games and s
 **Integration**
 - **Serialization** — safe deterministic text format (never executes code) and an `LJBuffer` backend on LuaJIT 2.1 / WOS; materials are saved by name and snapshots are fully validated before replacing a world.
 - **Two APIs** — functional `TLP2D.World` / `TLP2D.Body` style calls and optional `WorldObject` / `BodyObject` wrappers with safe finalizers.
-- **Sandbox-safe** — automatic environment detection, no global writes and only sandbox-whitelisted global reads on Lua 5.1–5.5, LuaJIT 2.0/2.1 and the default WOS mod sandbox.
+- **Sandbox-safe** — automatic environment detection, no global writes and only sandbox-whitelisted global reads on Lua 5.1–5.5, LuaJIT 2.0/2.1, Luau and the default WOS mod sandbox.
 - **Performance-oriented** — cached transforms and masses, numeric contact-pair caches, sleep-aware broadphase queries, defensive getters and full LuaLS type annotations.
 
 ## Files
@@ -54,7 +54,7 @@ local World = TLP2D.World
 
 local world = World.create()
 World.setGravity(world, 0, -9.8)                 -- gravity in units/s^2
-World.setIterations(world, 8)                    -- solver iterations (8-12 recommended)
+World.setSolverIterations(world, 8)              -- solver iterations (8-12 recommended)
 World.setBoundary(world, -100, -100, 100, 100)   -- optional invisible boundary
 
 local floor = World.createStaticBody(world)
@@ -135,9 +135,10 @@ Custom materials must be registered before restoring a snapshot that references 
 - **Coordinates and units**: world units are arbitrary (metres, pixels, tiles — just stay consistent); gravity is a world acceleration; rotations are in radians; positive rotation follows the standard math convention (+X towards +Y). Circles store a radius; rectangles store full `width` and `height` centred on the body origin; polygons store convex local-space vertices and are normalized to counter-clockwise order.
 - **Bodies**: Static and Kinematic bodies behave as infinite mass. Kinematic bodies move by their prescribed velocity without gravity, drag or collision response. Dynamic bodies receive gravity, drag, collision impulses, boundary constraints and sleeping. New bodies have no shape until one is assigned.
 - **Time stepping**: `World.tick(worldID, dt)` accumulates elapsed time and runs whole fixed steps (default 1/60 s, at most 8 per call), dropping excessive backlog. `World.step(worldID, dt)` advances directly for deterministic tests or your own loop. `subSteps` splits one advance into multiple physics steps; `iterations` controls solver iterations against cached contacts.
-- **Shapes and materials**: use `World.setBodyShapeCircle/Rectangle/Polygon` and `World.setBodyMaterial` on a body, and keep the IDs returned by creation calls. Shape and material changes automatically refresh mass, AABB and contacts.
+- **Shapes and materials**: use `World.setBodyShapeCircle/Rectangle/Polygon` and `World.setBodyMaterial` on a body, and keep the IDs returned by creation calls. Shape and material changes automatically refresh mass, AABB and contacts. New bodies copy the current default material; `Material.reset(true)` clears built-ins and leaves new bodies without a material (ID 0). Dynamic shaped bodies without a material raise explicit errors when mass is queried, stepped/ticked, or serialized until assigned a registered material with `World.setBodyMaterial`.
+- **Broadphase**: `World.create({gridSize=..., maximumCells=...})` configures a world's spatial hash at creation; `World.setGridSize` / `World.setSpatialHashMapMaximumCells` change it later. `World.setBroadphase(worldID, 'hybrid' | 'hash' | 'tree')` selects the broadphase backend without moving bodies or waking sleeping ones.
 - **Sleeping**: dynamic bodies connected by active contacts form islands. Low-motion islands sleep after the configured time threshold and stop consuming solver/broadphase work; setters, collisions with moving bodies and kinematic motion wake them. Sleep is enabled by default.
-- **Serialization**: `World.serialize(worldID)` / `World.deserialize(worldID, buffer)` save and restore bodies, shapes, state and material names; world settings (gravity, timestep, solver, sleep, boundary, grid) are preserved by deserialization.
+- **Serialization**: `World.serialize(worldID)` / `World.deserialize(worldID, buffer)` save and restore bodies, shapes, state and material names; world settings (gravity, timestep, solver, sleep, boundary, broadphase mode, grid size and maximum cells) are preserved by deserialization.
 
 ## Documentation
 
@@ -150,8 +151,8 @@ Custom materials must be registered before restoring a snapshot that references 
 
 ## Compatibility and verification
 
-- Lua 5.1, 5.2, 5.3, 5.4, 5.5, LuaJIT 2.0/2.1 and the strict WOS/NecroDancer mod sandbox; environment detection is automatic and safe in restricted sandboxes.
-- Verified by **2320 tests** across 16 runtime configurations (both the standard and minified builds on Lua 5.1–5.5, LuaJIT 2.0/2.1 and a strict WOS sandbox), plus a bytecode audit of both builds enforcing zero global writes and only sandbox-whitelisted global reads.
+- Lua 5.1, 5.2, 5.3, 5.4, 5.5, LuaJIT 2.0/2.1, Luau and the strict WOS/NecroDancer mod sandbox; environment detection is automatic and safe in restricted sandboxes.
+- Verified by **3024 tests** across 18 runtime configurations (both the standard and minified builds on Lua 5.1–5.5, LuaJIT 2.0/2.1, Luau via the `luau-web` WASM runtime and a strict WOS sandbox), plus a bytecode audit of both builds enforcing zero global writes and only sandbox-whitelisted global reads.
 - Full LuaLS annotations on the standard build (sumneko.lua 3.19.4 reports no diagnostics at Hint level).
 - Written for performance: cached transforms and masses, numeric contact-pair caches, warm-started persistent manifolds, sleep-aware broadphase queries, defensive getters and safe finalizers.
 

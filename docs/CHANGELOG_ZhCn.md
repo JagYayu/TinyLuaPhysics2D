@@ -6,6 +6,38 @@ TinyLuaPhysics2D 的重要版本记录。本库是单个纯 Lua 文件，无外�
 
 维护说明：TinyLuaPhysics 最初由 JagYayu 创建并维护（v0.3）。自 v0.4.0 起，TinyLuaPhysics2D 由 JagYayu 主导并维护，AI 协助完成实现、测试、文档与基准测试工作。
 
+## 0.6.0
+
+### 新增
+
+- **混合宽相。** `World` 现在组合使用两套宽相结构：Static 刚体放入 `SpatialHashMap`，Dynamic/Kinematic 刚体放入 `DynAABBTree`。`World.setBroadphase(worldID, mode)` / `World.getBroadphase(worldID)` 可选择 `'hybrid'`（默认）、`'hash'` 或 `'tree'`；切换模式会迁移放置，但不改变位置、接触、feature ID、累计冲量或休眠状态。同时提供 OO 方法 `world:setBroadphase` / `world:getBroadphase`。
+- **可配置的空间哈希默认值。** `SpatialHashMap.DefaultGridSize`（50）与 `SpatialHashMap.DefaultMaximumCells`（100000）成为公开可修改的默认值；每个哈希可通过 `SpatialHashMap.new(gridSize, maximumCells)` 或 `map:setMaximumCells(maximumCells)` 覆盖。世界支持 `World.create({gridSize=..., maximumCells=...})`（以及 `WorldObject.new(options)`），拒绝未知选项，并在校验成功后才分配世界 ID；提供 `World.getSpatialHashMapMaximumCells` / `World.setSpatialHashMapMaximumCells`（及 OO 包装）。修改前会校验现有占用，出错时保持原子性。
+- **无默认材质模式。** `Material.reset(withoutDefaultMaterials)` 接受可选布尔参数。传 `true` 时不注册任何内置材质，注册表为空，默认材质为 `nil`，`TLP2D.Body.DefaultMaterial` 为 0，之后注册新材质时 ID 从 1 开始。没有材质（或 ID 未知）的 Dynamic 有形状刚体在查询质量、`World.step`/`tick` 与 `serialize` 时会抛出明确错误；通过 `World.setBodyMaterial` 或 `Material.setDefaultMaterial` 可恢复有效状态。Static/Kinematic 与无形状刚体仍可推进。
+- **Luau 支持。** 引擎现可自动识别 Luau，并保持在 Lua 5.1 兼容子集内（不使用 `load`、`require`、`collectgarbage` 或 `bit`）。OO 层在 `newproxy` 可用时使用哨兵，否则回退到表 `__gc`；`Serializer.type` 为 `"Default"`。新增 Node.js `luau-web` WASM 测试运行器（`tests/run_luau.mjs`），在标准版与压缩版上运行完整测试，并默认纳入 `run_tests.py`。
+- **混合宽相优化。** 当静态体相对活跃体较少时，每个静态 AABB 只查询一次动态树，命中结果按活跃体缓冲（在该活跃体自身的树结果之前报告），不再为每个活跃体查询空间哈希。默认休眠时间阈值调整为 0.25 秒（静止响应更快，不同宽相位模式的静止行为更一致）。
+- **新增测试套件。** `test_config.lua`、`test_broadphase.lua` 与 `test_material.lua` 覆盖可配置默认值、世界选项、各宽相模式的物理/接触/休眠/反序列化等价性，以及无材质行为。测试总数为 **3024 项**，覆盖 18 种配置（Lua 5.1–5.5、LuaJIT 2.0/2.1、Luau 与严格 WOS 沙箱上的标准版和压缩版）。
+
+### 变更
+
+- 世界步进与求解默认使用混合宽相；休眠刚体仍保留在配置的结构中，便于运动刚体找到并唤醒它们。`World.deserialize` 会保留目标世界的宽相模式、网格大小与最大单元数。
+- 空间哈希默认值不再写死在模块内部，只保存在 `TLP2D.SpatialHashMap`（`DefaultGridSize`、`DefaultMaximumCells`）上，并在创建哈希/世界时读取。
+- 当前默认材质字段仍为 `TLP2D.Body.DefaultMaterial`；求解器迭代调参统一为 `TLP2D.World.DefaultSolverIterations` 与 `getSolverIterations` / `setSolverIterations`。
+- 测试现同样覆盖 Luau（通过 `luau-web` WASM）与压缩版；在运行时不提供或不执行终结器的环境中，依赖 `collectgarbage` 的终结器测试会被跳过。
+
+### 移除
+
+- 移除遗留的 `World.applyGravity`（及 `world:applyGravity`）——请使用 `World.setGravity` / `world:setGravity` 提供每步重力加速度。
+- 移除 `World.getIterations` / `World.setIterations` 及 OO 别名；请使用 `World.getSolverIterations` / `World.setSolverIterations`。移除 `World.DefaultIterations`。
+- 移除 `World.DefaultGridSize`；空间哈希默认值改由 `SpatialHashMap` 管理。移除 `World.getBodyShapeData`（请使用 `World.getBodyData`）。
+- 移除除 `DefaultMaterial` 之外的旧版 `TLP2D.Body.Default*` 常量。
+- 移除 `Collision.intersectPolygonWithCircle`、`Collision.contactPolygonWithCircle` 与 `Collision.contactPolygonWithPolygon` 上仅用于兼容的参数。
+- 移除遗留的 `docs/README_ZH_CN.md` 重定向与过时的开发文档片段；文档现在只描述当前 API。
+
+### 基准与验证
+
+- 标准版与压缩版均通过运行时测试矩阵、严格 WOS 沙箱测试、字节码全局变量审计（零全局写入、仅读取白名单全局变量）与 LuaLS Hint 级别检查。
+- 更新后的基准工具新增宽相模式测量（`hybrid` / `hash` / `tree`），并支持 LuaJIT、Lua 5.1–5.5 与 Luau；详见 [BENCHMARKS_ZhCn.md](BENCHMARKS_ZhCn.md)。
+
 ## 0.5.2
 
 ### 新增

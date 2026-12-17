@@ -1,6 +1,6 @@
 # TinyLuaPhysics2D API Reference
 
-Version: **0.5.2**  
+Version: **0.6.0**  
 **English** | [简体中文](API_ZhCn.md) · [README](../README.md)
 
 This reference documents every public module, field and function of TinyLuaPhysics2D, including the optional object-oriented layer. The library is loaded as one table:
@@ -11,7 +11,7 @@ local TLP2D = dofile("dist/TinyLuaPhysics2D.lua")
 -- minified build: local TLP2D = dofile("dist/TinyLuaPhysics2DMinified.lua")
 ```
 
-Both forms return the `TLP2D` module table. All functionality is available through the functional API (`TLP2D.World`, `TLP2D.Material`, ...); `TLP2D.WorldObject` / `TLP2D.BodyObject` are optional wrappers over it.
+Both forms return the `TLP2D` module table. All functionality is available through the functional API (`TLP2D.World`, `TLP2D.Material`, ...); `TLP2D.WorldObject` / `TLP2D.BodyObject` are optional wrappers over it. The standard and minified builds run on Lua 5.1–5.5, LuaJIT 2.0/2.1, the WOS mod sandbox and Luau.
 
 ## 1. Conventions and types
 
@@ -54,23 +54,23 @@ Both forms return the `TLP2D` module table. All functionality is available throu
 - Numeric setters validate that arguments are finite numbers (and apply documented domain checks such as `> 0` or `[0, 1]`). Invalid input raises an error and leaves the previous state unchanged.
 - Functions that operate on a world/body/material raise if the ID or reference does not exist. `World.exists`, `World.hasBody` and `Material.contains` are provided for non-throwing checks.
 - Getters return numbers or detached copies of tables/vertex lists; mutating returned data does not mutate engine state.
-- Body IDs increase monotonically within a world, including across `World.clearBodies` and `World.deserialize`. Destroyed IDs are never reused.
+- Body IDs increase monotonically within a world during normal creation and `World.clearBodies`; destroyed IDs are never reused. `World.deserialize` restores the snapshot's `latestBodyID` (and body IDs) as part of replacing the world's bodies.
 - Destroyed/cleared bodies invalidate their OO wrappers; other `BodyObject` methods then raise through the underlying World API.
 
 ## 2. TLP2D top-level fields
 
 | Field | Type | Description |
 |---|---|---|
-| `TLP2D.version` | string | Library semantic version, currently `"0.5.2"`. |
+| `TLP2D.version` | string | Library semantic version, currently `"0.6.0"`. |
 | `TLP2D.Object` | boolean | True when the object-oriented API (`WorldObject` / `BodyObject`) is available in this runtime. |
 | `TLP2D.Vector` | table | Scalar vector math helpers (section 3). |
 | `TLP2D.Utils` | table | Array/copy/serialization utilities (section 4). |
 | `TLP2D.DynAABBTree` | table | Dynamic AABB tree broadphase container (section 5). |
-| `TLP2D.SpatialHashMap` | table | Uniform-grid spatial hash used by worlds (section 6). |
+| `TLP2D.SpatialHashMap` | table | Uniform-grid spatial hash and public default settings used by worlds (section 6). |
 | `TLP2D.Collision` | table | Low-level overlap, intersection and contact helpers (section 7). |
 | `TLP2D.Material` | table | Material registry and property accessors (section 8). |
 | `TLP2D.Shape` | table | Shape type enum and predefined polygon registry (section 9). |
-| `TLP2D.Body` | table | Body type enum and legacy default-state constants (section 10). |
+| `TLP2D.Body` | table | Body type enum and active default-material field (section 10). |
 | `TLP2D.Serializer` | table | Snapshot encode/decode functions (section 11). |
 | `TLP2D.World` | table | World creation, bodies, solver/timestep/sleep settings, stepping and serialization (section 12). |
 | `TLP2D.WorldObject`, `TLP2D.BodyObject` | tables | Optional OO wrappers (section 13); present when `TLP2D.Object` is true. |
@@ -138,11 +138,13 @@ Element records have fields `elementID`, `customData`, `placed`, and `minX/minY/
 
 ## 6. TLP2D.SpatialHashMap
 
-A uniform-grid spatial hash. Each element's AABB covers one or more grid cells; cell keys are exact strings derived from floored grid coordinates. Element IDs are monotonic and never reused (including after `clearElements`). A placement spanning more than 100000 cells raises an error.
+A uniform-grid spatial hash. Each element's AABB covers one or more grid cells; cell keys are exact strings derived from floored grid coordinates. Element IDs are monotonic and never reused (including after `clearElements`). A placement spanning more cells than the instance's configured `maximumCells` (default 100000) raises an error.
+
+Public defaults `SpatialHashMap.DefaultGridSize = 50` and `SpatialHashMap.DefaultMaximumCells = 100000` are mutable: change them before creating hashes/worlds to set new defaults for that Lua state. Constructor arguments, `World.create(options)` and the per-instance setters override them without mutating the defaults; changing a default never changes existing instances.
 
 ```lua
 local HashMap = TLP2D.SpatialHashMap
-local map = HashMap.new(4)                  -- optional grid size, default 50
+local map = HashMap.new(4, 5000)           -- optional grid size / maximum cells (defaults 50 / 100000)
 local id = map:insertElement(0, 0, 3, 3, "crate")
 for _, element in map:iteratePosition(1, 1) do print(element.customData) end
 local found = map:queryAABB(-1, -1, 10, 10) -- deduplicated, fresh list
@@ -150,7 +152,7 @@ local found = map:queryAABB(-1, -1, 10, 10) -- deduplicated, fresh list
 
 | Method | Returns | Description |
 |---|---|---|
-| `SpatialHashMap.new(gridSize?)` | map | Create an empty hash. `gridSize` is a positive finite cell size in world units; default `50`. |
+| `SpatialHashMap.new(gridSize?, maximumCells?)` | map | Create an empty hash. `gridSize` is a positive finite cell size in world units (default current `SpatialHashMap.DefaultGridSize`, initially 50); `maximumCells` is a positive integer footprint cap per element (default current `SpatialHashMap.DefaultMaximumCells`, initially 100000). Invalid arguments raise without creating a map. |
 | `map:addElement(customData)` | integer | Allocate an element ID without placing it in any cell. |
 | `map:insertElement(minX, minY, maxX, maxY, customData)` | integer | Allocate and place an element spanning the given world-space AABB (bounds are validated; min/max are normalized). |
 | `map:updateElement(elementID, minX?, minY?, maxX?, maxY?)` | boolean | Update a placement. Passing all four bounds as `nil` removes only the placement while keeping the ID allocated. Invalid bounds raise without changing the existing placement. Returns `false` for an unknown ID. |
@@ -162,7 +164,9 @@ local found = map:queryAABB(-1, -1, 10, 10) -- deduplicated, fresh list
 | `map:iterateGrid(gridX, gridY)` | iterator, list, index | Generic-for triple (like `ipairs`) over elements in the floored grid cell. An empty cell returns an empty iterator and allocates nothing. |
 | `map:iteratePosition(posX, posY)` | iterator, list, index | Same triple for the cell containing a world position. |
 | `map:getGridSize()` | number | Current cell size in world units. |
-| `map:setGridSize(gridSize)` | — | Change the cell size and re-bucket every placed element. The new footprint of every element is validated before any state changes, so errors leave the hash unchanged. |
+| `map:setGridSize(gridSize)` | — | Change the cell size and re-bucket every placed element. The new footprint of every element is validated against the instance's `maximumCells` before any state changes, so errors leave the hash unchanged. |
+| `map:getMaximumCells()` | integer | Current maximum number of cells one element may span. |
+| `map:setMaximumCells(maximumCells)` | — | Set the per-element cell-footprint cap (positive integer). All existing placed footprints are validated first; if any exceeds the new cap the call raises `new maximumCells is smaller than an existing element footprint` and changes nothing. |
 | `map:reducePosition(x, y)` | `gridX, gridY` | Integer cell coordinates: `floor(x / gridSize)`, `floor(y / gridSize)`. |
 | `map:unwrapPosition(gridX, gridY)` | `posX, posY` | World-space cell origin: `gridX * gridSize`, `gridY * gridSize`. |
 | `map:hashGrid(gridX, gridY)` | string | Exact collision-free key for the floored grid cell. Grid coordinates need not be pre-rounded. |
@@ -171,6 +175,8 @@ local found = map:queryAABB(-1, -1, 10, 10) -- deduplicated, fresh list
 | `map:clearCaches()` | — | Remove empty grid buckets left in the internal cell map. |
 
 Element records have fields `elementID`, `customData`, `minX`, `minY`, `maxX`, `maxY`.
+
+Public default fields: `SpatialHashMap.DefaultGridSize` (positive finite number, initially 50) and `SpatialHashMap.DefaultMaximumCells` (positive integer, initially 100000). They are validated when read by `new`; invalid assigned values make construction fail rather than falling back silently.
 
 ## 7. TLP2D.Collision
 
@@ -183,15 +189,15 @@ Low-level collision helpers. All polygon helpers take world-space convex polygon
 | `Collision.intersectCircleWithCircle(x1, y1, r1, x2, y2, r2)` | `depth?, normalX, normalY` | Circle-circle penetration depth and unit normal pointing **from circle 1 to circle 2**. Returns `nil, 0, 0` when separated, touching or invalid. |
 | `Collision.checkPolygonWithPolygon(vertices1, vertices2)` | boolean | SAT strict-overlap test for two convex world-space polygons. |
 | `Collision.intersectPolygonWithPolygon(x1, y1, vertices1, x2, y2, vertices2)` | `depth?, normalX, normalY` | SAT overlap depth and unit normal from polygon 1 to polygon 2. `x1,y1,x2,y2` are reference positions used only as a deterministic direction tie-breaker when both polygon centers coincide. Returns `nil, 0, 0` when separated or invalid. |
-| `Collision.intersectPolygonWithCircle(_x1, _y1, vertices1, x2, y2, r2)` | `depth?, normalX, normalY` | Polygon-circle overlap depth and unit normal **from polygon to circle**. `_x1,_y1` are accepted for compatibility and unused. A circle center inside the polygon is pushed out through the nearest boundary point. Returns `nil, 0, 0` when separated, touching, invalid or `r2 <= 0`. |
+| `Collision.intersectPolygonWithCircle(vertices1, x2, y2, r2)` | `depth?, normalX, normalY` | Polygon-circle overlap depth and unit normal **from polygon to circle**. A circle center inside the polygon is pushed out through the nearest boundary point. Returns `nil, 0, 0` when separated, touching, invalid or `r2 <= 0`. |
 | `Collision.contactCircleWithCircle(x1, y1, r1, x2, y2)` | `PointContact` | Fresh point contact on circle 1's boundary toward circle 2's center: `{count = 1, list = {{x, y}, {0, 0}}}`. Overlap is not checked by this helper. |
-| `Collision.contactPolygonWithPolygon(vertices1, vertices2, _normalX?, _normalY?)` | `PolygonContact` | Fresh reference/incident-face clipping contacts for two overlapping convex polygons. Each point is `{x, y, featureID, depth}`; `featureID` stays stable while the same clipped vertex/edge pair remains active. Optional normal arguments are compatibility-only. Count is 0 when separated/invalid. |
-| `Collision.contactPolygonWithCircle(_x1, _y1, vertices1, x2, y2)` | `PointContact` | Closest point on the polygon boundary to the circle center, as `{count = 1, list = {{x, y}, {0, 0}}}`. Returns `count = 0` for malformed/empty polygons. Compatibility position arguments are unused; overlap is not checked. |
+| `Collision.contactPolygonWithPolygon(vertices1, vertices2)` | `PolygonContact` | Fresh reference/incident-face clipping contacts for two overlapping convex polygons. Each point is `{x, y, featureID, depth}`; `featureID` stays stable while the same clipped vertex/edge pair remains active. Count is 0 when separated/invalid. |
+| `Collision.contactPolygonWithCircle(vertices1, x2, y2)` | `PointContact` | Closest point on the polygon boundary to the circle center, as `{count = 1, list = {{x, y}, {0, 0}}}`. Returns `count = 0` for malformed/empty polygons; overlap is not checked. |
 
 See `World.getContacts` for debug snapshots of the persistent contacts actually used by the solver.
 ## 8. TLP2D.Material
 
-Materials carry density, collision response parameters and damping. Every body holds one material ID; new bodies receive the current default material (Wood initially). Material references (`MaterialRef`) may be an ID, a registered name, or a material record table whose `id`/name resolves to a registered material.
+Materials carry density, collision response parameters and damping. A body stores one material ID; new bodies receive the current default material when one is set (Wood initially after module load). Material references (`MaterialRef`) may be an ID, a registered name, or a material record table whose `id`/name resolves to a registered material. A body may legally exist without a material (material ID 0): creation succeeds, and Static/Kinematic or shapeless bodies can be simulated, but a Dynamic shaped body without a material raises an explicit error when its mass is requested, when the world is stepped/ticked, or when it is serialized. Assign a material with `World.setBodyMaterial` or set a default before stepping.
 
 ### Parameters and lists
 
@@ -212,7 +218,7 @@ Damping is applied only to Dynamic bodies once per physics step as `exp(-drag ×
 
 ### Built-in materials
 
-`Material.reset()` (also run at module load) registers these eight materials with IDs 1–8 in this order and sets **Wood** as the default:
+`Material.reset()` (also run at module load) registers these eight materials with IDs 1–8 in this order and sets **Wood** as the default. With `Material.reset(true)` no built-in materials are registered, the registry becomes empty, there is no default material (`Material.getDefaultMaterial()` returns `nil`, `Material.count()` returns 0, `TLP2D.Body.DefaultMaterial` becomes 0) and material IDs restart at 1 when materials are registered again:
 
 | Material | Density | Restitution | Static friction | Dynamic friction | Combine | Linear drag | Angular drag |
 |---|---:|---:|---:|---:|---|---:|---:|
@@ -231,7 +237,7 @@ Damping is applied only to Dynamic bodies once per physics step as `exp(-drag ×
 |---|---|---|
 | `Material.register(materialName, density, restitution, staticFriction, dynamicFriction, frictionCombine, linearDrag, angularDrag)` | `MaterialID` | Register a new material (validates name uniqueness and all parameter ranges). Duplicate names raise without consuming an ID. |
 | `Material.contains(materialIDOrName)` | boolean | Whether a material reference is currently registered. |
-| `Material.getDefaultMaterial()` | `MaterialData` | Detached copy of the default material record. |
+| `Material.getDefaultMaterial()` | `MaterialData?` | Detached copy of the default material record, or `nil` when no default material is set (for example after `Material.reset(true)`). |
 | `Material.setDefaultMaterial(materialIDOrName)` | `MaterialID` | Set the default material for new bodies and synchronize `TLP2D.Body.DefaultMaterial`. |
 | `Material.getID(material)` | `MaterialID` | Resolve any material reference to its numeric ID; raises if unknown. |
 | `Material.getName(material)` | string | Resolve any material reference to its registered name. |
@@ -244,7 +250,7 @@ Damping is applied only to Dynamic bodies once per physics step as `exp(-drag ×
 | `Material.getAngularDrag(material)` | number | Non-negative angular drag coefficient. |
 | `Material.iterate()` | iterator, list, index | Generic-for triple over **detached copies** of all registered materials in registration order. |
 | `Material.count()` | integer | Number of registered materials. |
-| `Material.reset()` | — | Restore the eight built-in materials with IDs 1–8 and set Wood as default. Existing body material IDs are not remapped; call it before creating worlds/bodies, or reassign materials afterwards. |
+| `Material.reset(withoutDefaultMaterials?)` | — | Rebuild the registry and reset material IDs to start at 1. When `withoutDefaultMaterials` is `false` or `nil`, register the eight built-in materials with IDs 1–8 and set Wood as default. When it is `true` (must be a boolean), register no built-in materials, leave the registry empty and clear the default (`Body.DefaultMaterial = 0`). Existing body material IDs are not remapped; bodies whose IDs no longer resolve make step/tick/serialize/mass fail with a clear error until a material is assigned again. |
 
 ### Guide: adding and using a custom material
 
@@ -253,6 +259,7 @@ Damping is applied only to Dynamic bodies once per physics step as `exp(-drag ×
 3. **Assign the material to bodies.** After creating a body, call `World.setBodyMaterial(worldID, bodyID, ref)` with the returned ID, the registered name, or a material record. Before creating bodies you can instead call `Material.setDefaultMaterial(ref)` (new bodies use the current default). Changing a body's material invalidates its cached mass/contact data and wakes it.
 4. **Tune for gameplay.** Restitution controls bounce; the pair uses the lower value. Friction combine uses the higher-priority rule between the two materials (Multiply > Maximum > Minimum > Average). Drag only affects Dynamic bodies and is applied every physics step; high drag helps resting bodies settle and sleep sooner but slows intentional motion. High density slows acceleration for the same force/impulse and increases collision resistance against lighter bodies.
 5. **Serialize safely.** Snapshots store the material **name**. Register every custom material with the same name before calling `World.deserialize`; missing materials make deserialization fail without modifying the world. `Material.reset()` re-registers the eight built-ins with IDs 1–8 and does not migrate existing bodies, so avoid calling it while custom materials or existing worlds are in use.
+6. **Materialless option.** `Material.reset(true)` is intended for applications that register exactly their own materials. If a body has no material (ID 0) and is Dynamic with a shape, mass queries, stepping/ticking and serialization raise a descriptive error until a material is assigned; Static/Kinematic bodies and shapeless bodies can still be stepped. `World.setBodyMaterial` requires a registered material; `Material.setDefaultMaterial` also requires one. See `tests/test_material.lua` for the full behavior matrix.
 
 ```lua
 local TLP2D = require("TinyLuaPhysics2D")
@@ -326,21 +333,9 @@ Mass and inertia formulas for Dynamic bodies (density `ρ`, mass `m = ρ × area
 
 Static and Kinematic bodies report mass, inverse mass, rotational inertia and inverse inertia as 0. New bodies have no shape (`None`, data `0`), position `(0, 0)`, rotation 0, velocity/angular velocity 0, the current default material and a fresh monotonic ID. Set state explicitly with World setters.
 
-### Legacy default constants
+### Default material
 
-`TLP2D.Body` exposes the historical default-state constants. They are compatibility metadata; creation functions initialize bodies with the values described above (the material default is the current default material):
-
-| Constant | Value |
-|---|---|
-| `DefaultID` | `0` |
-| `DefaultType` | `TLP2D.Body.Type.Dynamic` (3) |
-| `DefaultPositionX` / `DefaultPositionY` | `0` / `0` |
-| `DefaultLinearVelocityX` / `DefaultLinearVelocityY` | `0` / `0` |
-| `DefaultRotation` | `0` |
-| `DefaultAngularVelocity` | `0` |
-| `DefaultMaterial` | ID of the current default material (Wood by default; updated by `Material.setDefaultMaterial`) |
-| `DefaultShape` | `TLP2D.Shape.Type.None` (0) |
-| `DefaultShapeData` | `0` |
+`TLP2D.Body.DefaultMaterial` is the only default-state constant on `TLP2D.Body`. It holds the ID of the current default material (Wood's ID 8 initially, synchronized by `Material.setDefaultMaterial`) and is `0` when no default material exists (after `Material.reset(true)`). New bodies copy this ID at creation time. There are no other `Body.Default*` fields.
 
 ## 11. TLP2D.Serializer
 
@@ -349,7 +344,7 @@ Static and Kinematic bodies report mass, inverse mass, rotational inertia and in
 | Field / function | Returns | Description |
 |---|---|---|
 | `Serializer.type` | string | Active backend: `"Default"` or `"LJBuffer"`. |
-| `Serializer.serialize(latestBodyID, bodiesData)` | string | Encode a snapshot from the world's latest body ID and its internal body-data map (the values held by a world). Raises on invalid IDs, missing/unknown materials, invalid shapes or non-finite state. |
+| `Serializer.serialize(latestBodyID, bodiesData)` | string | Encode a snapshot from the world's latest body ID and its internal body-data map (the values held by a world). Raises on invalid IDs, materialless bodies (`has no material` error), unknown materials, invalid shapes or non-finite state. |
 | `Serializer.deserialize(buffer)` | `latestBodyID, bodiesData` | Parse and validate a snapshot, returning a fresh body-data map keyed by body ID and the stored latest body ID. Raises on malformed, non-finite, semantically invalid or unknown-material data. |
 | `Serializer.deserializeBodiesData(buffer)` | `bodiesData` | Same validation as `deserialize`, returning only the body-data map. |
 
@@ -360,12 +355,12 @@ Static and Kinematic bodies report mass, inverse mass, rotational inertia and in
 
 ### Snapshot contents and safety
 
-A snapshot stores the envelope fields `version = 1`, `latestBodyID` and a `bodies` array. Each body record stores ID, body type, position, linear velocity, rotation, angular velocity, material **name**, shape type and shape data (circle radius, rectangle width/height, or normalized convex polygon vertices). Persistent runtime data such as contacts, impulses, sleep timers, cached AABBs and world settings are not part of the snapshot; `World.deserialize` preserves the target world's settings and grid size, clears contacts, invalidates previous body IDs/wrappers on success and restores bodies awake with fresh caches.
+A snapshot stores the envelope fields `version = 1`, `latestBodyID` and a `bodies` array. Each body record stores ID, body type, position, linear velocity, rotation, angular velocity, material **name**, shape type and shape data (circle radius, rectangle width/height, or normalized convex polygon vertices). Persistent runtime data such as contacts, impulses, sleep timers, cached AABBs and world settings are not part of the snapshot; `World.deserialize` preserves the target world's settings (including broadphase mode, spatial-hash grid size and maximum cells), clears contacts, invalidates previous body IDs/wrappers on success and restores bodies awake with fresh caches.
 
 Validation happens completely before any target world state changes: invalid envelopes, unsupported versions, non-integer/negative `latestBodyID`, duplicate or non-positive body IDs, non-finite numbers, invalid body types, unregistered material names, malformed shapes/vertices and a `latestBodyID` smaller than the largest body ID all raise an error and leave the world untouched. To restore custom-material bodies, register those materials (same names) first.
 ## 12. TLP2D.World
 
-A world owns bodies, cached contacts, solver/timestep/sleep settings, gravity, an optional rectangular boundary and a `SpatialHashMap` broadphase. World IDs are unique for the lifetime of the Lua state.
+A world owns bodies, cached contacts, solver/timestep/sleep settings, gravity, an optional rectangular boundary, a `DynAABBTree` and a `SpatialHashMap` broadphase. The default broadphase mode is `'hybrid'`: static bodies are kept in the spatial hash and dynamic/kinematic bodies in the dynamic AABB tree; `'hash'` puts all bodies in the spatial hash and `'tree'` puts all bodies in the tree. World IDs are unique for the lifetime of the Lua state.
 
 ### Defaults and constants
 
@@ -374,7 +369,7 @@ A world owns bodies, cached contacts, solver/timestep/sleep settings, gravity, a
 | Setting | Default | Constant / setter |
 |---|---:|---|
 | Gravity | `(0, 0)` | `setGravity` |
-| Velocity solver iterations | 8 | `DefaultIterations = 8` (alias `DefaultSolverIterations = 8`), `setIterations` / `setSolverIterations` |
+| Velocity solver iterations | 8 | `DefaultSolverIterations = 8`, `getSolverIterations` / `setSolverIterations` |
 | Physics substeps per advance | 1 | `DefaultSubSteps = 1`, `setSubSteps` |
 | Position iterations | 4 | `DefaultPositionIterations = 4`, `setPositionIterations` |
 | Position correction fraction | 0.8 | `DefaultPositionCorrection = 0.8`, `setPositionCorrection` |
@@ -385,20 +380,22 @@ A world owns bodies, cached contacts, solver/timestep/sleep settings, gravity, a
 | Sleeping | enabled | `setSleepingEnabled` |
 | Sleep linear threshold | 0.05 | `DefaultSleepLinearThreshold = 0.05`, `setSleepSettings` |
 | Sleep angular threshold | 0.05 | `DefaultSleepAngularThreshold = 0.05`, `setSleepSettings` |
-| Sleep time threshold | 0.5 s | `DefaultSleepTimeThreshold = 0.5`, `setSleepSettings` |
-| Spatial-hash grid size | 50 | `DefaultGridSize = 50`, `setGridSize` |
+| Sleep time threshold | 0.25 s | `DefaultSleepTimeThreshold = 0.25`, `setSleepSettings` |
+| Spatial-hash grid size | current `SpatialHashMap.DefaultGridSize` (50) | `SpatialHashMap.DefaultGridSize`, `setGridSize`, `World.create({gridSize=...})` |
+| Spatial-hash maximum cells per element | current `SpatialHashMap.DefaultMaximumCells` (100000) | `SpatialHashMap.DefaultMaximumCells`, `setSpatialHashMapMaximumCells`, `World.create({maximumCells=...})` |
+| Broadphase mode | `'hybrid'` | `setBroadphase` / `getBroadphase` |
 | Boundary | none | `setBoundary` |
 | Body IDs / latest body ID | start at 0, first body is 1 | monotonic, never reused |
 | Fixed-step accumulator | 0 | `getFixedStep` |
 
 ### Physics step pipeline
 
-Each physics step (one fixed tick or one of the `subSteps` in `World.step`) executes in this order:
+Before advancing, `tick`/`step` verify that every body references a registered material; otherwise the call raises without advancing. Each physics step (one fixed tick or one of the `subSteps` in `World.step`) then executes in this order:
 
 1. Increment the persistent step counter; integrate awake Dynamic bodies (gravity acceleration, then exponential material drag, then velocity integration) and integrate Kinematic bodies by their prescribed velocities.
 2. Enforce the world boundary on awake Dynamic bodies with a shape (frictionless position clamp on X then Y, zeroing corrected velocity components).
-3. Refresh transforms/AABBs and spatial-hash placements for bodies that changed.
-4. Broadphase: every awake Dynamic body and every moving Kinematic body with a shape queries the spatial hash (or all bodies when no hash is present). Unordered pairs are tested once per step and only pairs with at least one Dynamic body can form contacts.
+3. Refresh transforms/AABBs and broadphase placements (`setBroadphase`, `setGridSize` and dirty bodies are synced) for bodies that changed.
+4. Broadphase: every awake Dynamic body and every moving Kinematic body with a shape queries the configured broadphase. In `'hybrid'` mode (default) static bodies live in the spatial hash and dynamic/kinematic bodies live in the dynamic AABB tree; active bodies query the tree, and when static bodies are few relative to active bodies each static AABB queries the tree once instead (buffered per active body before the active loop). Otherwise hybrid queries the hash for statics and the tree for dynamic/kinematic bodies. `'hash'` queries the spatial hash and `'tree'` queries the dynamic AABB tree. Unordered pairs are tested once per step and only pairs with at least one Dynamic body can form contacts.
 5. Refresh or deactivate cached contacts: unseen contacts are deactivated when either endpoint's broadphase was active this step; sleeping/static cached contacts remain. New contacts use reference/incident polygon clipping with persistent feature IDs.
 6. Rebuild islands from active Dynamic–Dynamic contacts, propagate wake state, and wake Dynamic bodies touched by moving Kinematic bodies.
 7. Prepare contacts (combined friction/restitution, effective masses, velocity bias computed once, anchors; stale impulses are zeroed).
@@ -413,7 +410,7 @@ Disabled sleeping means Dynamic bodies are always awake; non-Dynamic bodies are 
 
 | Function | Returns | Description |
 |---|---|---|
-| `World.create()` | `WorldID` | Create an independent world with default settings and return its positive ID. |
+| `World.create(options?)` | `WorldID` | Create an independent world and return its positive ID. Optional `options` table accepts only `gridSize` (positive finite cell size) and `maximumCells` (positive integer per-element cell cap); unknown options or invalid values raise before a world ID is allocated. |
 | `World.exists(worldID)` | boolean | True when `worldID` is a live world. |
 | `World.destroy(worldID)` | — | Destroy a world, all its bodies and cached contacts. Raises when the world does not exist (message distinguishes world 0 / never created or already destroyed). |
 | `World.clearBodies(worldID)` | — | Remove every body and cached contact while keeping the world, its settings and the monotonic body-ID counter. OO body wrappers become invalid. |
@@ -423,10 +420,10 @@ Disabled sleeping means Dynamic bodies are always awake; non-Dynamic bodies are 
 
 | Function | Returns | Description |
 |---|---|---|
-| `World.createStaticBody(worldID)` | `BodyID` | Create a Static body at `(0, 0)`, rotation/velocity 0, shape None and the current default material. |
+| `World.createStaticBody(worldID)` | `BodyID` | Create a Static body at `(0, 0)`, rotation/velocity 0, shape None and the current default material ID (0 when no default material is set). |
 | `World.createKinematicBody(worldID)` | `BodyID` | Create a Kinematic body with the same initial state. |
 | `World.createDynamicBody(worldID)` | `BodyID` | Create a Dynamic body with the same initial state. |
-| `World.destroyBody(worldID, bodyID)` | — | Remove a body, its spatial-hash element and all of its cached contacts. Raises if the world or body is invalid. |
+| `World.destroyBody(worldID, bodyID)` | — | Remove a body, its spatial-hash and tree elements, and all of its cached contacts. Raises if the world or body is invalid. |
 | `World.getBodyType(worldID, bodyID)` | `BodyType` | Static (1), Kinematic (2) or Dynamic (3). |
 | `World.iterateBodyIDs(worldID)` | iterator, list, index | Generic-for triple over live body IDs in world creation order (like `ipairs`). Do not structurally modify the body list during iteration. |
 
@@ -456,28 +453,25 @@ Changing a body's material or shape wakes it (or all Dynamic bodies when targeti
 
 | Function | Returns | Description |
 |---|---|---|
-| `World.getBodyMaterial(worldID, bodyID)` | `MaterialID` | ID of the body's material. |
+| `World.getBodyMaterial(worldID, bodyID)` | `MaterialID` | ID of the body's material (0 when it has none). |
 | `World.setBodyMaterial(worldID, bodyID, material)` | — | Assign a material by ID, registered name or record. Raises for an unknown material. |
 | `World.getBodyShape(worldID, bodyID)` | `BodyShape` | None (0), Circle (1), Rectangle (2) or Polygon (3). |
 | `World.getBodyData(worldID, bodyID)` | `ShapeData` | Detached shape payload copy: circle radius (number), rectangle `{width, height}` copy, polygon deep vertex copy, or `0` when shapeless. |
-| `World.getBodyShapeData(worldID, bodyID)` | `ShapeData` | Alias of `getBodyData`. |
 | `World.setBodyShapeCircle(worldID, bodyID, radius)` | — | Replace the shape with a circle. `radius` must be a finite number > 0. |
 | `World.setBodyShapeRectangle(worldID, bodyID, width, height)` | — | Replace the shape with a rectangle centered on the body origin. Full `width`/`height` must be finite numbers > 0. |
 | `World.setBodyShapePolygon(worldID, bodyID, vertices)` | — | Replace the shape with a convex polygon given in **body-local** space. Vertices are validated, cloned and normalized counter-clockwise (see section 9 rules). |
 | `World.getBodyRadius(worldID, bodyID)` | number | Circle radius, or `0` for any other shape. |
 | `World.getBodyVertices(worldID, bodyID)` | `Vertex[]` | Detached copies of transformed world-space vertices: 4 for rectangles, N for polygons, empty for circles/shapeless bodies. |
 | `World.getBodyShapeRadiusOrVertices(worldID, bodyID)` | number or `Vertex[]` | Circle radius for circles; otherwise detached world-space vertex copies (empty for shapeless bodies). |
-| `World.getBodyMass(worldID, bodyID)` | `mass, inverseMass` | Mass and inverse mass from density × area; both are `0, 0` for Static/Kinematic bodies. |
-| `World.getBodyAngularMass(worldID, bodyID)` | `angularMass, inverseAngularMass` | Rotational inertia about the body origin and its inverse; `0, 0` for Static/Kinematic bodies. |
+| `World.getBodyMass(worldID, bodyID)` | `mass, inverseMass` | Mass and inverse mass from density × area; both are `0, 0` for Static/Kinematic and shapeless bodies. Raises if a Dynamic shaped body has no material (or an unknown one). |
+| `World.getBodyAngularMass(worldID, bodyID)` | `angularMass, inverseAngularMass` | Rotational inertia about the body origin and its inverse; `0, 0` for Static/Kinematic and shapeless bodies. Raises if a Dynamic shaped body has no material (or an unknown one). |
 
 ### Solver, timestep and gravity settings
 
 | Function | Returns | Description |
 |---|---|---|
-| `World.getIterations(worldID)` | integer | Velocity solver iterations per physics step. |
-| `World.setIterations(worldID, iterations)` | — | Set velocity solver iterations. Positive values are floored and clamped to at least 1; `<= 0` resets to `DefaultIterations` (8). Non-numbers/non-finite values raise. |
-| `World.getSolverIterations(worldID)` | integer | Alias of `getIterations`. |
-| `World.setSolverIterations(worldID, iterations)` | — | Alias of `setIterations`. |
+| `World.getSolverIterations(worldID)` | integer | Velocity solver iterations per physics step. |
+| `World.setSolverIterations(worldID, iterations)` | — | Set velocity solver iterations. Positive values are floored and clamped to at least 1; `<= 0` resets to `DefaultSolverIterations` (8). Non-numbers/non-finite values raise. |
 | `World.getSubSteps(worldID)` | integer | Number of equal physics substeps per direct step or fixed tick. |
 | `World.setSubSteps(worldID, subSteps)` | — | Positive values floored to at least 1; `<= 0` resets to `DefaultSubSteps` (1). |
 | `World.getPositionIterations(worldID)` | integer | Position-correction iterations per physics step. |
@@ -492,7 +486,6 @@ Changing a body's material or shape wakes it (or all Dynamic bodies when targeti
 | `World.getFixedStep(worldID)` | `fixedDeltaTime, maxSubSteps, accumulator` | Current fixed step in seconds (or `nil` when disabled), maximum fixed steps per tick, and unconsumed fractional accumulator time in seconds. |
 | `World.setGravity(worldID, gx, gy)` | — | Set world gravity acceleration in units/s². Applied every physics step to awake Dynamic bodies before drag/integration. Changing either component wakes all Dynamic bodies; setting the same values does nothing. |
 | `World.getGravity(worldID)` | `gx, gy` | Current gravity acceleration. |
-| `World.applyGravity(worldID, x, y)` | — | Legacy helper: add `(x, y)` directly to the linear velocity of every **awake Dynamic** body. Static, Kinematic and sleeping bodies are unaffected and nothing is woken. Use `setGravity` for automatic per-step acceleration, or call `applyGravity(worldID, gx * dt, gy * dt)` in a manual per-frame loop (as old versions did). |
 
 ### Sleeping
 
@@ -508,14 +501,18 @@ Static and Kinematic bodies always report awake and cannot sleep. Dynamic bodies
 | `World.setSleepSettings(worldID, linearThreshold, angularThreshold, timeThreshold)` | — | Set non-negative finite sleep thresholds and wake all Dynamic bodies. Linear threshold compares speed (not squared); angular threshold compares angular speed magnitude; time threshold is in seconds. |
 | `World.getSleepSettings(worldID)` | `linearThreshold, angularThreshold, timeThreshold` | Current sleep thresholds. |
 
-### Boundary and broadphase grid
+### Boundary and broadphase configuration
 
 | Function | Returns | Description |
 |---|---|---|
 | `World.getBoundary(worldID)` | `minX?, minY, maxX, maxY` | When disabled returns `nil, 0, 0, 0`; otherwise the four boundary numbers. |
 | `World.setBoundary(worldID, minX?, minY?, maxX?, maxY?)` | — | Set the rectangular boundary (`minX < maxX`, `minY < maxY`, all finite) and wake all Dynamic bodies. Passing no arguments or all four `nil` removes the boundary and wakes all Dynamic bodies. Partial or invalid arguments raise. The boundary is a frictionless positional constraint for Dynamic bodies with a shape: bodies are clamped inside on X then Y using their AABB, corrected velocity components are zeroed, and the touched boundary planes are projected as frictionless translational constraints during each velocity solver iteration so resting stacks receive support and can sleep. Use a Static body when friction, bounce, rotation or contact forces are needed. |
 | `World.getGridSize(worldID)` | number | Spatial-hash cell size in world units. |
-| `World.setGridSize(worldID, size)` | — | Set a positive finite cell size and rebuild all placements. Invalid sizes (or a footprint exceeding the hash cell limit) raise without changing the world. |
+| `World.setGridSize(worldID, size)` | — | Set a positive finite cell size and rebuild all placements. Invalid sizes (or an existing footprint exceeding the maximum cell cap) raise without changing the world. |
+| `World.getSpatialHashMapMaximumCells(worldID)` | integer | Current per-element spatial-hash cell-footprint cap. |
+| `World.setSpatialHashMapMaximumCells(worldID, maximumCells)` | — | Set the cap (positive integer). Existing placed footprints are validated against it before any state changes; errors leave the cap and placements untouched. |
+| `World.getBroadphase(worldID)` | string | Current broadphase mode: `'hybrid'`, `'hash'` or `'tree'`. |
+| `World.setBroadphase(worldID, mode)` | — | Switch broadphase mode (`'hybrid'` default, `'hash'`, `'tree'`). Moves existing shape placements to the new structure(s) without changing body positions, contacts or sleep state. Invalid modes raise `bad argument #2 'mode': 'hybrid', 'hash' or 'tree' expected got ...`. |
 
 ### Stepping
 
@@ -548,7 +545,7 @@ end
 | Function | Returns | Description |
 |---|---|---|
 | `World.serialize(worldID)` | string | Serialize all bodies in the world to a snapshot string; materials are stored by name. Uses the active `Serializer` backend. Raises when body state is invalid. |
-| `World.deserialize(worldID, bodiesBuffer)` | — | Decode and validate the snapshot completely, then atomically replace the world's bodies. Invalid input raises and leaves the world untouched. Settings (gravity, timestep/solver/sleep, boundary, grid size) and iterations are preserved; contacts are rebuilt from scratch; previous body IDs and OO wrappers are invalidated on success; restored bodies start awake and awake/sleep state is not stored. |
+| `World.deserialize(worldID, bodiesBuffer)` | — | Decode and validate the snapshot completely, then atomically replace the world's bodies. Invalid input raises and leaves the world untouched. Settings (gravity, timestep/solver/sleep, boundary, broadphase mode, grid size, maximum cells) are preserved; contacts are rebuilt from scratch; previous body IDs and OO wrappers are invalidated on success; restored bodies start awake and awake/sleep state is not stored. |
 
 ```lua
 local snapshot = TLP2D.World.serialize(worldID)
@@ -557,7 +554,7 @@ TLP2D.World.deserialize(worldID, snapshot) -- custom "Clay" materials must be re
 ```
 ## 13. Object-oriented API
 
-When `TLP2D.Object` is true (all supported runtimes, including WOS), `TLP2D.WorldObject` and `TLP2D.BodyObject` provide lightweight table wrappers around the functional API. They hold a world/body ID and delegate every operation to `TLP2D.World`; behavior and errors are identical to the functional functions.
+When `TLP2D.Object` is true (all supported runtimes, including WOS and Luau), `TLP2D.WorldObject` and `TLP2D.BodyObject` provide lightweight table wrappers around the functional API. They hold a world/body ID and delegate every operation to `TLP2D.World`; behavior and errors are identical to the functional functions.
 
 ```lua
 local w = TLP2D.WorldObject.new()
@@ -581,9 +578,9 @@ w:delete()
 
 ### Wrapper lifecycle and ownership
 
-- `WorldObject.new()` creates a fresh world (default settings) and returns its wrapper. The wrapper exposes fields `_worldID` (0 after deletion) and `_bodies` (the body wrappers it owns). Body wrappers expose `_world` (owning WorldObject) and `_bodyID` (0 after deletion).
+- `WorldObject.new(options?)` creates a fresh world with the same optional `{gridSize, maximumCells}` options as `World.create` and returns its wrapper. The wrapper exposes fields `_worldID` (0 after deletion) and `_bodies` (the body wrappers it owns). Body wrappers expose `_world` (owning WorldObject) and `_bodyID` (0 after deletion).
 - A world strongly owns its body wrappers. A body wrapper stops referring to a live body when it is deleted, when `world:clearBodies()` is called, when `world:deserialize()` succeeds, when the body is destroyed through the functional API, or when the world is deleted/destroyed. Wrappers removed through the OO API or invalidated by clear/delete/deserialize report `getID() == 0`; a wrapper whose body was removed directly through the functional API keeps its old ID, reports `exists() == false`, and other methods raise. For invalid wrappers, `delete()` is a safe no-op returning `false` (WorldObject:delete returns nothing); other methods delegate to the World API and therefore raise.
-- Finalizers make dropped wrappers clean up automatically: collecting a live WorldObject deletes its world, and collecting a live BodyObject deletes its body. Because worlds strongly own their body wrappers, a world and its bodies are normally collected together; object finalizers run when they become unreachable. On Lua 5.1/LuaJIT this uses a tiny newproxy sentinel stored in the wrapper; on Lua 5.2+ it uses table `__gc`; in WOS it uses `system.utils.Proxy.setMetatable`. Never rely on finalizer timing for gameplay logic — call `delete()` explicitly when you are done.
+- Finalizers make dropped wrappers clean up automatically: collecting a live WorldObject deletes its world, and collecting a live BodyObject deletes its body. Because worlds strongly own their body wrappers, a world and its bodies are normally collected together; object finalizers run when they become unreachable. On Lua 5.1/LuaJIT and Luau (when `newproxy` is available) this uses a tiny newproxy sentinel stored in the wrapper; on Lua 5.2+ (and Luau without `newproxy`) it uses table `__gc`; in WOS it uses `system.utils.Proxy.setMetatable`. Some embedded runtimes (including the `luau-web` WASM test runtime) never invoke finalizers; never rely on finalizer timing for gameplay logic — call `delete()` explicitly when you are done.
 
 ### BodyObject methods
 
@@ -627,7 +624,7 @@ w:delete()
 
 | Method | Returns | Description |
 |---|---|---|
-| `TLP2D.WorldObject.new()` | `WorldObject` | Create a wrapper around a new world with default settings. (Called with a dot, not a colon.) |
+| `TLP2D.WorldObject.new(options?)` | `WorldObject` | Create a wrapper around a new world; `options` accepts `{gridSize, maximumCells}` like `World.create`. (Called with a dot, not a colon.) |
 | `world:delete()` | — | Destroy the underlying world and invalidate all owned body wrappers. Safe to call repeatedly (later calls are no-ops). |
 | `world:getID()` | `WorldID` | Underlying world ID, or 0 after deletion. |
 | `world:exists()` | boolean | Whether the underlying world is alive. |
@@ -637,13 +634,10 @@ w:delete()
 | `world:getBodyCount()` | integer | Number of body wrappers currently in the world's list. Normally equals live bodies created through the wrapper; a body destroyed directly through the functional API keeps its wrapper in the list until it is deleted. |
 | `world:iterateBodies()` | iterator, list, index | Generic-for triple over the world's body wrappers in creation order (like `ipairs`). Check `body:exists()` if bodies may have been destroyed through the functional API. |
 | `world:clearBodies()` | — | Remove all bodies/contacts from the world and invalidate every owned wrapper. |
-| `world:applyGravity(x, y)` | — | Legacy velocity-delta helper; see `World.applyGravity`. |
 | `world:getBoundary()` | `minX?, minY, maxX, maxY` | Boundary numbers, or `nil, 0, 0, 0` when disabled. |
 | `world:setBoundary(minX?, minY?, maxX?, maxY?)` | — | Set the boundary, or clear it with no arguments/all nil. |
-| `world:getIterations()` | integer | Velocity solver iterations. |
-| `world:setIterations(iterations)` | — | Set velocity solver iterations (`<= 0` resets to default). |
-| `world:getSolverIterations()` | integer | Alias of `getIterations`. |
-| `world:setSolverIterations(iterations)` | — | Alias of `setIterations`. |
+| `world:getSolverIterations()` | integer | Velocity solver iterations. |
+| `world:setSolverIterations(iterations)` | — | Set velocity solver iterations (`<= 0` resets to default). |
 | `world:getSubSteps()` | integer | Physics substeps per advance. |
 | `world:setSubSteps(subSteps)` | — | Set physics substeps (`<= 0` resets to default). |
 | `world:getPositionIterations()` | integer | Position-correction iterations. |
@@ -668,6 +662,10 @@ w:delete()
 | `world:deserialize(bodiesBuffer)` | — | Validate and atomically replace all bodies; owned body wrappers are invalidated only on success. |
 | `world:getGridSize()` | number | Spatial-hash cell size. |
 | `world:setGridSize(size)` | — | Change cell size and rebuild placements. |
+| `world:getSpatialHashMapMaximumCells()` | integer | Per-element spatial-hash cell-footprint cap. |
+| `world:setSpatialHashMapMaximumCells(maximumCells)` | — | Set the cap (validated atomically against existing footprints). |
+| `world:getBroadphase()` | string | Current broadphase mode. |
+| `world:setBroadphase(mode)` | — | Set broadphase mode (`'hybrid'`, `'hash'`, `'tree'`). |
 | `world:tick(deltaTime)` | integer | Fixed-timestep advance; returns fixed steps executed (see `World.tick`). |
 | `world:step(deltaTime)` | — | Direct advance through substeps (see `World.step`). |
 
@@ -684,8 +682,10 @@ w:delete()
 | `penetrationSlop` | 0.005 | Small allowed overlap that prevents jitter; reduce for tighter stacks at the cost of more correction work. |
 | `restitutionThreshold` | 0.5 | Approach speeds below this value are treated as inelastic; avoids endless tiny bounces and helps sleeping. |
 | `fixedStep` / `maxSubSteps` | 1/60 s / 8 | Tune `maxSubSteps` to bound catch-up work on slow frames; excessive backlog is dropped with the fractional remainder kept. |
-| `gridSize` | 50 | Spatial-hash cell size. Choose similar to typical body size: too small creates many cells per body, too large scans many candidates. |
-| Sleep settings | 0.05 / 0.05 / 0.5 s | Raise thresholds/time for more aggressive sleeping; lower them for responsive stacks that must stay awake. |
+| `gridSize` | 50 | Spatial-hash cell size (default from `TLP2D.SpatialHashMap.DefaultGridSize`). Choose similar to typical body size: too small creates many cells per body, too large scans many candidates. |
+| `maximumCells` | 100000 | Per-element cell-footprint safety cap (default from `TLP2D.SpatialHashMap.DefaultMaximumCells`). Raise it if legitimate giant bodies span more cells; lower it to catch misconfigured grid sizes early. |
+| `broadphase` | `'hybrid'` | `'hybrid'` keeps static bodies in the spatial hash and dynamic/kinematic bodies in the dynamic AABB tree; `'hash'` and `'tree'` force a single structure. |
+| Sleep settings | 0.05 / 0.05 / 0.25 s | Raise thresholds/time for more aggressive sleeping; lower them for responsive stacks that must stay awake. |
 | Materials | see section 8 | Restitution = min of the two materials; friction = rule with the highest-priority combine mode. Drag damps dynamic bodies every step (exponential), helping settling. |
 
 ### Deterministic stepping
@@ -696,9 +696,10 @@ w:delete()
 
 ### Runtime and sandbox notes
 
-- Environment detection inspects the explicit environment argument (when supplied), then probes WOS script markers through `pcall`, LuaJIT, and `_VERSION`. No top-level global writes or privileged library reads are needed, so the engine loads cleanly in restricted sandboxes. The compiled engine is verified to have zero global writes and only sandbox-whitelisted global reads.
+- Environment detection inspects the explicit environment argument (when supplied), then probes WOS script markers through `pcall`, LuaJIT, `_VERSION` (Lua versions and `Luau`). No top-level global writes or privileged library reads are needed, so the engine loads cleanly in restricted sandboxes. The compiled engine is verified to have zero global writes and only sandbox-whitelisted global reads.
 - WOS/NecroDancer: use `dist/TinyLuaPhysics2D.lua` (UTF-8, LF, no BOM; loadable with `require` on Lua 5.1–5.5 and LuaJIT) as a drop-in `TinyLuaPhysics2D.lua` mod script. The WOS serializer backend uses `system.utils.serial.LJBuffer` when available; object finalizers use `system.utils.Proxy`.
 - LuaJIT 2.1 uses `string.buffer` for the `LJBuffer` serializer backend when available; all other runtimes use the portable `Default` backend.
+- Luau: the library sources stay in the Lua 5.1-compatible subset and run in Luau (tested with the `luau-web` WASM runtime). Luau has no `load`, `require`, `collectgarbage` or `bit`; the library uses none of them at runtime (the bytecode audit checks both standard and minified builds), and `Serializer.type` is `"Default"`. `TLP2D.Object` is true; when `newproxy` is available it is used for wrapper finalizers, otherwise table `__gc` is installed (note that `luau-web` never runs finalizers, so call `delete()` explicitly).
 - LuaLS (sumneko.lua) understands all public types, fields and methods through the annotations in `dist/TinyLuaPhysics2D.lua`; `TLP2D.WorldID`, `TLP2D.BodyID`, `TLP2D.MaterialRef`, `TLP2D.ShapeData`, `TLP2D.ContactSnapshot` and related aliases are defined in the file.
 
 ### Known limitations
