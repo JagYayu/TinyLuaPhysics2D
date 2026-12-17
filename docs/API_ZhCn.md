@@ -1,6 +1,6 @@
 # TinyLuaPhysics2D API 参考
 
-版本：**0.6.0**  
+版本：**0.6.1**  
 [English](API.md) | **简体中文** · [README](../README_ZhCn.md)
 
 本文档完整介绍 TinyLuaPhysics2D 的所有公开模块、字段与函数，包括可选的面向对象封装层。引擎以单个表加载：
@@ -61,7 +61,7 @@ local TLP2D = dofile("dist/TinyLuaPhysics2D.lua")
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
-| `TLP2D.version` | string | 库语义化版本，当前为 `"0.6.0"`。 |
+| `TLP2D.version` | string | 库语义化版本，当前为 `"0.6.1"`。 |
 | `TLP2D.Object` | boolean | 当前运行时是否提供面向对象 API（`WorldObject` / `BodyObject`）。 |
 | `TLP2D.Vector` | table | 标量向量数学辅助函数（第 3 节）。 |
 | `TLP2D.Utils` | table | 数组复制与序列化工具（第 4 节）。 |
@@ -257,7 +257,7 @@ local found = map:queryAABB(-1, -1, 10, 10) -- 去重后的新列表
 1. **检查参数。** 密度必须大于 0；恢复系数与两个摩擦系数在 `[0, 1]`；`frictionCombine` 取 `Material.FrictionCombine` 中的值；阻尼为非负有限数字。所有数值必须有限。
 2. **只注册一次并保存返回的 ID。** 名称必须唯一；重复注册会报错且不消耗 ID。`Material.register` 接受数字名称并用 `tostring` 转换。
 3. **把材质分配给刚体。** 创建刚体后调用 `World.setBodyMaterial(worldID, bodyID, ref)`，`ref` 可以是返回的 ID、注册名称或材质记录。若希望新建刚体直接使用该材质，可在创建刚体前调用 `Material.setDefaultMaterial(ref)`。修改刚体材质会使其质量与接触缓存失效并唤醒刚体。
-4. **按玩法调参。** 恢复系数控制弹性，配对取较小值；摩擦力组合取两者中更高优先级的规则（Multiply > Maximum > Minimum > Average）。阻尼只作用于动态刚体且每步生效；较高阻尼有助于静止物体沉降并更快入睡，但也会减慢主动运动。高密度会降低相同力/冲量下的加速度，并提升对抗较轻物体时的碰撞稳定性。
+4. **按玩法调参。** 恢复系数控制弹性，配对取较小值；恢复系数偏置只在接触新建或分离后重新激活时施加，持续静止的接触按完全非弹性处理，因此重力不会每一步都向静止堆叠注入反弹能量；摩擦力组合取两者中更高优先级的规则（Multiply > Maximum > Minimum > Average）。阻尼只作用于动态刚体且每步生效；较高阻尼有助于静止物体沉降并更快入睡，但也会减慢主动运动。高密度会降低相同力/冲量下的加速度，并提升对抗较轻物体时的碰撞稳定性。
 5. **安全序列化。** 快照按材质**名称**保存。在 `World.deserialize` 前必须用相同名称注册所有自定义材质；缺失材质会使反序列化失败且不修改世界。`Material.reset()` 会以内置材质重新占用 ID 1–8 且不迁移已有刚体，因此不要在存在自定义材质或现存世界时随意调用。
 6. **无默认材质模式。** `Material.reset(true)` 适合只注册自己材质的应用。若刚体没有材质（ID 0）且是 Dynamic 有形状刚体，质量查询、`step`/`tick` 与序列化都会报错，直到重新分配材质；Static/Kinematic 与无形状刚体仍可推进。`World.setBodyMaterial` 与 `Material.setDefaultMaterial` 都需要已注册的材质。完整行为矩阵见 `tests/test_material.lua`。
 
@@ -398,9 +398,9 @@ Static 与 Kinematic 刚体的质量、逆质量、转动惯量、逆转动惯�
 4. 宽相：每个有形状的清醒 Dynamic 刚体以及每个有形状且正在运动的 Kinematic 刚体查询当前配置的宽相。默认 `'hybrid'` 模式中 Static 刚体存放在空间哈希、Dynamic/Kinematic 刚体存放在动态 AABB 树；活跃刚体查询动态树，当静态体相对活跃体较少时改为每个静态 AABB 查询一次动态树（命中按活跃刚体缓冲，并在该刚体自身的树结果之前处理）。否则 hybrid 用哈希查询静态体、用树查询 Dynamic/Kinematic 刚体。`'hash'` 只查询空间哈希，`'tree'` 只查询动态树。每步每个无序对只测试一次，且只有至少包含一个 Dynamic 刚体的配对才能产生接触。
 5. 刷新或停用缓存接触：本步未被看到且任一端点参与宽相查询的接触会停用；休眠/静态缓存接触保留。新接触使用参考面/入射面裁剪并带持久 feature ID。
 6. 根据活跃 Dynamic–Dynamic 接触重建岛屿、传播唤醒状态，并唤醒被运动 Kinematic 接触到的 Dynamic 刚体。
-7. 准备接触（组合摩擦/恢复系数、有效质量、一次性计算速度偏置、锚点；过期冲量清零）。
+7. 准备接触（组合摩擦/恢复系数、有效质量、仅为新建或重新激活的接触一次性计算速度偏置、锚点；过期冲量清零）。跨步持续接触不会获得恢复系数偏置。
 8. 热启动：施加缓存的法向/切向冲量。
-9. 对活跃接触执行 `iterations` 次速度求解迭代（顺序冲量、静/动摩擦、高于阈值的恢复系数），并把缓存的边界平面作为无摩擦平动约束投影（将法向速度分量钳制为零）。
+9. 对活跃接触执行 `iterations` 次速度求解迭代（顺序冲量、静/动摩擦、新建/重新激活接触高于阈值的恢复系数），并把缓存的边界平面作为无摩擦平动约束投影（将法向速度分量钳制为零）。
 10. 执行 `positionIterations` 次位置修正迭代，应用 slop 与修正比例；位置修正会通过接触点的有效质量同时包含角修正。
 11. 更新休眠计时器，让低运动岛屿进入休眠（速度清零）。
 
@@ -480,7 +480,7 @@ Static 与 Kinematic 刚体的质量、逆质量、转动惯量、逆转动惯�
 | `World.setPositionCorrection(worldID, correction)` | — | 有限数字，闭区间 [0, 1]。 |
 | `World.getPenetrationSlop(worldID)` | number | 位置求解器容忍的穿透深度。 |
 | `World.setPenetrationSlop(worldID, slop)` | — | 非负有限数字。 |
-| `World.getRestitutionThreshold(worldID)` | number | 抑制恢复系数的接近速度阈值。 |
+| `World.getRestitutionThreshold(worldID)` | number | 抑制恢复系数偏置的接近速度阈值（仅对新撞击或重新激活的接触生效）。 |
 | `World.setRestitutionThreshold(worldID, threshold)` | — | 非负有限数字。 |
 | `World.setFixedStep(worldID, fixedDeltaTime, maxSubSteps?)` | — | 配置 `World.tick`。`fixedDeltaTime` 为有限数字且 > 0，或传 `nil` 禁用固定步并重置累加器。可选 `maxSubSteps`（默认保持当前值）会向下取整且必须 >= 1。校验是原子的：非法输入不会改变任何设置。 |
 | `World.getFixedStep(worldID)` | `fixedDeltaTime, maxSubSteps, accumulator` | 当前固定步长（秒，禁用时为 `nil`）、每次 tick 最大固定步数、未消费的小数累加时间（秒）。 |
@@ -680,7 +680,7 @@ w:delete()
 | `positionIterations` | 4 | 通常 3–6 足够；每次迭代修正超出 slop 的穿透。 |
 | `positionCorrection` | 0.8 | 每次位置迭代修正的剩余穿透比例；常用 0.5–0.8，设为 0 禁用位置修正。 |
 | `penetrationSlop` | 0.005 | 允许的小幅重叠，用于防止抖动；更小的值让堆叠更紧，但需要更多修正工作。 |
-| `restitutionThreshold` | 0.5 | 接近速度低于该值时按非弹性处理；避免无休止的微小弹跳，有助于休眠。 |
+| `restitutionThreshold` | 0.5 | 新建/重新激活的接触接近速度高于该值才反弹，低于该值按非弹性处理；持续静止的接触不会获得恢复系数。 |
 | `fixedStep` / `maxSubSteps` | 1/60 秒 / 8 | 调整 `maxSubSteps` 限制慢帧时追赶计算的开销；过多积压会被丢弃，只保留小数余量。 |
 | `gridSize` | 50 | 空间哈希单元大小（默认来自 `TLP2D.SpatialHashMap.DefaultGridSize`）。接近典型刚体尺寸：太小会让单个刚体占很多单元，太大则候选变多。 |
 | `maximumCells` | 100000 | 单元素单元占用安全上限（默认来自 `TLP2D.SpatialHashMap.DefaultMaximumCells`）。合法巨型刚体占用更多单元时可调高；调低可尽早发现错误的网格设置。 |

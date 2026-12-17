@@ -6,6 +6,13 @@ All notable versions of TinyLuaPhysics2D. The library is a single pure-Lua file 
 
 Maintenance: TinyLuaPhysics was originally created and maintained by JagYayu (v0.3). Since v0.4.0, TinyLuaPhysics2D has been directed and maintained by JagYayu, with AI assisting in implementation, testing, documentation, and benchmarking.
 
+## 0.6.1
+
+### Fixed
+
+- **Resting contacts no longer inject restitution energy.** The restitution velocity bias is now computed only when a contact is new or re-activated after separation (new and deactivated contacts use the `-1` last-solved-step sentinel). Previously the bias was recomputed from the post-gravity relative velocity every step, so whenever gravity added more normal speed per step than `restitutionThreshold`, a sustained resting contact was given restitution on every step. With high gravity (for example the NecroDancer playground's `0.981 * 60` acceleration at a 1/60 s fixed step), a stack of Wood bars never slept and could enter a one-point-contact limit cycle with horizontal twitching even at very high solver iteration counts. Fresh impacts still bounce above the threshold; a sustained contact is inelastic until it separates and re-forms.
+- **Regression coverage.** `test_stability.lua` covers the NecroDancer PhysicsPlayground geometry (world size 5000, four Wood bars, high gravity) with sleeping enabled and disabled, all three broadphase modes, high solver iterations, the WorldObject/tick flow, single high-gravity boxes (Wood/Rubber) and fresh-impact bouncing. Total suite: **3150 tests** across 18 configurations.
+
 ## 0.6.0
 
 ### Added

@@ -1,6 +1,6 @@
 # TinyLuaPhysics2D API Reference
 
-Version: **0.6.0**  
+Version: **0.6.1**  
 **English** | [简体中文](API_ZhCn.md) · [README](../README.md)
 
 This reference documents every public module, field and function of TinyLuaPhysics2D, including the optional object-oriented layer. The library is loaded as one table:
@@ -61,7 +61,7 @@ Both forms return the `TLP2D` module table. All functionality is available throu
 
 | Field | Type | Description |
 |---|---|---|
-| `TLP2D.version` | string | Library semantic version, currently `"0.6.0"`. |
+| `TLP2D.version` | string | Library semantic version, currently `"0.6.1"`. |
 | `TLP2D.Object` | boolean | True when the object-oriented API (`WorldObject` / `BodyObject`) is available in this runtime. |
 | `TLP2D.Vector` | table | Scalar vector math helpers (section 3). |
 | `TLP2D.Utils` | table | Array/copy/serialization utilities (section 4). |
@@ -257,7 +257,7 @@ Damping is applied only to Dynamic bodies once per physics step as `exp(-drag ×
 1. **Check the parameters.** Density must be positive; restitution and both friction values are in `[0, 1]`; `frictionCombine` is one of the `Material.FrictionCombine` values; drags are non-negative finite numbers. All values must be finite.
 2. **Register once and keep the returned ID.** The name must be unique; duplicate registration raises and does not consume an ID. `Material.register` accepts a numeric name and converts it with `tostring`.
 3. **Assign the material to bodies.** After creating a body, call `World.setBodyMaterial(worldID, bodyID, ref)` with the returned ID, the registered name, or a material record. Before creating bodies you can instead call `Material.setDefaultMaterial(ref)` (new bodies use the current default). Changing a body's material invalidates its cached mass/contact data and wakes it.
-4. **Tune for gameplay.** Restitution controls bounce; the pair uses the lower value. Friction combine uses the higher-priority rule between the two materials (Multiply > Maximum > Minimum > Average). Drag only affects Dynamic bodies and is applied every physics step; high drag helps resting bodies settle and sleep sooner but slows intentional motion. High density slows acceleration for the same force/impulse and increases collision resistance against lighter bodies.
+4. **Tune for gameplay.** Restitution controls bounce; the pair uses the lower value. Restitution bias is applied only when a contact is new or re-activated after separation; a sustained resting contact is inelastic, so gravity cannot inject bounce energy every step. Friction combine uses the higher-priority rule between the two materials (Multiply > Maximum > Minimum > Average). Drag only affects Dynamic bodies and is applied every physics step; high drag helps resting bodies settle and sleep sooner but slows intentional motion. High density slows acceleration for the same force/impulse and increases collision resistance against lighter bodies.
 5. **Serialize safely.** Snapshots store the material **name**. Register every custom material with the same name before calling `World.deserialize`; missing materials make deserialization fail without modifying the world. `Material.reset()` re-registers the eight built-ins with IDs 1–8 and does not migrate existing bodies, so avoid calling it while custom materials or existing worlds are in use.
 6. **Materialless option.** `Material.reset(true)` is intended for applications that register exactly their own materials. If a body has no material (ID 0) and is Dynamic with a shape, mass queries, stepping/ticking and serialization raise a descriptive error until a material is assigned; Static/Kinematic bodies and shapeless bodies can still be stepped. `World.setBodyMaterial` requires a registered material; `Material.setDefaultMaterial` also requires one. See `tests/test_material.lua` for the full behavior matrix.
 
@@ -398,9 +398,9 @@ Before advancing, `tick`/`step` verify that every body references a registered m
 4. Broadphase: every awake Dynamic body and every moving Kinematic body with a shape queries the configured broadphase. In `'hybrid'` mode (default) static bodies live in the spatial hash and dynamic/kinematic bodies live in the dynamic AABB tree; active bodies query the tree, and when static bodies are few relative to active bodies each static AABB queries the tree once instead (buffered per active body before the active loop). Otherwise hybrid queries the hash for statics and the tree for dynamic/kinematic bodies. `'hash'` queries the spatial hash and `'tree'` queries the dynamic AABB tree. Unordered pairs are tested once per step and only pairs with at least one Dynamic body can form contacts.
 5. Refresh or deactivate cached contacts: unseen contacts are deactivated when either endpoint's broadphase was active this step; sleeping/static cached contacts remain. New contacts use reference/incident polygon clipping with persistent feature IDs.
 6. Rebuild islands from active Dynamic–Dynamic contacts, propagate wake state, and wake Dynamic bodies touched by moving Kinematic bodies.
-7. Prepare contacts (combined friction/restitution, effective masses, velocity bias computed once, anchors; stale impulses are zeroed).
+7. Prepare contacts (combined friction/restitution, effective masses, velocity bias computed once for new or re-activated contacts, anchors; stale impulses are zeroed). Contacts that stay touching across steps receive no restitution bias.
 8. Warm-start by applying cached normal/tangent impulses.
-9. Run `iterations` velocity solver iterations over the active contacts (sequential impulses, static/dynamic friction, restitution above the threshold) and project the cached boundary planes as frictionless translational constraints (clamping the normal velocity components to zero).
+9. Run `iterations` velocity solver iterations over the active contacts (sequential impulses, static/dynamic friction, restitution above the threshold for new/re-activated contacts) and project the cached boundary planes as frictionless translational constraints (clamping the normal velocity components to zero).
 10. Run `positionIterations` position-correction iterations with slop and the correction fraction; position correction includes angular correction through the effective mass at each contact point.
 11. Update sleep timers and put low-motion islands to sleep (zeroing their velocities).
 
@@ -480,7 +480,7 @@ Changing a body's material or shape wakes it (or all Dynamic bodies when targeti
 | `World.setPositionCorrection(worldID, correction)` | — | Finite number in [0, 1] inclusive. |
 | `World.getPenetrationSlop(worldID)` | number | Penetration depth tolerated by the position solver. |
 | `World.setPenetrationSlop(worldID, slop)` | — | Non-negative finite number. |
-| `World.getRestitutionThreshold(worldID)` | number | Approach-speed threshold below which restitution is suppressed. |
+| `World.getRestitutionThreshold(worldID)` | number | Approach-speed threshold below which restitution is suppressed for new or re-activated contacts. |
 | `World.setRestitutionThreshold(worldID, threshold)` | — | Non-negative finite number. |
 | `World.setFixedStep(worldID, fixedDeltaTime, maxSubSteps?)` | — | Configure `World.tick`. `fixedDeltaTime` is a finite number > 0, or `nil` to disable fixed stepping and reset the accumulator. Optional `maxSubSteps` (default keeps the current value) is floored and must be >= 1. Validation is atomic: invalid input leaves all settings unchanged. |
 | `World.getFixedStep(worldID)` | `fixedDeltaTime, maxSubSteps, accumulator` | Current fixed step in seconds (or `nil` when disabled), maximum fixed steps per tick, and unconsumed fractional accumulator time in seconds. |
@@ -680,7 +680,7 @@ w:delete()
 | `positionIterations` | 4 | 3–6 typically enough; each iteration re-evaluates penetration beyond slop. |
 | `positionCorrection` | 0.8 | Fraction of penetration corrected per position iteration; 0.5–0.8 is common. 0 disables position correction. |
 | `penetrationSlop` | 0.005 | Small allowed overlap that prevents jitter; reduce for tighter stacks at the cost of more correction work. |
-| `restitutionThreshold` | 0.5 | Approach speeds below this value are treated as inelastic; avoids endless tiny bounces and helps sleeping. |
+| `restitutionThreshold` | 0.5 | New/re-activated contacts approaching faster than this bounce; slower contacts are inelastic. Sustained resting contacts never receive restitution. |
 | `fixedStep` / `maxSubSteps` | 1/60 s / 8 | Tune `maxSubSteps` to bound catch-up work on slow frames; excessive backlog is dropped with the fractional remainder kept. |
 | `gridSize` | 50 | Spatial-hash cell size (default from `TLP2D.SpatialHashMap.DefaultGridSize`). Choose similar to typical body size: too small creates many cells per body, too large scans many candidates. |
 | `maximumCells` | 100000 | Per-element cell-footprint safety cap (default from `TLP2D.SpatialHashMap.DefaultMaximumCells`). Raise it if legitimate giant bodies span more cells; lower it to catch misconfigured grid sizes early. |

@@ -6,10 +6,10 @@
 
 **A lightweight, zero-dependency 2D rigid-body physics engine written in pure Lua.**
 
-[![Version](https://img.shields.io/badge/version-0.6.0-2563eb.svg)](docs/CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.6.1-2563eb.svg)](docs/CHANGELOG.md)
 [![Lua](https://img.shields.io/badge/Lua-5.1%20%7C%205.2%20%7C%205.3%20%7C%205.4%20%7C%205.5%20%7C%20LuaJIT%20%7C%20Luau-2d79c7.svg)](#compatibility-and-verification)
 [![License](https://img.shields.io/badge/license-WTFPL-16a34a.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-3024%20passing-22c55e.svg)](#compatibility-and-verification)
+[![Tests](https://img.shields.io/badge/tests-3150%20passing-22c55e.svg)](#compatibility-and-verification)
 
 **English** · [简体中文](README_ZhCn.md)
 
@@ -17,7 +17,7 @@
 
 ---
 
-TinyLuaPhysics2D ships as a single pure-Lua file and is designed for games and simulations that need a compact, embeddable physics core — including the sandboxed Lua environment of Crypt of the NecroDancer (WOS) mods, and runs on LuaJIT, Lua 5.1–5.5 and Luau. Current version: **0.6.0**, released under the [WTFPL](LICENSE).
+TinyLuaPhysics2D ships as a single pure-Lua file and is designed for games and simulations that need a compact, embeddable physics core — including the sandboxed Lua environment of Crypt of the NecroDancer (WOS) mods, and runs on LuaJIT, Lua 5.1–5.5 and Luau. Current version: **0.6.1**, released under the [WTFPL](LICENSE).
 
 ## Features
 
@@ -29,7 +29,7 @@ TinyLuaPhysics2D ships as a single pure-Lua file and is designed for games and s
 
 **Stability & performance**
 - **Collision detection** — AABB, circle-circle, circle-convex-polygon and SAT convex-polygon tests with strict overlap semantics and stable reference/incident-face clipping.
-- **Stable solver** — persistent contact manifolds with feature IDs, warm starting, configurable sequential-impulse iterations, restitution threshold, friction, slop/fraction position correction and sub-steps.
+- **Stable solver** — persistent contact manifolds with feature IDs, warm starting, configurable sequential-impulse iterations, restitution threshold (fresh impacts bounce; sustained resting contacts are inelastic), friction, slop/fraction position correction and sub-steps.
 - **Time stepping** — fixed-timestep accumulator in `World.tick` with a configurable catch-up cap, plus deterministic direct stepping with `World.step`, world gravity and boundary constraints.
 - **Sleeping** — island-based sleeping and wake propagation; sleeping bodies skip broadphase and solver work until woken.
 
@@ -144,7 +144,7 @@ Custom materials must be registered before restoring a snapshot that references 
 
 | English | 中文 |
 | --- | --- |
-| [README](README.md) | [README_ZhCn.md](README_ZhCn.md) |
+| [README](README.md) | [简中自述.md](README_ZhCn.md) |
 | [API Reference](docs/API.md) | [API 参考](docs/API_ZhCn.md) |
 | [Benchmark Results](docs/BENCHMARKS.md) | [基准测试结果](docs/BENCHMARKS_ZhCn.md) |
 | [Changelog](docs/CHANGELOG.md) | [更新日志](docs/CHANGELOG_ZhCn.md) |
@@ -152,7 +152,7 @@ Custom materials must be registered before restoring a snapshot that references 
 ## Compatibility and verification
 
 - Lua 5.1, 5.2, 5.3, 5.4, 5.5, LuaJIT 2.0/2.1, Luau and the strict WOS/NecroDancer mod sandbox; environment detection is automatic and safe in restricted sandboxes.
-- Verified by **3024 tests** across 18 runtime configurations (both the standard and minified builds on Lua 5.1–5.5, LuaJIT 2.0/2.1, Luau via the `luau-web` WASM runtime and a strict WOS sandbox), plus a bytecode audit of both builds enforcing zero global writes and only sandbox-whitelisted global reads.
+- Verified by **3150 tests** across 18 runtime configurations (both the standard and minified builds on Lua 5.1–5.5, LuaJIT 2.0/2.1, Luau via the `luau-web` WASM runtime and a strict WOS sandbox), plus a bytecode audit of both builds enforcing zero global writes and only sandbox-whitelisted global reads.
 - Full LuaLS annotations on the standard build (sumneko.lua 3.19.4 reports no diagnostics at Hint level).
 - Written for performance: cached transforms and masses, numeric contact-pair caches, warm-started persistent manifolds, sleep-aware broadphase queries, defensive getters and safe finalizers.
 

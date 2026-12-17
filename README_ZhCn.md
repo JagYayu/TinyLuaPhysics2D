@@ -6,10 +6,10 @@
 
 **轻量、零依赖、纯 Lua 实现的 2D 刚体物理引擎。**
 
-[![Version](https://img.shields.io/badge/version-0.6.0-2563eb.svg)](docs/CHANGELOG_ZhCn.md)
+[![Version](https://img.shields.io/badge/version-0.6.1-2563eb.svg)](docs/CHANGELOG_ZhCn.md)
 [![Lua](https://img.shields.io/badge/Lua-5.1%20%7C%205.2%20%7C%205.3%20%7C%205.4%20%7C%205.5%20%7C%20LuaJIT%20%7C%20Luau-2d79c7.svg)](#兼容性与验证)
 [![License](https://img.shields.io/badge/license-WTFPL-16a34a.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-3024%20passing-22c55e.svg)](#兼容性与验证)
+[![Tests](https://img.shields.io/badge/tests-3150%20passing-22c55e.svg)](#兼容性与验证)
 
 [English](README.md) · **简体中文**
 
@@ -17,7 +17,7 @@
 
 ---
 
-TinyLuaPhysics2D 以单个纯 Lua 文件交付，适合需要紧凑、易于嵌入的物理核心的游戏与模拟项目，也可以直接运行在 Crypt of the NecroDancer（WOS）模组的受限 Lua 沙箱中，并支持 LuaJIT、Lua 5.1–5.5 与 Luau。当前版本：**0.6.0**，基于 [WTFPL](LICENSE) 许可证发布。
+TinyLuaPhysics2D 以单个纯 Lua 文件交付，适合需要紧凑、易于嵌入的物理核心的游戏与模拟项目，也可以直接运行在 Crypt of the NecroDancer（WOS）模组的受限 Lua 沙箱中，并支持 LuaJIT、Lua 5.1–5.5 与 Luau。当前版本：**0.6.1**，基于 [WTFPL](LICENSE) 许可证发布。
 
 ## 特点
 
@@ -29,7 +29,7 @@ TinyLuaPhysics2D 以单个纯 Lua 文件交付，适合需要紧凑、易于嵌�
 
 **稳定性与性能**
 - **碰撞检测** —— AABB、圆-圆、圆-凸多边形和 SAT 凸多边形检测；严格重叠语义与稳定的参考面/入射面裁剪。
-- **稳定求解器** —— 带持久 feature ID 的接触流形、热启动、可配置的顺序冲量迭代次数、恢复系数阈值、摩擦、带穿透容差/修正比例的位置修正与子步。
+- **稳定求解器** —— 带持久 feature ID 的接触流形、热启动、可配置的顺序冲量迭代次数、恢复系数阈值（新撞击会反弹，持续静止接触按完全非弹性处理）、摩擦、带穿透容差/修正比例的位置修正与子步。
 - **时间步进** —— `World.tick` 提供固定步长累加器与可配置的追赶上限；`World.step` 支持确定性直接步进；另有世界重力和边界约束。
 - **休眠** —— 基于岛屿的休眠与唤醒传播；休眠刚体会跳过宽相与求解器，直到被唤醒。
 
@@ -144,7 +144,7 @@ TLP2D.World.destroy(world)
 
 | 简体中文 | English |
 | --- | --- |
-| [README_ZhCn.md](README_ZhCn.md) | [README](README.md) |
+| [简中自述.md](README_ZhCn.md) | [README](README.md) |
 | [API 参考](docs/API_ZhCn.md) | [API Reference](docs/API.md) |
 | [基准测试结果](docs/BENCHMARKS_ZhCn.md) | [Benchmark Results](docs/BENCHMARKS.md) |
 | [更新日志](docs/CHANGELOG_ZhCn.md) | [Changelog](docs/CHANGELOG.md) |
@@ -152,7 +152,7 @@ TLP2D.World.destroy(world)
 ## 兼容性与验证
 
 - 支持 Lua 5.1、5.2、5.3、5.4、5.5、LuaJIT 2.0/2.1、Luau 以及严格的 WOS/NecroDancer 模组沙箱；环境检测自动完成且在受限沙箱中安全。
-- 通过 **3024 项测试**，覆盖 18 种运行时配置（标准版与压缩版分别运行在 Lua 5.1–5.5、LuaJIT 2.0/2.1、通过 `luau-web` WASM 运行时测试的 Luau 和严格 WOS 沙箱上），并对两个构建产物执行字节码审计，确保零全局写入、全局读取全部位于沙箱白名单内。
+- 通过 **3150 项测试**，覆盖 18 种运行时配置（标准版与压缩版分别运行在 Lua 5.1–5.5、LuaJIT 2.0/2.1、通过 `luau-web` WASM 运行时测试的 Luau 和严格 WOS 沙箱上），并对两个构建产物执行字节码审计，确保零全局写入、全局读取全部位于沙箱白名单内。
 - 标准版包含完整的 LuaLS 类型标注（sumneko.lua 3.19.4 在 Hint 级别检查下无任何诊断）。
 - 注重性能：缓存变换与质量、数字接触对缓存、热启动持久流形、感知休眠的宽相查询、防御性 getter 与安全终结器。
 

@@ -1,4 +1,4 @@
--- TinyLuaPhysics2D v0.6.0
+-- TinyLuaPhysics2D v0.6.1
 -- A tiny 2D physics engine written in pure Lua, licensed under WTFPL.
 -- Original v0.3 by JagYayu; hardening and completion of unfinished modules.
 --
@@ -19,7 +19,7 @@ local physicsInternal = {}
 
 --- Semantic version of the library.
 ---@type string
-TLP2D.version = "0.6.0"
+TLP2D.version = "0.6.1"
 
 --#region Public type definitions
 
@@ -3848,8 +3848,12 @@ end
 
 --- Prepare every active contact for one physics step: combined material
 --- properties, inverse masses, constraint effective masses, anchor points and
---- the restitution target velocity. Velocity bias is computed from the
---- pre-solve relative velocity, once per contact point, never per iteration.
+--- the restitution target velocity. Velocity bias is computed once per contact
+--- point from the pre-solve relative velocity, and restitution is applied only
+--- when a contact is new or re-activated after separation. A sustained contact
+--- that stays in touch across steps is treated as resting: otherwise gravity
+--- added to the normal approach speed every step would inject bounce energy
+--- into resting stacks (especially at high gravity or large world scales).
 function physicsInternal.prepareContacts(worldData)
 	local contacts = worldData.contacts
 	local stepIndex = worldData.stepIndex
@@ -3867,7 +3871,8 @@ function physicsInternal.prepareContacts(worldData)
 			if solve then
 				-- Do not warm start from a contact that missed one or more steps
 				-- (sleeping island wake-up, or a pair that briefly separated).
-				if contact.lastSolvedStep ~= stepIndex - 1 then
+				local isNewContact = contact.lastSolvedStep ~= stepIndex - 1
+				if isNewContact then
 					for i = 1, contact.pointCount do
 						local point = contact.points[i]
 						point.normalImpulse = 0
@@ -3935,7 +3940,7 @@ function physicsInternal.prepareContacts(worldData)
 					local rvX = (lv2X - ry2 * av2) - (lv1X - ry1 * av1)
 					local rvY = (lv2Y + rx2 * av2) - (lv1Y + rx1 * av1)
 					local normalVelocity = rvX * normalX + rvY * normalY
-					if -normalVelocity > restitutionThreshold then
+					if isNewContact and -normalVelocity > restitutionThreshold then
 						point.velocityBias = -restitution * normalVelocity
 					else
 						point.velocityBias = 0
@@ -5845,7 +5850,7 @@ function worldState.createContactRecord(worldData, lowerID, higherID)
 		cache2 = worldData.bodyCaches[higherID],
 		active = false,
 		seenStep = 0,
-		lastSolvedStep = 0,
+		lastSolvedStep = -1,
 		solve = false,
 		isCircle1 = false,
 		isCircle2 = false,
@@ -5958,7 +5963,7 @@ function worldState.deactivateContact(worldData, contact)
 	contact.contactIndex = nil
 	contact.solve = false
 	contact.pointCount = 0
-	contact.lastSolvedStep = 0
+	contact.lastSolvedStep = -1
 	contact.referenceSide = 0
 	contact.referenceEdge = 0
 	contact.incidentEdge = 0
