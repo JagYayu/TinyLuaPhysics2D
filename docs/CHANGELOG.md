@@ -6,6 +6,20 @@ All notable versions of TinyLuaPhysics2D. The library is a single pure-Lua file 
 
 Maintenance: TinyLuaPhysics was originally created and maintained by JagYayu (v0.3). Since v0.4.0, TinyLuaPhysics2D has been directed and maintained by JagYayu, with AI assisting in implementation, testing, documentation, and benchmarking.
 
+## 0.10.2
+
+### Fixed
+
+- **Physics Playground active-field crash.** Double-clicking or clicking an already active input field no longer raises `ui.lua: attempt to index field 'activeField' (a nil value)`. `UI:addHit` now preserves field metadata (`isField`) and `UI:fieldRow` captures the previous text defensively before committing, so `App:mousepressed` no longer commits the field that is being activated. A regression is covered by the LOVE selftest and by a real-mouse check.
+- **Blurry high-DPI rendering on Windows.** LOVE 11.5 ignored `highdpi/usedpiscale` here, so the 1440x900 window was bitmap-upscaled 2x on a 200% display. `conf.lua` / `dpi.lua` now opt into DPI awareness and scale the window, layout, fonts, viewport camera math and hit rectangles by the system scale, keeping text and vector shapes sharp from 100% to 400%.
+- **Truncated right-panel tabs and clipped small-window controls.** Tabs use compact padding so `Inspector` fits, panels scroll with clip-aware hit testing, and the HUD/help strip fit their text at the 1100x680 minimum size.
+
+### Changed
+
+- **Physics Playground rebuilt with the refactoring-ui design system.** Light neutral canvas with generated cool-neutral, primary, danger, success, warning and violet ramps; semantic and viewport colour tokens with verified WCAG contrast (body/muted text >= 4.5:1); unified type scale (12/14/16/18/20 logical px); spacing, control-size, radius, border and shadow tokens; single primary Run/Pause action with secondary/subtle/ghost/danger/segment variants; focus-ring fields; switches with knob-position cues; tab/list active bars; empty states; shape-coded body markers; selection halo and corner handles; status-pill HUD; text-prefixed event log levels; and a crisp light viewport. Full reference: [`love-playground/DESIGN.md`](../love-playground/DESIGN.md).
+- **Playground selftest expanded to 763 checks per build** (both standard and minified): adds active-field double-click/keep-focus regression and DPI-aware auto-scrolling for clipped list/inspector hits. Coding style guide adds the playground UI/design-system rules; playground READMEs (EN/ZH) document the design system, DPI scaling and field commit keys.
+- LuaRocks rockspec renamed to `tinyluaphysics2d-0.10.2-1.rockspec` (source tag `v0.10.2`); engine physics API and engine test totals are unchanged.
+
 ## 0.10.1
 
 ### Changed

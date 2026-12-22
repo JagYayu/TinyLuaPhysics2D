@@ -1,8 +1,20 @@
 -- Viewport renderer: shapes, grid, selection, debug overlays and HUD.
 local Layout = require("layout")
-local UITheme = require("ui").theme
+local UI = require("ui")
 
 local Render = {}
+local theme = UI.theme
+local V = theme.viewport
+local tokens = UI.tokens
+local space = tokens.space
+local size = tokens.size
+local radius = tokens.radius
+local px = UI.px
+
+local lineNormal = px(1.5)
+local lineSelected = px(2.5)
+local lineHalo = px(6)
+local lineThin = px(1)
 
 local function viewport(app)
 	local width, height = love.graphics.getDimensions()
@@ -11,14 +23,14 @@ end
 
 function Render.worldToScreen(app, wx, wy)
 	local v = viewport(app)
-	local zoom = app.camera.zoom
+	local zoom = app.camera.zoom * UI.scale
 	return v.x + v.w * 0.5 + (wx - app.camera.x) * zoom,
 		v.y + v.h * 0.5 - (wy - app.camera.y) * zoom
 end
 
 function Render.screenToWorld(app, sx, sy)
 	local v = viewport(app)
-	local zoom = app.camera.zoom
+	local zoom = app.camera.zoom * UI.scale
 	return app.camera.x + (sx - (v.x + v.w * 0.5)) / zoom,
 		app.camera.y - (sy - (v.y + v.h * 0.5)) / zoom
 end
@@ -32,7 +44,7 @@ local function setColor(color, alpha)
 	love.graphics.setColor(color[1], color[2], color[3], alpha or color[4] or 1)
 end
 
-local function drawWorldPolygon(app, vertices, fillColor, lineColor, lineWidth)
+local function drawWorldPolygon(app, vertices, fillColor, fillAlpha, lineColor, lineWidth)
 	local points = {}
 	for i = 1, #vertices do
 		local sx, sy = Render.worldToScreen(app, vertices[i][1], vertices[i][2])
@@ -41,26 +53,26 @@ local function drawWorldPolygon(app, vertices, fillColor, lineColor, lineWidth)
 	end
 	if #points < 6 then return end
 	if fillColor then
-		setColor(fillColor, fillColor[4] or 0.32)
+		setColor(fillColor, fillAlpha or 0.16)
 		love.graphics.polygon("fill", points)
 	end
 	if lineColor then
-		setColor(lineColor, lineColor[4] or 1)
-		love.graphics.setLineWidth(lineWidth or 2)
+		setColor(lineColor, 1)
+		love.graphics.setLineWidth(lineWidth or lineNormal)
 		love.graphics.polygon("line", points)
 	end
 end
 
-local function drawWorldCircle(app, cx, cy, radius, fillColor, lineColor, lineWidth)
+local function drawWorldCircle(app, cx, cy, radiusWorld, fillColor, fillAlpha, lineColor, lineWidth)
 	local sx, sy = Render.worldToScreen(app, cx, cy)
-	local r = math.max(2, radius * app.camera.zoom)
+	local r = math.max(px(2), radiusWorld * app.camera.zoom * UI.scale)
 	if fillColor then
-		setColor(fillColor, fillColor[4] or 0.32)
+		setColor(fillColor, fillAlpha or 0.16)
 		love.graphics.circle("fill", sx, sy, r)
 	end
 	if lineColor then
-		setColor(lineColor, lineColor[4] or 1)
-		love.graphics.setLineWidth(lineWidth or 2)
+		setColor(lineColor, 1)
+		love.graphics.setLineWidth(lineWidth or lineNormal)
 		love.graphics.circle("line", sx, sy, r)
 	end
 end
@@ -69,7 +81,7 @@ local function drawDashedLine(x1, y1, x2, y2, dash, gap)
 	local dx, dy = x2 - x1, y2 - y1
 	local length = math.sqrt(dx * dx + dy * dy)
 	if length <= 0 then return end
-	dash, gap = dash or 6, gap or 4
+	dash, gap = dash or px(6), gap or px(4)
 	local nx, ny = dx / length, dy / length
 	local pos = 0
 	while pos < length do
@@ -79,37 +91,58 @@ local function drawDashedLine(x1, y1, x2, y2, dash, gap)
 	end
 end
 
+local function drawDashedCircle(sx, sy, radiusValue, dash, gap)
+	local circumference = 2 * math.pi * radiusValue
+	if circumference <= 0 then return end
+	dash = dash or px(6)
+	gap = gap or px(4)
+	local segments = math.max(8, math.floor(circumference / (dash + gap)))
+	local piece = circumference / segments
+	local dashAngle = (piece * dash / (dash + gap)) / radiusValue
+	local step = piece / radiusValue
+	for i = 0, segments - 1 do
+		local a0 = i * step
+		love.graphics.arc("line", "open", sx, sy, radiusValue, a0, a0 + dashAngle, 4)
+	end
+end
+
 local function drawArrow(app, wx1, wy1, wx2, wy2, color, width)
 	local x1, y1 = Render.worldToScreen(app, wx1, wy1)
 	local x2, y2 = Render.worldToScreen(app, wx2, wy2)
-	setColor(color, color[4] or 1)
-	love.graphics.setLineWidth(width or 2)
+	setColor(color, 1)
+	love.graphics.setLineWidth(width or px(1.5))
 	love.graphics.line(x1, y1, x2, y2)
 	local dx, dy = x2 - x1, y2 - y1
 	local length = math.sqrt(dx * dx + dy * dy)
-	if length < 1 then return end
+	if length < px(1) then return end
 	local angle = math.atan2(dy, dx)
-	local head = 8
+	local head = px(8)
 	love.graphics.line(x2, y2, x2 - head * math.cos(angle - 0.45), y2 - head * math.sin(angle - 0.45))
 	love.graphics.line(x2, y2, x2 - head * math.cos(angle + 0.45), y2 - head * math.sin(angle + 0.45))
 end
 
 local function drawGrid(app, v)
 	if not app.debug.grid then return end
-	local zoom = app.camera.zoom
+	local zoom = app.camera.zoom * UI.scale
 	local step = 1
-	while step * zoom < 26 do step = step * 2 end
-	while step * zoom > 96 do step = step * 0.5 end
+	while step * zoom < px(26) do step = step * 2 end
+	while step * zoom > px(96) do step = step * 0.5 end
 	local worldLeft, worldTop = Render.screenToWorld(app, v.x, v.y)
 	local worldRight, worldBottom = Render.screenToWorld(app, v.x + v.w, v.y + v.h)
 	local startX = math.floor(worldLeft / step) * step
 	local startY = math.floor(worldBottom / step) * step
-	love.graphics.setLineWidth(1)
+	love.graphics.setLineWidth(lineThin)
 	local x = startX
 	local guard = 0
 	while x <= worldRight + step and guard < 400 do
-		local sx = Render.worldToScreen(app, x, 0)
-		if math.abs(x) < step * 0.001 then setColor(UITheme.accent, 0.28) else setColor(UITheme.border, 0.45) end
+		local sx = math.floor(Render.worldToScreen(app, x, 0)) + 0.5
+		if math.abs(x) < step * 0.001 then
+			setColor(V.axis, 0.9)
+			love.graphics.setLineWidth(px(1.5))
+		else
+			setColor(V.grid, 0.8)
+			love.graphics.setLineWidth(lineThin)
+		end
 		love.graphics.line(sx, v.y, sx, v.y + v.h)
 		x = x + step
 		guard = guard + 1
@@ -117,8 +150,14 @@ local function drawGrid(app, v)
 	local y = startY
 	guard = 0
 	while y <= worldTop + step and guard < 400 do
-		local sy = Render.worldToScreen(app, 0, y)
-		if math.abs(y) < step * 0.001 then setColor(UITheme.accent, 0.28) else setColor(UITheme.border, 0.45) end
+		local sy = math.floor(Render.worldToScreen(app, 0, y)) + 0.5
+		if math.abs(y) < step * 0.001 then
+			setColor(V.axis, 0.9)
+			love.graphics.setLineWidth(px(1.5))
+		else
+			setColor(V.grid, 0.8)
+			love.graphics.setLineWidth(lineThin)
+		end
 		love.graphics.line(v.x, sy, v.x + v.w, sy)
 		y = y + step
 		guard = guard + 1
@@ -126,9 +165,9 @@ local function drawGrid(app, v)
 end
 
 local function bodyTypeColor(bodyType, T)
-	if bodyType == T.Body.Type.Static then return { 0.55, 0.63, 0.73, 1 } end
-	if bodyType == T.Body.Type.Kinematic then return { 0.95, 0.63, 0.25, 1 } end
-	return { 0.29, 0.78, 0.83, 1 }
+	if bodyType == T.Body.Type.Static then return V.static end
+	if bodyType == T.Body.Type.Kinematic then return V.kinematic end
+	return V.dynamic
 end
 
 local function hasTriggerOverlap(app, colliderID)
@@ -147,61 +186,128 @@ local function triggerIsActive(app, triggerID)
 	return false
 end
 
-local function drawTriggerShape(app, triggerID, color, lineColor, lineWidth)
+local function triggerWorldShape(app, triggerID)
 	local T, W, wid = app.T, app.T.World, app.worldID
 	local bodyID = W.getTriggerBody(wid, triggerID)
-	if not bodyID or bodyID == 0 then return false end
+	if not bodyID or bodyID == 0 then return nil end
 	local shape = W.getTriggerShape(wid, triggerID)
-	if shape == T.Shape.Type.None then return false end
+	if shape == T.Shape.Type.None then return nil end
 	if shape == T.Shape.Type.Circle then
-		local radius = W.getTriggerRadius(wid, triggerID)
-		if radius > 0 then
-			local bx, by = W.getBodyPosition(wid, bodyID)
-			local rotation = W.getBodyRotation(wid, bodyID)
-			local lx, ly = W.getTriggerLocalPosition(wid, triggerID)
-			local rotationLocal = W.getTriggerLocalRotation(wid, triggerID)
-			local cx, cy = worldTransform(bx, by, rotation, lx, ly)
-			drawWorldCircle(app, cx, cy, radius, color, lineColor, lineWidth)
-			return true
-		end
-	else
-		local vertices = W.getTriggerVertices(wid, triggerID)
-		if #vertices >= 3 then
-			drawWorldPolygon(app, vertices, color, lineColor, lineWidth)
-			return true
-		end
+		local radiusValue = W.getTriggerRadius(wid, triggerID)
+		if radiusValue <= 0 then return nil end
+		local bx, by = W.getBodyPosition(wid, bodyID)
+		local rotation = W.getBodyRotation(wid, bodyID)
+		local lx, ly = W.getTriggerLocalPosition(wid, triggerID)
+		local localRotation = W.getTriggerLocalRotation(wid, triggerID)
+		local cx, cy = worldTransform(bx, by, rotation, lx, ly)
+		return "circle", cx, cy, radiusValue, rotation + localRotation
 	end
-	return false
+	local vertices = W.getTriggerVertices(wid, triggerID)
+	if #vertices >= 3 then return "polygon", vertices end
+	return nil
 end
 
-local function drawColliderShape(app, colliderID, color, fillColor, lineWidth)
+local function drawTriggerShape(app, triggerID, fillColor, fillAlpha, lineColor, lineWidth, active)
+	local kind, first, second, third = triggerWorldShape(app, triggerID)
+	if not kind then return false end
+	if kind == "circle" then
+		local cx, cy, radiusValue = first, second, third
+		local sx, sy = Render.worldToScreen(app, cx, cy)
+		local r = math.max(px(2), radiusValue * app.camera.zoom * UI.scale)
+		setColor(fillColor, fillAlpha or 0.10)
+		love.graphics.circle("fill", sx, sy, r)
+		love.graphics.setLineWidth(lineWidth or lineNormal)
+		setColor(lineColor, 1)
+		drawDashedCircle(sx, sy, r)
+		if active then
+			love.graphics.setLineWidth(lineNormal)
+			love.graphics.circle("line", sx, sy, r)
+		end
+		return true
+	end
+	local vertices = first
+	if fillColor then
+		local points = {}
+		for i = 1, #vertices do
+			local sx, sy = Render.worldToScreen(app, vertices[i][1], vertices[i][2])
+			points[#points + 1] = sx
+			points[#points + 1] = sy
+		end
+		if #points >= 6 then
+			setColor(fillColor, fillAlpha or 0.10)
+			love.graphics.polygon("fill", points)
+		end
+	end
+	love.graphics.setLineWidth(lineWidth or lineNormal)
+	setColor(lineColor, 1)
+	for i = 1, #vertices do
+		local a, b = vertices[i], vertices[i % #vertices + 1]
+		local x1, y1 = Render.worldToScreen(app, a[1], a[2])
+		local x2, y2 = Render.worldToScreen(app, b[1], b[2])
+		drawDashedLine(x1, y1, x2, y2)
+	end
+	if active then
+		local points = {}
+		for i = 1, #vertices do
+			local sx, sy = Render.worldToScreen(app, vertices[i][1], vertices[i][2])
+			points[#points + 1] = sx
+			points[#points + 1] = sy
+		end
+		love.graphics.setLineWidth(lineNormal)
+		love.graphics.polygon("line", points)
+	end
+	return true
+end
+
+local function drawColliderShape(app, colliderID, lineColor, fillColor, fillAlpha, lineWidth)
 	local T, W, wid = app.T, app.T.World, app.worldID
 	local bodyID = W.getColliderBody(wid, colliderID)
 	if not bodyID or bodyID == 0 then return false end
 	local shape = W.getColliderShape(wid, colliderID)
 	if shape == T.Shape.Type.None then return false end
 	if shape == T.Shape.Type.Circle then
-		local radius = W.getColliderRadius(wid, colliderID)
-		if radius <= 0 then return false end
+		local radiusValue = W.getColliderRadius(wid, colliderID)
+		if radiusValue <= 0 then return false end
 		local bx, by = W.getBodyPosition(wid, bodyID)
 		local rotation = W.getBodyRotation(wid, bodyID)
 		local lx, ly = W.getColliderLocalPosition(wid, colliderID)
 		local cx, cy = worldTransform(bx, by, rotation, lx, ly)
-		drawWorldCircle(app, cx, cy, radius, fillColor, color, lineWidth)
+		drawWorldCircle(app, cx, cy, radiusValue, fillColor, fillAlpha, lineColor, lineWidth)
 		return true
-	else
-		local vertices = W.getColliderVertices(wid, colliderID)
-		if #vertices >= 3 then
-			drawWorldPolygon(app, vertices, fillColor, color, lineWidth)
-			return true
-		end
+	end
+	local vertices = W.getColliderVertices(wid, colliderID)
+	if #vertices >= 3 then
+		drawWorldPolygon(app, vertices, fillColor, fillAlpha, lineColor, lineWidth)
+		return true
 	end
 	return false
 end
 
+local function drawSelectionHandles(app, minX, minY, maxX, maxY)
+	local x1, y1 = Render.worldToScreen(app, minX, maxY)
+	local x2, y2 = Render.worldToScreen(app, maxX, minY)
+	local half = math.floor(size.handle * 0.5)
+	local points = { { x1, y1 }, { x2, y1 }, { x2, y2 }, { x1, y2 } }
+	for i = 1, #points do
+		local hx, hy = math.floor(points[i][1]) - half, math.floor(points[i][2]) - half
+		UI.rect(app.ui, hx, hy, size.handle, size.handle, px(2), V.handleFill)
+		UI.strokeRect(app.ui, hx, hy, size.handle, size.handle, px(2), V.handleBorder, px(1.5))
+	end
+end
+
+local function drawMarker(sx, sy, bodyType, T, radiusValue)
+	if bodyType == T.Body.Type.Static then
+		love.graphics.rectangle("fill", sx - radiusValue, sy - radiusValue, radiusValue * 2, radiusValue * 2)
+	elseif bodyType == T.Body.Type.Kinematic then
+		love.graphics.polygon("fill", sx, sy - radiusValue * 1.25, sx + radiusValue * 1.25, sy, sx, sy + radiusValue * 1.25, sx - radiusValue * 1.25, sy)
+	else
+		love.graphics.circle("fill", sx, sy, radiusValue)
+	end
+end
+
 local function drawBodyMarkers(app)
 	local T, W, wid = app.T, app.T.World, app.worldID
-	local zoom = app.camera.zoom
+	local ui = app.ui
 	for _, bodyID in W.iterateBodyIDs(wid) do
 		local x, y = W.getBodyPosition(wid, bodyID)
 		local rotation = W.getBodyRotation(wid, bodyID)
@@ -210,25 +316,40 @@ local function drawBodyMarkers(app)
 		local color = bodyTypeColor(bodyType, T)
 		local selected = app.selection.kind == "body" and app.selection.id == bodyID
 		local sleeping = bodyType == T.Body.Type.Dynamic and not W.isBodyAwake(wid, bodyID)
-		if sleeping then color = { 0.42, 0.46, 0.52, 1 } end
-		setColor(selected and UITheme.yellow or color, 0.95)
-		love.graphics.setLineWidth(selected and 3 or 2)
-		local radius = selected and 6 or 4
-		love.graphics.circle("fill", sx, sy, radius)
+		if sleeping then color = V.sleeping end
+		local markerRadius = selected and px(5.5) or px(4)
+		if selected then
+			setColor(V.selectionHalo, 0.24)
+			love.graphics.setLineWidth(lineHalo)
+			love.graphics.circle("line", sx, sy, markerRadius + px(7))
+			color = V.selection
+		end
+		love.graphics.setLineWidth(lineThin)
+		setColor(theme.surface, 0.95)
+		drawMarker(sx, sy, bodyType, T, markerRadius + px(1.5))
+		setColor(color, 1)
+		drawMarker(sx, sy, bodyType, T, markerRadius)
+		love.graphics.setLineWidth(selected and px(2.5) or px(1.5))
 		local dirX, dirY = math.cos(rotation), math.sin(rotation)
-		love.graphics.line(sx, sy, sx + dirX * 18, sy - dirY * 18)
+		love.graphics.line(sx, sy, sx + dirX * px(18), sy - dirY * px(18))
 		if app.debug.ccd and W.getBodyCCD(wid, bodyID) then
-			setColor(UITheme.red, 0.95)
-			love.graphics.circle("line", sx, sy, radius + 4)
+			setColor(V.overlap, 1)
+			love.graphics.setLineWidth(lineThin)
+			love.graphics.circle("line", sx, sy, markerRadius + px(5))
 		end
 		if app.debug.sleep and sleeping then
-			local ui = app.ui
-			ui:print("zZ", sx + 8, sy - 16, UITheme.yellow, "small")
+			local label = "zZ"
+			local font = ui.fonts.small
+			local w, h = font:getWidth(label) + px(8), font:getHeight() + px(2)
+			local bx, by = math.floor(sx + px(8)), math.floor(sy - h - px(6))
+			ui:rect(bx, by, w, h, radius.sm, theme.surface, 0.92)
+			ui:strokeRect(bx, by, w, h, radius.sm, theme.border, lineThin)
+			ui:print(label, bx + px(4), by + px(1), theme.textMuted, "small")
 		end
 		if app.debug.velocities then
 			local vx, vy = W.getBodyVelocity(wid, bodyID)
 			if vx ~= 0 or vy ~= 0 then
-				drawArrow(app, x, y, x + vx * 0.35, y + vy * 0.35, UITheme.green, 2)
+				drawArrow(app, x, y, x + vx * 0.35, y + vy * 0.35, V.normal, px(1.5))
 			end
 		end
 		if app.debug.ccd and W.getBodyCCD(wid, bodyID) then
@@ -240,10 +361,10 @@ local function drawBodyMarkers(app)
 				local dx, dy = vx * dt, vy * dt
 				local sx1, sy1 = Render.worldToScreen(app, math.min(minX, minX + dx), math.max(maxY, maxY + dy))
 				local sx2, sy2 = Render.worldToScreen(app, math.max(maxX, maxX + dx), math.min(minY, minY + dy))
-				setColor(UITheme.red, 0.55)
-				love.graphics.setLineWidth(1)
+				setColor(V.overlap, 0.55)
+				love.graphics.setLineWidth(lineThin)
 				love.graphics.rectangle("line", sx1, sy1, sx2 - sx1, sy2 - sy1)
-				drawArrow(app, x, y, x + dx, y + dy, UITheme.red, 1)
+				drawArrow(app, x, y, x + dx, y + dy, V.overlap, lineThin)
 			end
 		end
 	end
@@ -257,46 +378,59 @@ local function drawContacts(app)
 	for i = 1, #contacts do
 		local contact = contacts[i]
 		local active = contact.solve
-		local color = active and UITheme.yellow or UITheme.dim
-		local px, py
+		local color = active and V.contactActive or V.contactIdle
+		local pointRadius = px(3)
+		local pxPos, pyPos
 		for p = 1, #contact.points do
 			local point = contact.points[p]
 			local sx, sy = Render.worldToScreen(app, point.x, point.y)
-			setColor(color, active and 1 or 0.6)
-			love.graphics.circle("fill", sx, sy, 3)
-			if not px then px, py = point.x, point.y end
+			if active then
+				setColor(color, 1)
+				love.graphics.circle("fill", sx, sy, pointRadius)
+			else
+				setColor(theme.surface, 1)
+				love.graphics.circle("fill", sx, sy, pointRadius + px(1))
+				setColor(color, 1)
+				love.graphics.setLineWidth(lineThin)
+				love.graphics.circle("line", sx, sy, pointRadius + px(1))
+			end
+			if not pxPos then pxPos, pyPos = point.x, point.y end
 			if app.debug.featureIDs then
-				ui:print("f" .. tostring(point.featureID), sx + 5, sy + 4, UITheme.accent, "small")
+				local label = "f" .. tostring(point.featureID)
+				local font = ui.fonts.small
+				local w, h = font:getWidth(label) + px(4), font:getHeight()
+				local tx, ty = math.floor(sx + px(6)), math.floor(sy + px(3))
+				ui:rect(tx - px(2), ty, w, h, radius.sm, theme.surface, 0.86)
+				ui:print(label, tx, ty, theme.textSecondary, "small")
 			end
 		end
-		if app.debug.normals and px then
+		if app.debug.normals and pxPos then
 			local length = 0.8
-			drawArrow(app, px, py, px + contact.normalX * length, py + contact.normalY * length, active and UITheme.green or UITheme.dim, 2)
+			drawArrow(app, pxPos, pyPos, pxPos + contact.normalX * length, pyPos + contact.normalY * length, active and V.normal or V.contactIdle, px(1.5))
 		end
 	end
 end
 
 local function drawDebugAABBs(app)
 	local W, wid = app.T.World, app.worldID
-	if app.debug.aabb then
-		love.graphics.setLineWidth(1)
-		for _, colliderID in W.iterateColliderIDs(wid) do
-			local minX, minY, maxX, maxY = W.getColliderAABB(wid, colliderID)
-			if maxX > minX and maxY > minY then
-				local x1, y1 = Render.worldToScreen(app, minX, maxY)
-				local x2, y2 = Render.worldToScreen(app, maxX, minY)
-				setColor(UITheme.accent, 0.42)
-				love.graphics.rectangle("line", x1, y1, x2 - x1, y2 - y1)
-			end
+	if not app.debug.aabb then return end
+	love.graphics.setLineWidth(lineThin)
+	for _, colliderID in W.iterateColliderIDs(wid) do
+		local minX, minY, maxX, maxY = W.getColliderAABB(wid, colliderID)
+		if maxX > minX and maxY > minY then
+			local x1, y1 = Render.worldToScreen(app, minX, maxY)
+			local x2, y2 = Render.worldToScreen(app, maxX, minY)
+			setColor(V.aabb, 0.5)
+			love.graphics.rectangle("line", x1, y1, x2 - x1, y2 - y1)
 		end
-		for _, triggerID in W.iterateTriggerIDs(wid) do
-			local minX, minY, maxX, maxY = W.getTriggerAABB(wid, triggerID)
-			if maxX > minX and maxY > minY then
-				local x1, y1 = Render.worldToScreen(app, minX, maxY)
-				local x2, y2 = Render.worldToScreen(app, maxX, minY)
-				setColor(UITheme.magenta, 0.45)
-				love.graphics.rectangle("line", x1, y1, x2 - x1, y2 - y1)
-			end
+	end
+	for _, triggerID in W.iterateTriggerIDs(wid) do
+		local minX, minY, maxX, maxY = W.getTriggerAABB(wid, triggerID)
+		if maxX > minX and maxY > minY then
+			local x1, y1 = Render.worldToScreen(app, minX, maxY)
+			local x2, y2 = Render.worldToScreen(app, maxX, minY)
+			setColor(V.triggerAabb, 0.6)
+			love.graphics.rectangle("line", x1, y1, x2 - x1, y2 - y1)
 		end
 	end
 end
@@ -307,43 +441,68 @@ local function drawBoundary(app)
 	if not minX then return end
 	local x1, y1 = Render.worldToScreen(app, minX, maxY)
 	local x2, y2 = Render.worldToScreen(app, maxX, minY)
-	setColor(UITheme.red, 0.8)
-	love.graphics.setLineWidth(2)
+	setColor(V.boundary, 0.85)
+	love.graphics.setLineWidth(lineNormal)
 	drawDashedLine(x1, y1, x2, y1)
 	drawDashedLine(x2, y1, x2, y2)
 	drawDashedLine(x2, y2, x1, y2)
 	drawDashedLine(x1, y2, x1, y1)
-	app.ui:print("World boundary", x1 + 6, y1 + 4, UITheme.red, "small")
+	app.ui:print("World boundary", x1 + px(6), y1 + px(4), V.boundary, "small")
 end
 
 local function drawHUD(app, v)
 	local T, W, wid = app.T, app.T.World, app.worldID
 	local ui = app.ui
 	local stats = app.stats
-	local panelW, panelH = 470, 60
-	setColor({ 0.05, 0.065, 0.082, 1 }, 0.82)
-	love.graphics.rectangle("fill", v.x + 10, v.y + 10, panelW, panelH, 4, 4)
-	setColor(UITheme.border, 0.9)
-	love.graphics.setLineWidth(1)
-	love.graphics.rectangle("line", v.x + 10, v.y + 10, panelW, panelH, 4, 4)
-	ui:print(string.format("v%s %s | FPS %d | physics %.3f ms | steps %d", T.version, app.engineName, stats.fps or 0, stats.physicsMs or 0, stats.lastSteps or 0), v.x + 18, v.y + 15, UITheme.text, "small")
-	ui:print(string.format("Bodies %d  Colliders %d  Triggers %d  Contacts %d  Awake %d", stats.bodyCount or 0, stats.colliderCount or 0, stats.triggerCount or 0, stats.contactCount or 0, stats.awakeCount or 0), v.x + 18, v.y + 31, UITheme.muted, "small")
-	ui:print(string.format("Tool: %s | Camera (%.2f, %.2f) zoom %.1f | %s %.2fx", app.tool == "rotate" and "rotate" or "move", app.camera.x, app.camera.y, app.camera.zoom, app.running and "running" or "paused", app.timeScale), v.x + 18, v.y + 47, UITheme.muted, "small")
-	setColor(UITheme.text, 1)
-	love.graphics.setColor(0.6, 0.65, 0.72, 0.75)
-	love.graphics.setFont(ui.fonts.small)
-	local help = "LMB select/drag | RMB/MMB pan | Wheel zoom | Space run | S step | R reset | Del delete"
-	love.graphics.print(help, v.x + 12, v.y + v.h - 18)
-	love.graphics.setColor(1, 1, 1, 1)
+	local pad = space.md
+	local panelX = v.x + space.md
+	local panelY = v.y + space.md
+	local panelW = math.min(px(470), v.w - space.xl)
+	local pillH = px(24)
+	local smallH = ui.fonts.small:getHeight()
+	local panelH = pad * 2 + pillH + px(4) + smallH + px(2) + smallH
+	ui:shadow(panelX, panelY, panelW, panelH, radius.lg, "sm")
+	ui:rect(panelX, panelY, panelW, panelH, radius.lg, V.hudSurface, 0.96)
+	ui:strokeRect(panelX, panelY, panelW, panelH, radius.lg, V.hudBorder, tokens.borderWidth)
+	local contentX = panelX + pad
+	local contentY = panelY + pad
+	local running = app.running == true
+	local statusLabel = running and "Running" or "Paused"
+	local statusColor = running and theme.success or theme.warning
+	local statusBg = running and theme.successBg or theme.warningBg
+	local statusBorder = running and theme.successBorder or theme.warningBorder
+	local pillW = ui.fonts.normal:getWidth(statusLabel) + px(20)
+	ui:rect(contentX, contentY, pillW, pillH, radius.pill, statusBg)
+	ui:strokeRect(contentX, contentY, pillW, pillH, radius.pill, statusBorder, tokens.borderWidth)
+	ui:printCentered(statusLabel, contentX, contentY, pillW, pillH, statusColor, "normal")
+	local statsText = string.format("FPS %d  |  Physics %.3f ms  |  Steps %d", stats.fps or 0, stats.physicsMs or 0, stats.lastSteps or 0)
+	local statsX = contentX + pillW + px(10)
+	local statsMaxW = panelX + panelW - pad - statsX
+	ui:print(ui:fitText(statsText, "small", statsMaxW), statsX, contentY + math.floor((pillH - smallH) * 0.5), V.hudSecondary, "small")
+	local row2Y = contentY + pillH + px(4)
+	local row2 = string.format("Bodies %d   Colliders %d   Triggers %d   Contacts %d   Awake %d", stats.bodyCount or 0, stats.colliderCount or 0, stats.triggerCount or 0, stats.contactCount or 0, stats.awakeCount or 0)
+	ui:print(ui:fitText(row2, "small", panelW - pad * 2), contentX, row2Y, V.hudMuted, "small")
+	local row3Y = row2Y + smallH + px(2)
+	local row3 = string.format("Tool %s  |  Camera (%.2f, %.2f)  |  Zoom %.1f  |  %.2fx", app.tool == "rotate" and "Rotate" or "Move", app.camera.x, app.camera.y, app.camera.zoom, app.timeScale)
+	ui:print(ui:fitText(row3, "small", panelW - pad * 2), contentX, row3Y, V.hudMuted, "small")
+	local help = "LMB select/drag  |  RMB/MMB pan  |  Wheel zoom  |  Space run/pause  |  S step  |  R reset  |  Del delete"
+	local helpPadX = px(8)
+	local helpH = smallH + px(8)
+	local helpW = math.min(v.w - space.xl, ui.fonts.small:getWidth(help) + helpPadX * 2)
+	local helpX = v.x + space.md
+	local helpY = v.y + v.h - space.md - helpH
+	ui:rect(helpX, helpY, helpW, helpH, radius.md, V.helpSurface, 0.92)
+	ui:strokeRect(helpX, helpY, helpW, helpH, radius.md, V.hudBorder, tokens.borderWidth)
+	local helpText = ui:fitText(help, "small", helpW - helpPadX * 2)
+	ui:print(helpText, helpX + helpPadX, helpY + math.floor((helpH - smallH) * 0.5), V.helpText, "small")
 end
 
 function Render.drawViewport(app)
 	local T, W, wid = app.T, app.T.World, app.worldID
 	local v = viewport(app)
 	local ui = app.ui
-	love.graphics.setScissor(v.x, v.y, v.w, v.h)
-	love.graphics.setColor(0.071, 0.086, 0.106, 1)
-	love.graphics.rectangle("fill", v.x, v.y, v.w, v.h)
+	love.graphics.setScissor(math.floor(v.x), math.floor(v.y), math.floor(v.w), math.floor(v.h))
+	ui:rect(v.x, v.y, v.w, v.h, 0, V.background)
 	drawGrid(app, v)
 	drawBoundary(app)
 
@@ -354,28 +513,44 @@ function Render.drawViewport(app)
 			local bodyType = W.getBodyType(wid, bodyID)
 			local color = bodyTypeColor(bodyType, T)
 			local sleeping = bodyType == T.Body.Type.Dynamic and not W.isBodyAwake(wid, bodyID)
-			if sleeping then color = { 0.40, 0.45, 0.52, 1 } end
 			local selected = (app.selection.kind == "collider" and app.selection.id == colliderID)
 				or (app.selection.kind == "body" and app.selection.id == bodyID)
 			local overlapping = hasTriggerOverlap(app, colliderID)
-			local lineColor = selected and UITheme.yellow or (overlapping and UITheme.magenta or color)
-			local fillColor = { color[1], color[2], color[3], sleeping and 0.22 or 0.32 }
-			if selected then fillColor = { UITheme.yellow[1], UITheme.yellow[2], UITheme.yellow[3], 0.36 } end
-			drawColliderShape(app, colliderID, lineColor, fillColor, selected and 3 or 2)
+			if selected then
+				drawColliderShape(app, colliderID, V.selectionHalo, nil, nil, lineHalo)
+				drawColliderShape(app, colliderID, V.selection, V.selectionFill, 0.24, lineSelected)
+			else
+				local lineColor = overlapping and V.overlap or (sleeping and V.sleeping or color)
+				local fillAlpha = sleeping and 0.08 or 0.16
+				drawColliderShape(app, colliderID, lineColor, overlapping and V.overlap or color, fillAlpha, lineNormal)
+			end
 		end
 	end
 
-	-- Triggers on top of colliders (sensor outlines).
+	-- Triggers on top of colliders (dashed sensor outlines).
 	if app.debug.triggers then
 		for _, triggerID in W.iterateTriggerIDs(wid) do
 			local selected = app.selection.kind == "trigger" and app.selection.id == triggerID
 			local active = triggerIsActive(app, triggerID)
-			local lineColor = selected and UITheme.yellow or (active and UITheme.orange or UITheme.magenta)
-			local fill = { UITheme.magenta[1], UITheme.magenta[2], UITheme.magenta[3], active and 0.26 or 0.13 }
-			drawTriggerShape(app, triggerID, fill, lineColor, selected and 3 or 2)
+			if selected then
+				drawTriggerShape(app, triggerID, V.selectionHalo, 0.12, V.selectionHalo, lineHalo, active)
+				drawTriggerShape(app, triggerID, V.selectionFill, 0.22, V.selection, lineSelected, active)
+			else
+				local lineColor = active and V.triggerActive or V.trigger
+				drawTriggerShape(app, triggerID, active and V.triggerActive or V.trigger, active and 0.18 or 0.09, lineColor, lineNormal, active)
+			end
 		end
 	end
 
+	-- Selection corner handles for the active collider or trigger.
+	local selection = app.selection
+	if selection.kind == "collider" and W.containsCollider(wid, selection.id) then
+		local minX, minY, maxX, maxY = W.getColliderAABB(wid, selection.id)
+		if maxX > minX and maxY > minY then drawSelectionHandles(app, minX, minY, maxX, maxY) end
+	elseif selection.kind == "trigger" and W.containsTrigger(wid, selection.id) then
+		local minX, minY, maxX, maxY = W.getTriggerAABB(wid, selection.id)
+		if maxX > minX and maxY > minY then drawSelectionHandles(app, minX, minY, maxX, maxY) end
+	end
 	drawBodyMarkers(app)
 	drawDebugAABBs(app)
 	drawContacts(app)

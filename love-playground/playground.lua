@@ -483,7 +483,7 @@ function App:frameAll()
 	local spanY = math.max(1, maxY - minY + pad * 2)
 	self.camera.x = (minX + maxX) * 0.5
 	self.camera.y = (minY + maxY) * 0.5
-	self.camera.zoom = clamp(math.min(v.w / spanX, v.h / spanY), 4, 200)
+	self.camera.zoom = clamp(math.min(v.w / spanX, v.h / spanY) / UI.scale, 4, 200)
 end
 
 function App:select(kind, id)
@@ -1148,7 +1148,7 @@ function App:mousemoved(x, y, dx, dy)
 			pcall(W.setBodyPosition, w, bodyID, nx, ny)
 		end
 	elseif self.pan then
-		local zoom = self.camera.zoom
+		local zoom = self.camera.zoom * UI.scale
 		self.camera.x = self.pan.camX - (x - self.pan.startX) / zoom
 		self.camera.y = self.pan.camY + (y - self.pan.startY) / zoom
 	end
@@ -1171,9 +1171,9 @@ function App:wheelmoved(wx, wy)
 		self.camera.x = self.camera.x + (beforeX - afterX)
 		self.camera.y = self.camera.y + (beforeY - afterY)
 	elseif self.ui:inRect(layout.left.x, layout.left.y, layout.left.w, layout.left.h, mx, my) then
-		self.leftScroll = clamp(self.leftScroll - wy * 45, 0, self.leftScrollMax or 0)
+		self.leftScroll = clamp(self.leftScroll - wy * UI.px(56), 0, self.leftScrollMax or 0)
 	elseif self.ui:inRect(layout.right.x, layout.right.y, layout.right.w, layout.right.h, mx, my) then
-		self.rightScroll = clamp(self.rightScroll - wy * 45, 0, self.rightScrollMax or 0)
+		self.rightScroll = clamp(self.rightScroll - wy * UI.px(56), 0, self.rightScrollMax or 0)
 	end
 end
 

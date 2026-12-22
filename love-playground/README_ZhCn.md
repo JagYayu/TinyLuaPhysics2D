@@ -35,6 +35,16 @@ Windows 默认安装路径示例：
 窗口顶栏会显示引擎版本与当前构建；点击 **Build: standard/minified** 会用另一份
 分发文件重新载入当前场景，便于比较性能和行为。
 
+## 设计与高 DPI 渲染
+
+游乐场使用基于 `ui.lua` 设计 token 的浅色可访问界面（调色板、语义色、字号、间距、
+圆角与阴影）。控件以单一蓝色主操作按钮为核心，区分 secondary / subtle / ghost /
+danger 等变体，并提供焦点环与非颜色状态提示（开关滑块位置、标签/列表指示条、选中
+控制点、按刚体类型区分的标记形状、日志级别文字前缀）。在 Windows 高 DPI 显示器上，
+`conf.lua` 与 `dpi.lua` 会启用进程 DPI 感知，并按显示缩放同步放大窗口、字体、面板、
+视口与输入坐标，使文字和矢量图形保持清晰，而不再被系统位图放大。完整的 token 表、
+组件规范与对比度实测见 [`DESIGN.md`](DESIGN.md)。
+
 ## 界面说明
 
 - **顶栏**：运行/暂停、单步、重置场景、移动/旋转工具、时间倍率、构建切换、适配视图。
@@ -68,6 +78,7 @@ Windows 默认安装路径示例：
 | `G` | 切换网格叠加 |
 | `Escape` | 取消选择 |
 | 拖动/旋转时按住 `Shift` | 吸附网格 / 15 度步进 |
+| 输入框内 `Enter` / `Tab` | 提交编辑值（`Escape` 取消） |
 
 预设分别演示：堆叠稳定性与睡眠（Stack/Pyramid/Pile）、恢复系数（Bounce）、触发器
 begin/stay/end 与运动学重叠（Sensors）、高速物体穿过薄墙时的 CCD 扫掠（CCD）。
@@ -77,6 +88,7 @@ begin/stay/end 与运动学重叠（Sensors）、高速物体穿过薄墙时的 
 | 文件 | 作用 |
 | --- | --- |
 | `main.lua`、`conf.lua` | LOVE 入口、窗口配置、命令行参数（`--smoke`、`--selftest`、`--engine=standard|minified`） |
+| `dpi.lua`、`DESIGN.md` | DPI 缩放辅助（逻辑像素到物理像素）与界面设计系统参考 |
 | `engine.lua` | 从 `../dist/` 定位并加载引擎（失败时回退 `engine/<build>.lua`） |
 | `playground.lua` | 应用状态、预设、编辑操作与存档槽位 |
 | `panels.lua`、`layout.lua`、`ui.lua` | 面板、布局与即时模式控件 |
@@ -84,6 +96,9 @@ begin/stay/end 与运动学重叠（Sensors）、高速物体穿过薄墙时的 
 | `smoke.lua`、`selftest.lua` | 无头冒烟测试与界面自测驱动 |
 
 ## 自动检查
+
+两种构建均通过 45 项 smoke 检查与 763 项 selftest 检查（包含输入框双击回归、
+DPI 感知的点击可见性处理及全部面板/标签交互）。
 
 在仓库根目录执行（以 Windows 为例）：
 

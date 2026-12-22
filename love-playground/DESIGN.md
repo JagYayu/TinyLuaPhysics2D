@@ -1,0 +1,267 @@
+# Physics Playground Design System
+
+This document is the visual contract for the LOVE 11.5 Physics Playground in
+`love-playground/`. It records the design tokens and component rules introduced
+in v0.10.2 with the `refactoring-ui` skill, so future panels and overlays stay
+consistent without adding dependencies.
+
+## Principles
+
+- **One visual language, light and calm.** Off-white and white surfaces, thin
+  cool-grey borders, dark slate text, a single blue action colour and reserved
+  semantic accents for success, warning, danger and triggers.
+- **Hierarchy before decoration.** Section labels are small muted uppercase,
+  panel titles are dark 18 px, body text is 14 px and metadata is 12 px. Only
+  one primary action exists on screen at a time (the blue Run/Pause button).
+- **Logical pixels, physical sharpness.** All metrics are authored in logical
+  pixels and scaled by the display DPI through `UI.px()`; fonts are created at
+  physical sizes and draw coordinates are floored so text and 1 px strokes are
+  crisp at 100%-400% scaling.
+- **State is never colour-only.** Selection, active tabs, toggles, sleeping
+  bodies, triggers, contact states and log levels have shape, position, text or
+  weight cues in addition to colour.
+- **No new dependencies.** Only LOVE 11.5 primitives and the built-in font are
+  used; DPI awareness uses LuaJIT FFI on Windows with a scale-1 fallback.
+
+## Colour system
+
+Palette ramps were generated with the skill's `generate_palette.py` and
+verified with `check_contrast.py`. Shade keys are numeric (`palette.neutral[700]`).
+
+| Ramp | 50 | 100 | 200 | 300 | 400 | 500 | 600 | 700 | 800 | 900 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| neutral | `#fafdff` | `#f6fbfd` | `#d3dee4` | `#b1c0c8` | `#919eac` | `#707a8f` | `#5c6479` | `#494e62` | `#35394c` | `#222435` |
+| primary | `#f6fcff` | `#ebf8ff` | `#b4e5ff` | `#7ecfff` | `#4b9efb` | `#2563eb` | `#1246d5` | `#052cb8` | `#001994` | `#000d6b` |
+| danger | `#fff9f6` | `#fff1eb` | `#ffcbb1` | `#ffa477` | `#ef724d` | `#dc2626` | `#c41818` | `#aa0d0d` | - | - |
+| success | `#f6fffc` | `#ebfff9` | `#9effe2` | `#64edbf` | `#32d385` | `#16a34a` | `#10963c` | `#0a882f` | `#047b22` | - |
+| warning | `#fffef6` | `#fffceb` | `#fff3a8` | `#ffd965` | `#faaf28` | `#d97706` | `#c25a00` | `#a54100` | `#882c00` | - |
+| violet | `#fcf6ff` | `#f9ebff` | `#eabaff` | `#d689ff` | `#ae5cfc` | `#7c3aed` | `#581ddb` | `#390ebb` | - | - |
+
+### Semantic roles (`UI.theme`)
+
+| Role | Token | Use |
+| --- | --- | --- |
+| Canvas | `canvas` neutral 100 | Top bar/panel separation lines and deep background |
+| Surface | `surface` white | Top bar, panels, cards, fields |
+| Subtle / sunken | `surfaceSubtle`, `surfaceSunken` | Empty-state cards, fields, hover chips |
+| Interaction | `action`, `actionHover`, `actionPressed`, `actionSubtle`, `actionText` | Primary button, focus ring, active tab/list accent |
+| Text | `text`, `textSecondary`, `textMuted`, `textDisabled`, `textInverse` | Three-level text hierarchy; muted labels still pass 4.5:1 |
+| Lines | `border`, `borderStrong`, `focusRing`, `borderFocus` | Hairlines, field borders, focus ring |
+| Success | `success` (800), `successBg` (50), `successBorder` (300) | Running pill, begin logs, positive hints |
+| Warning | `warning` (700), `warningBg` (100), `warningBorder` (300) | Paused pill, warnings |
+| Danger | `danger`, `dangerText`, `dangerBg`, `dangerSoft`, `dangerBorder` | Delete buttons, error logs, overlapping colliders |
+| Violet | `violet`, `violetText`, `violetBg` | Trigger badges and sensor overlays |
+
+Backward-compatible alias keys (`bg`, `panel`, `panelAlt`, `toolbar`, `muted`,
+`dim`, `accent`, `green`, `yellow`, `red`, `magenta`, `field`, `fieldActive`,
+`logBackground`, etc.) remain on `UI.theme` so editor code does not need raw
+palette access.
+
+### Viewport roles (`UI.theme.viewport`)
+
+| Role | Value | Notes |
+| --- | --- | --- |
+| `background` | `#f3f8fb` | Pale blue-grey canvas |
+| `grid` / `axis` | `#d9e5ed` / `#b7c8d4` | Subtle grid, slightly stronger origin axes |
+| `static` / `kinematic` / `dynamic` | neutral 700 / warning 700 / primary 600 | Shape-coded markers reinforce colour |
+| `sleeping` | neutral 500 | Plus the `zZ` tag when sleep overlay is enabled |
+| `trigger` / `triggerActive` | violet 600 / violet 700 | Dashed sensor outline; active adds an inner solid outline |
+| `selection`, `selectionHalo`, `selectionFill` | primary 800 / 500 / 100 | Dark outline, wide halo, light fill, white corner handles |
+| `overlap`, `boundary` | danger 600 | Trigger overlap highlight and dashed world boundary |
+| `contactActive` / `contactIdle` | primary 700 / neutral 500 | Filled active dots, hollow idle dots; labels `f<featureID>` |
+| `normal` | success 800 | Contact normals and velocity arrows |
+| `aabb` / `triggerAabb` | primary 500 / violet 500 | Debug overlays |
+
+### Contrast verification
+
+Measured from the sRGB ramps with the WCAG relative-luminance formula:
+
+| Pair | Ratio |
+| --- | --- |
+| text / surface | 15.31 |
+| textSecondary / surface | 8.24 |
+| textMuted / surface | 5.91 |
+| textMuted / canvas | 5.67 |
+| white / action (button label) | 7.34 |
+| actionText / actionSubtle (active tab/row) | 9.42 |
+| success 800 / surface | 5.44 |
+| warning 700 / warning 100 (paused pill) | 6.07 |
+| danger 700 / surface | 7.57 |
+| white / danger 600 (danger hover) | 6.02 |
+| violet 700 / violet 100 | 9.39 |
+| textDisabled / disabledBg | 5.67 |
+
+All normal text pairings are at or above 4.5:1 (large text and focus
+indicators at or above 3:1).
+
+## Typography
+
+LOVE's built-in font is loaded once per role at physical pixel sizes:
+
+| Font role | Logical px | Physical (`UI.px`) | Use |
+| --- | --- | --- | --- |
+| `small` | 12 | 24 @ 200% | Section labels, metadata, log lines, pills, hints |
+| `normal` | 14 | 28 @ 200% | Body text, buttons, fields, list rows |
+| `subtitle` | 16 | 32 @ 200% | Empty-state titles, log header |
+| `title` | 18 | 36 @ 200% | App title, panel headers |
+| `heading` | 20 | 40 @ 200% | Reserved for dialogs |
+| `mono` | 12 | 24 @ 200% | Log message text |
+
+Rules: no other font sizes; only two weights exist in the bundled font, so
+hierarchy comes from size, colour tier and spacing rather than extra weights.
+
+## Spacing, sizes and depth
+
+- **Space scale (logical px):** 2 (`xxs`), 4 (`xs`), 8 (`sm`), 12 (`md`), 16
+  (`lg`), 24 (`xl`), 32 (`xxl`). Panels use 16 px padding; compact rows use 8-12.
+- **Control sizes (logical px):** button heights 28 (`controlSm`), 32
+  (`controlMd`), 36 (`controlLg`); fields 28; toggle row 26 with a 34x18 switch
+  and 14 px knob; tabs 34 logical content height; list rows 26; scrollbar 6;
+  selection handles 7.
+- **Padding:** buttons 12 px horizontal (8 px compact/tabs); fields 8 px;
+  panel 16 px; compact cards 12 px; section gap 20 px.
+- **Corners:** radius scale 4 / 6 / 10 / pill (999) logical px. Fields and
+  buttons use 6; cards, HUD and empty states use 10; tiny indication bars use
+  4/pill.
+- **Borders:** 1 logical px hairline (`tokens.borderWidth`); focus uses a 2 px
+  `focusWidth` ring. Cards generally use a subtle background plus 1 px border
+  instead of heavy outlines.
+- **Shadows:** `sm` for the floating HUD (two soft layers), `md` reserved for
+  larger overlays; colour `viewport.shadow` at low alpha. Shadows are excluded
+  from clipped panels.
+- **Layout:** top bar 56, left panel 288, right panel 384, bottom log 160,
+  panel headers 48, log header 40 logical px. Window 1440x900 logical,
+  minimum 1100x680 logical; both scale with DPI.
+
+## DPI and pixel snapping
+
+LÖVE 11.5 on Windows ignores `highdpi/usedpiscale` in this environment, so
+`conf.lua` calls `SetProcessDPIAware` and reads `GetDpiForSystem` through FFI
+before creating the window. `dpi.lua` exposes the same scale (`DPI.scale`,
+clamped 1-4) and `DPI.px(value) = floor(value * scale + 0.5)`. At 200% the
+window is 2880x1800 physical, rendered 1:1 without bitmap upscaling.
+
+- `layout.lua` builds every panel rect in physical pixels with `Layout.DPI.px`.
+- `ui.lua` creates fonts and all widget metrics from logical tokens via
+  `UI.px();` primitives floor their coordinates; clip rects and scissor use
+  floored physical pixels.
+- `render.lua` converts world/screen coordinates with `camera.zoom * UI.scale`
+  and multiplies world-space radii and grid spacing by `UI.scale`. `camera.zoom`
+  remains a logical zoom (HUD shows 42.0, not 84.0).
+- Input callbacks receive physical pixels, matching hit rectangles directly.
+- On platforms without FFI (or non-Windows), scale falls back to 1 and the
+  same token system renders at 1440x900.
+
+## Component recipes
+
+### Buttons (`UI:button`)
+
+| Variant | Use | Rest | Hover | Active/pressed |
+| --- | --- | --- | --- | --- |
+| `primary` | Run/Pause (the single primary action in the top bar) | action 600 fill, white text | action 700 | action 800 |
+| `secondary` | Step, Fit, Wake/Sleep, inspect actions | white surface, border, text | surfaceHover + borderStrong | surfacePressed |
+| `subtle` | Create actions, preset buttons inline | surfaceSubtle | surfaceHover + border | surfacePressed |
+| `ghost` | Reset, Clear log, low-emphasis actions | no fill/border, secondary text | surfaceHover | surfacePressed |
+| `danger` | Delete collider/trigger/body | dangerBg + dangerBorder + dangerText | danger fill + white text | danger 700 |
+| `segment` | Mutually exclusive tools/presets/shape modes | transparent, secondary text | surface tint | active gets borderStrong + actionText + 2 px underline |
+| `tab` | Right-panel tabs | transparent | surfaceHover | active gets actionText + 2 px underline |
+| `list` | Body/collider/trigger list rows | transparent, text | surfaceHover | active gets actionSubtle fill + actionText + 3 px left bar |
+
+Disabled buttons use `disabledBg`, `disabledBorder` and `textDisabled` and do
+not register hit actions. Labels are fitted with `UI:fitText` (`...`) rather
+than overflowing; compact padding keeps all four right tabs unclipped.
+
+### Fields (`UI:field` / `UI:fieldRow`)
+
+- Stacked label (12 px, secondary) above a 28 px inset field (or inline label
+  plus field on the same row).
+- Rest: `surfaceSubtle` fill with `border` hairline; hover: white/surfaceHover
+  with stronger border; active: 2 px `borderFocus` border plus a `focusRing`
+  outer ring, blinking caret and trailing truncation for long values.
+- Interaction contract: clicking a field commits the previously active field
+  only if it is a *different* field; clicking the already-active field keeps
+  it active with its current text (double-click safe). Clicking another
+  control or the viewport commits once. `Enter`/`Tab` commit, `Escape` cancels.
+  `UI:addHit` carries `isField` and `cursor` so `App:mousepressed` can make this
+  decision without dereferencing a nil `activeField`.
+
+### Switches (`UI:toggle`)
+
+Rows are 26 px high; the track is 34x18 logical px with a 14 px white knob
+that slides left/right. Checked uses action fill with the knob on the right;
+unchecked uses neutral 300 with the knob on the left, so state is readable
+without colour. Label is 12 px on compact grids and normal weight otherwise.
+
+### Empty states (`UI:emptyState`)
+
+Compact cards show a small blue icon tile, a 16 px title, a wrapped 12 px
+description in muted text, subtle fill and 10 px corners. The inspector uses
+a larger card plus QUICK TIPS and SHORTCUTS lists; every list explains what to
+do instead of leaving blank space.
+
+### Event log
+
+Header with title, compact run counters (`Collisions a/b/c`, `Triggers a/b/c`)
+and a ghost Clear log button. Every row prints a text level prefix (`ERR`,
+`WARN`, `OK`, `INFO`, `LOG`) in its semantic colour followed by monospaced
+text in secondary colour. Empty logs show a one-line explanation.
+
+### Viewport and HUD
+
+- Colliders: 1.5 logical px colour outline + 16% tint fill; sleeping bodies
+  use muted colour and 8% fill; trigger overlap uses danger outline/fill.
+- Triggers: dashed violet outline + 9% fill; active triggers gain 18% fill and
+  a solid inner outline. Selected objects draw a 6 px halo, 2.5 px dark
+  outline and four white corner handles on the world AABB.
+- Body markers: static square, kinematic diamond, dynamic circle (outlined
+  in white for contrast on fills), plus a rotation direction ray, selected
+  halo ring, sleep `zZ` pill, CCD ring/swept box and velocity arrows.
+- Contacts: filled active dots vs hollow idle dots, feature IDs shown on
+  small white plates when the overlay is enabled, normals as green arrows.
+- HUD card (top-left of the viewport): white surface, hairline border, soft
+  shadow, status pill `Running`/`Paused`, FPS/physics/step readout and two
+  metadata rows (`Bodies/Colliders/Triggers/Contacts/Awake`, `Tool/Camera/
+  Zoom/time scale`). Fits the viewport at 1100x680 by fitting text.
+- Help strip (bottom-left): white translucent plate listing the core mouse and
+  keyboard shortcuts, fitted with ellipsis at narrow widths.
+
+## Audit resolutions (v0.10.2)
+
+| Prior finding | Resolution |
+| --- | --- |
+| Blurry, tiny text (200% Windows DPI upscaling) | Process DPI awareness, scale-aware window/layout/fonts/viewport, physical-pixel fonts and floored coordinates |
+| Low-contrast muted/dim text (2.5-3.9:1) | New neutral ramp, three verified text tiers, all >= 4.5:1 |
+| Many competing primary fills / saturated buttons | One primary Run/Pause button; secondary/subtle/ghost/danger/segment variants |
+| Ad-hoc colours, radii, spacing and 2-3 px radius inconsistency | Central semantic tokens and scales in `ui.lua`; panels/render use roles only |
+| Selection and log state colour-only | Selection halo + outline + handles; list/tab bars; log text prefixes; shape-coded markers; status pill text; switch knob position |
+| Missing empty states | Compact list/inspector empty states and log empty message |
+| Truncated right tab label and clipped small-window controls | 8 px tab padding, scrollable panels with clip-aware hit testing, fitted HUD/help text; verified at 1100x680 |
+| Double-click / re-click active field crash | `UI:addHit` preserves `isField`; field activation reads previous text defensively; regression in selftest and real mouse test |
+
+## Files
+
+| File | Responsibility |
+| --- | --- |
+| `dpi.lua`, `conf.lua` | DPI awareness, logical-to-physical scale, window sizing/minimums |
+| `ui.lua` | Palette/ramps, semantic and viewport tokens, fonts, primitives and widgets |
+| `layout.lua` | Physical-pixel regions derived from logical constants |
+| `panels.lua` | Top bar, left scene/create/lists, right inspector/world/debug/save, event log |
+| `render.lua` | World drawing, overlays, selection handles, HUD/help strip |
+| `playground.lua` | Application state, input handling, presets, serialization slots |
+| `selftest.lua`, `smoke.lua` | Automated LOVE checks; selftest 763 checks across both engine builds |
+
+## Verification
+
+```powershell
+$env:APPDATA = "$PWD\.tools\love_appdata"
+& ".tools\love\lovec.exe" love-playground --smoke --engine=standard
+& ".tools\love\lovec.exe" love-playground --smoke --engine=minified
+& ".tools\love\lovec.exe" love-playground --selftest --engine=standard
+& ".tools\love\lovec.exe" love-playground --selftest --engine=minified
+```
+
+Manual verification in v0.10.2 used real Win32 mouse/keyboard input on the
+live window: selecting colliders and bodies from the viewport/list, dragging
+a body to topple the stack, double-clicking `Position X` and committing a new
+value with Enter, clicking Reset and Pause, switching to the World tab, and
+checking screenshots at 1440x900 and 1100x680 on a 200% DPI display.

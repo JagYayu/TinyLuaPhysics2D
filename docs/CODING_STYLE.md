@@ -394,13 +394,57 @@ over recomputing values in hot loops.
   `--selftest --engine=standard|minified` (set `APPDATA` to a writable workspace
   directory under the sandbox). The playground reads `dist/` directly, so no
   copy/sync step is needed after building. Keep smoke at 45 checks and selftest
-  at 723 checks. When adding public World/Body/Collider/Trigger APIs, expose OO
+  at 763 checks. When adding public World/Body/Collider/Trigger APIs, expose OO
   wrappers and playground controls if applicable.
 - New API changes require updating `.tools/dev/tests/` suites (`test_collider.lua`,
   `test_trigger.lua`, `test_layer.lua`, `test_event.lua`, `test_serialize_v07.lua`,
   `test_registry_v07.lua`, `test_ccd.lua` or new focused files), the API docs
   (`docs/API*.md`), README and CHANGELOG (EN + ZH), and the version in
   `.tools/dev/build/part01.lua` + `tests/test_core.lua` + rockspec when releasing.
+
+## 7a. Physics Playground UI and design system
+
+- **Design tokens are the only source of visuals.** Colours, font sizes, spacing,
+  control sizes, radii, borders, focus widths and shadows live in
+  `love-playground/ui.lua` (`UI.theme`, `UI.tokens`, `UI.fonts`). Panels and
+  `render.lua` reference semantic roles (`theme.textMuted`, `viewport.dynamic`,
+  `space.md`, `size.controlSm`, `radius.md`, `UI.px(n)`); do not add raw hex
+  colours, ad-hoc pixel offsets or new one-off palettes outside `ui.lua`.
+  `love-playground/DESIGN.md` documents the palette, type scale and component
+  states; update it whenever tokens or component conventions change.
+- **Logical pixels and DPI.** Author every metric in logical pixels and convert
+  through `UI.px(value)` (round to physical pixels). `dpi.lua` / `conf.lua` opt
+  into Windows DPI awareness and scale the window; `UI.scale` is the physical
+  pixels per logical pixel. Floor coordinates in draw calls (`ui:rect`,
+  `ui:print` already do this). `camera.zoom` stays in logical pixels per world
+  unit; `Render.worldToScreen` / `screenToWorld` multiply by `UI.scale`, and
+  direct world-size math in `render.lua` (radii, grid, markers) must do the same.
+- **Components, not one-off widgets.** Build interactions with `UI:button`
+  (variants `primary`, `secondary`, `ghost`, `subtle`, `danger`, `segment`,
+  `tab`, `list`), `UI:toggle`, `UI:field`, `UI:fieldRow`, `UI:emptyState` and
+  `UI:badge`. Keep hit names stable (`opts.name` or the label), pass `isField`
+  through `UI:addHit`, and never remove a widget's `addHit` registration.
+- **State cannot rely on colour alone.** Active tabs/segments/lists carry an
+  underline/bar or fill, switches move the knob, body types use different
+  marker shapes, log levels print `ERR/WARN/OK/INFO/LOG`, selection adds a halo
+  and corner handles, and the HUD prints `Running`/`Paused` as text. When adding
+  state, provide a text, shape or position cue in addition to colour.
+- **Accessibility budget.** Body text and muted labels must stay at 4.5:1
+  contrast or better against their surface (3:1 for large text and focus
+  indicators). `UI.theme` was checked with the refactoring-ui contrast script;
+  if you introduce a colour pairing, compute its contrast and record it in
+  `findings.md`. Disabled controls still need legible labels.
+- **Clipped panels scroll and hit-test consistently.** List/inspector panels
+  register hits with their clip rect; when layout grows, verify
+  `selftest.lua`'s `clickHit` auto-scroll still brings every target into view
+  and keep the selection/details text inside the panel at 1100x680.
+- **Verify UI changes with LOVE, not just code review.** Run
+  `--smoke` and `--selftest` on standard and minified builds, then start the
+  real window (`.tools/love/lovec.exe love-playground --engine=standard`),
+  check 1440x900 and 1100x680 layouts and exercise double-click/field editing,
+  buttons, tabs, toggles and viewport drag with real input when desktop
+  automation is available. Do not leave `crash.log`, `selftest.log` or
+  `smoke.log` in `love-playground/` after testing.
 
 ## 8. Quick checklist for a change
 
@@ -420,3 +464,6 @@ over recomputing values in hot loops.
    built file (0 diagnostics at Hint level).
 7. Update README/CHANGELOG notes, `docs/CODING_STYLE.md` (sync from the dev copy),
    findings and task plan.
+8. Changing playground UI? Use existing tokens/components, keep logical-pixel
+   scaling and non-colour state cues, update `DESIGN.md` if the system changes,
+   and re-run both builds' smoke/selftest plus a real-window check.

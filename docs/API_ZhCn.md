@@ -2,7 +2,7 @@
 
 [English](API.md) | **简体中文** · [README](../README_ZhCn.md) · [基准测试](BENCHMARKS_ZhCn.md) · [更新日志](CHANGELOG_ZhCn.md)
 
-本参考对应 TinyLuaPhysics2D **0.10.1**。本库是单文件纯 Lua 实现，无外部依赖。所有公开模块都挂在 `require` 返回的表上（直接加载文件时即全局 `TLP2D`）。
+本参考对应 TinyLuaPhysics2D **0.10.2**。本库是单文件纯 Lua 实现，无外部依赖。所有公开模块都挂在 `require` 返回的表上（直接加载文件时即全局 `TLP2D`）。
 
 ## 1. 约定与类型
 
@@ -53,7 +53,7 @@
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
-| `TLP2D.version` | string | 语义版本号，当前 `"0.10.1"` |
+| `TLP2D.version` | string | 语义版本号，当前 `"0.10.2"` |
 | `TLP2D.Object` | boolean | OO API 是否可用（所有支持的运行时均为 true） |
 | `TLP2D.Vector` | table | 标量向量数学（第 3 节） |
 | `TLP2D.Utils` | table | 数组/复制/编码工具（第 4 节） |
@@ -590,7 +590,7 @@ TriggerObject：除材质方法外与 ColliderObject 相同：`getID`、`getWorl
 - 世界快照按名称保存材质，不内嵌材质/形状/层注册表；恢复前需确保这些注册表已有引用项。
 - `Serializer.Default` 仅支持有限数、布尔、字符串与表；任意 userdata/函数不能序列化。
 
-## 17. 迁移说明（0.6.x → 0.10.1）
+## 17. 迁移说明（0.6.x → 0.10.2）
 
 - 刚体不再携带形状或材质。创建碰撞体（`World.createCollider(worldID)`），设置形状/材质/层，再用 `World.setColliderBody(worldID, colliderID, bodyID, ...)` 绑定。刚体工厂只接收 `worldID` 并在 `(0, 0)` 创建；用 `setBodyPosition`/`setBodyRotation` 设置位姿。旧 `setBodyShape*`、`getBodyShape*`、`setBodyMaterial`、`getBodyMaterial`、`getBodyData`、`getBodyRadius`、`getBodyVertices`、`getBodyShapeRadiusOrVertices` 已移除。
 - `TLP2D.Body.DefaultMaterial` → `TLP2D.Collider.DefaultMaterial`。`Material.reset(true)` 移除内置材质并令默认材质为 nil（推进有形状 Dynamic 碰撞体前需先创建/注册材质）。
@@ -600,6 +600,7 @@ TriggerObject：除材质方法外与 ColliderObject 相同：`getID`、`getWorl
 - OO API：`BodyObject` 的形状/材质方法被 `ColliderObject` / `TriggerObject` 包装及刚体 `createCollider`/`createTrigger` 取代。`WorldObject:deserialize(buffer, flags)` 支持 flags。
 - 新增触发器与层 API、`TLP2D.Event` 回调、混合宽相（默认 `hybrid`）和逐刚体 CCD（`getCCD`/`setCCD`）。0.7.0–0.10.0 详情见 [CHANGELOG_ZhCn.md](CHANGELOG_ZhCn.md)。
 - 0.10.1 中移除了 `WorldObject:createCollider` / `createTrigger`，改用 `WorldObject:newCollider` / `newTrigger`（`BodyObject` 仍保留 `createCollider` / `createTrigger`）。OO 方法改为显式定义，不再在加载时生成；内部嵌套的 `physicsInternal.*` 辅助表已展平；标准版分发文件由 StyLua 格式化。
+- 0.10.2 以 DPI 感知的设计 token 系统重构了 Physics Playground 界面，并修复输入框双击/再次点击时的崩溃；引擎物理 API 未变。详见 [CHANGELOG_ZhCn.md](CHANGELOG_ZhCn.md) 与 [love-playground/DESIGN.md](../love-playground/DESIGN.md)。
 
 ### 当前 API 快速对照
 

@@ -2,7 +2,7 @@
 
 **English** | [简体中文](API_ZhCn.md) · [README](../README.md) · [Benchmarks](BENCHMARKS.md) · [Changelog](CHANGELOG.md)
 
-Reference for TinyLuaPhysics2D **0.10.1**. The library is a single pure-Lua file with no external dependencies. Every public module lives on the table returned by `require` (or the global `TLP2D` when the file is loaded directly).
+Reference for TinyLuaPhysics2D **0.10.2**. The library is a single pure-Lua file with no external dependencies. Every public module lives on the table returned by `require` (or the global `TLP2D` when the file is loaded directly).
 
 ## 1. Conventions and types
 
@@ -53,7 +53,7 @@ Reference for TinyLuaPhysics2D **0.10.1**. The library is a single pure-Lua file
 
 | Field | Type | Description |
 |---|---|---|
-| `TLP2D.version` | string | Library semantic version, currently `"0.10.1"`. |
+| `TLP2D.version` | string | Library semantic version, currently `"0.10.2"`. |
 | `TLP2D.Object` | boolean | True when the OO API is available (all supported runtimes). |
 | `TLP2D.Vector` | table | Scalar vector math helpers (section 3). |
 | `TLP2D.Utils` | table | Array/copy/codec utilities (section 4). |
@@ -590,7 +590,7 @@ TriggerObject: the same except material methods: `getID`, `getWorld`, `exists`, 
 - World snapshots store materials by name and do not embed material/shape/layer registries; restore requires those registries to contain the referenced entries first.
 - Serializer.Default encodes finite numbers/booleans/strings/tables only; arbitrary userdata/functions cannot be serialized.
 
-## 17. Migration notes (0.6.x → 0.10.1)
+## 17. Migration notes (0.6.x → 0.10.2)
 
 - Bodies no longer carry shapes or materials. Create a collider (`World.createCollider(worldID)`), set its shape/material/layer, and attach it with `World.setColliderBody(worldID, colliderID, bodyID, ...)`. Body factories take only `worldID` and create the body at `(0, 0)`; set pose via `setBodyPosition`/`setBodyRotation`. Old `setBodyShape*`, `getBodyShape*`, `setBodyMaterial`, `getBodyMaterial`, `getBodyData`, `getBodyRadius`, `getBodyVertices`, `getBodyShapeRadiusOrVertices` were removed.
 - `TLP2D.Body.DefaultMaterial` → `TLP2D.Collider.DefaultMaterial`. `Material.reset(true)` removes built-in materials and makes the default material nil (create/register materials before stepping shaped Dynamic colliders).
@@ -600,6 +600,7 @@ TriggerObject: the same except material methods: `getID`, `getWorld`, `exists`, 
 - OO API: `BodyObject` shape/material methods were replaced by `ColliderObject` / `TriggerObject` wrappers and body `createCollider`/`createTrigger`. `WorldObject:deserialize(buffer, flags)` supports flags.
 - Trigger and layer APIs, `TLP2D.Event` callbacks, hybrid broadphase (`hybrid` default) and per-body CCD (`getCCD`/`setCCD`) are new. See [CHANGELOG.md](CHANGELOG.md) for 0.7.0–0.10.0 details.
 - In 0.10.1, `WorldObject:createCollider` / `createTrigger` were removed; use `WorldObject:newCollider` / `newTrigger` (BodyObject keeps `createCollider` / `createTrigger`). OO methods are now explicitly defined instead of generated at load time, nested `physicsInternal.*` helper tables were flattened, and the standard distribution file is formatted by StyLua.
+- In 0.10.2, the Physics Playground UI was rebuilt on a DPI-aware design-token system and the active-field double-click crash was fixed; the engine physics API is unchanged. See [CHANGELOG.md](CHANGELOG.md) and [love-playground/DESIGN.md](../love-playground/DESIGN.md).
 
 ### Current API quick map
 

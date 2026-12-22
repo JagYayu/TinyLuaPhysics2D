@@ -1,9 +1,17 @@
--- Shared editor layout metrics.
+-- Shared editor layout metrics (logical pixels scaled by the active DPI factor).
+local DPI = require("dpi")
+
 local Layout = {}
-Layout.TOP = 46
-Layout.LEFT_W = 272
-Layout.RIGHT_W = 366
-Layout.BOTTOM = 150
+local px = DPI.px
+
+Layout.DPI = DPI.scale
+Layout.TOP = px(56)
+Layout.LEFT_W = px(288)
+Layout.RIGHT_W = px(384)
+Layout.BOTTOM = px(160)
+Layout.LEFT_HEADER = px(48)
+Layout.RIGHT_HEADER = px(48)
+Layout.LOG_HEADER = px(40)
 
 function Layout.compute(width, height)
 	local top = { x = 0, y = 0, w = width, h = Layout.TOP }

@@ -41,6 +41,19 @@ The window title shows the engine version and current build (standard/minified)
 in the top bar. The **Build: standard/minified** button reloads the same scene
 with the other distribution so you can compare speed and behavior.
 
+## Design and high-DPI rendering
+
+The playground uses a light, accessible design system built from tokens in
+`ui.lua` (colour ramps, semantic roles, type scale, spacing, radii, shadows).
+Controls use a single blue primary action, clear secondary/subtle/ghost/danger
+variants, focus rings and non-colour state cues (switch knobs, tab/list bars,
+selection handles, shape-coded body markers, log level prefixes). On Windows
+high-DPI displays `conf.lua` and `dpi.lua` opt the process into DPI awareness
+and scale the window, fonts, panels, viewport and input by the display scale, so
+text and vector shapes stay pixel-sharp instead of being bitmap upscaled.
+See [`DESIGN.md`](DESIGN.md) for the full token table, component recipes and
+contrast measurements.
+
 ## What is in the window?
 
 - **Top bar** — Run/Pause, Step, Reset scene, Move/Rotate tools, time scale,
@@ -79,6 +92,7 @@ with the other distribution so you can compare speed and behavior.
 | `G` | Toggle grid overlay |
 | `Escape` | Deselect |
 | Hold `Shift` while dragging/rotating | Snap to grid / 15-degree steps |
+| `Enter` / `Tab` in a field | Commit the edited value (`Escape` cancels) |
 
 Presets are designed to show specific engine features: stacking stability and
 sleeping (Stack/Pyramid/Pile), restitution (Bounce), trigger begin/stay/end and
@@ -89,6 +103,7 @@ kinematic overlap (Sensors), and CCD swept collisions through a thin wall (CCD).
 | File | Purpose |
 | --- | --- |
 | `main.lua`, `conf.lua` | LOVE entry point, window config, CLI flags (`--smoke`, `--selftest`, `--engine=standard|minified`) |
+| `dpi.lua`, `DESIGN.md` | DPI scale helper (logical to physical pixels) and the UI design system reference |
 | `engine.lua` | Resolves and loads the engine from `../dist/` (fallback `engine/<build>.lua`) |
 | `playground.lua` | App state, presets, editing actions, save slots |
 | `panels.lua`, `layout.lua`, `ui.lua` | Panels, layout and immediate-mode widgets |
@@ -96,6 +111,9 @@ kinematic overlap (Sensors), and CCD swept collisions through a thin wall (CCD).
 | `smoke.lua`, `selftest.lua` | Headless smoke and UI self-test drivers |
 
 ## Automated checks
+
+Both builds pass 45 smoke checks and 763 selftest checks (including active-field
+double-click regression, DPI-aware hit visibility and all panel/tab interactions).
 
 Headless runs from the repository root (Windows commands shown):
 

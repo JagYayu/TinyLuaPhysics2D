@@ -94,13 +94,40 @@ function SelfTest:run()
 	local function clickHit(name)
 		local hit = findHit(name)
 		check(hit ~= nil, "missing UI hit '" .. tostring(name) .. "'")
-		local x1, y1, x2, y2 = hit.x, hit.y, hit.x + hit.w, hit.y + hit.h
-		if hit.clip then
-			x1 = math.max(x1, hit.clip.x)
-			y1 = math.max(y1, hit.clip.y)
-			x2 = math.min(x2, hit.clip.x + hit.clip.w)
-			y2 = math.min(y2, hit.clip.y + hit.clip.h)
+		local function visibleRect(item)
+			local rx1, ry1, rx2, ry2 = item.x, item.y, item.x + item.w, item.y + item.h
+			if item.clip then
+				rx1 = math.max(rx1, item.clip.x)
+				ry1 = math.max(ry1, item.clip.y)
+				rx2 = math.min(rx2, item.clip.x + item.clip.w)
+				ry2 = math.min(ry2, item.clip.y + item.clip.h)
+			end
+			return rx1, ry1, rx2, ry2
 		end
+		-- Scroll the owning panel when DPI-scaled content pushes a hit outside its clip.
+		for _ = 1, 12 do
+			local vx1, vy1, vx2, vy2 = visibleRect(hit)
+			if vx2 > vx1 + 1 and vy2 > vy1 + 1 then break end
+			if not hit.clip then break end
+			local width, height = love.graphics.getDimensions()
+			local layout = Layout.compute(width, height)
+			local delta = 0
+			local clip = hit.clip
+			if hit.y + hit.h > clip.y + clip.h then
+				delta = hit.y + hit.h - (clip.y + clip.h) + 4
+			elseif hit.y < clip.y then
+				delta = hit.y - clip.y - 4
+			end
+			if math.abs(clip.x - math.floor(layout.left.x)) <= 2 then
+				app.leftScroll = math.max(0, math.min(app.leftScrollMax or 0, app.leftScroll + delta))
+			elseif math.abs(clip.x - math.floor(layout.right.x)) <= 2 then
+				app.rightScroll = math.max(0, math.min(app.rightScrollMax or 0, app.rightScroll + delta))
+			else break end
+			yieldFrame()
+			hit = findHit(name)
+			check(hit ~= nil, "missing UI hit '" .. tostring(name) .. "' after scroll")
+		end
+		local x1, y1, x2, y2 = visibleRect(hit)
 		check(x2 > x1 + 1 and y2 > y1 + 1, "UI hit '" .. tostring(name) .. "' is not visible")
 		local cx, cy = (x1 + x2) * 0.5, (y1 + y2) * 0.5
 		local actual = app.ui:hitAt(cx, cy)
@@ -186,6 +213,37 @@ function SelfTest:run()
 	local vx, vy = W.getBodyVelocity(w, bodyID)
 	check(math.abs(vx - 1.5) < 1e-9 and math.abs(vy + 2.5) < 1e-9, "body velocity fields")
 	check(math.abs(W.getBodyAngularVelocity(w, bodyID) - 0.25) < 1e-9, "body angular velocity field")
+	-- Field click regression: double-clicking an active field must not lose focus or crash;
+	-- switching fields commits the previous value and keeps each field's own text.
+	yieldFrame()
+	clickHit("body_x")
+	check(app.ui.activeField ~= nil and app.ui.activeField.id == "body_x", "body_x field activates")
+	local activeHit = findHit("body_x")
+	check(activeHit ~= nil and activeHit.isField == true, "field hits carry isField")
+	app:textinput("7")
+	local hitCX, hitCY = activeHit.x + activeHit.w * 0.5, activeHit.y + activeHit.h * 0.5
+	app:mousepressed(hitCX, hitCY, 1)
+	check(app.ui.activeField ~= nil and app.ui.activeField.id == "body_x", "second click keeps field active")
+	check(app.ui.activeField.text == "3.257", "second click preserves field text")
+	clickHit("body_y")
+	check(app.ui.activeField ~= nil and app.ui.activeField.id == "body_y", "clicking another field moves focus")
+	check(app.ui.activeField.text == "6.5", "new field keeps its own text")
+	local committedX = W.getBodyPosition(w, bodyID)
+	check(math.abs(committedX - 3.257) < 1e-9, "previous field commits when focus moves")
+	app:keypressed("escape")
+	check(app.ui.activeField == nil, "escape cancels active field")
+	local cancelY = select(2, W.getBodyPosition(w, bodyID))
+	check(math.abs(cancelY - 6.5) < 1e-9, "escape keeps committed value")
+	yieldFrame()
+	clickHit("body_x")
+	app:textinput("1")
+	clickHit("CCD continuous collision")
+	check(app.ui.activeField == nil, "clicking a button commits active field")
+	check(W.getBodyCCD(w, bodyID) == true, "button click after field edit still runs")
+	local buttonCommitX = W.getBodyPosition(w, bodyID)
+	check(math.abs(buttonCommitX - 3.2571) < 1e-9, "field edit commits before button action")
+	clickHit("CCD continuous collision")
+	setFieldViaUI("body_x", "3.25")
 	clickHit("CCD continuous collision")
 	check(W.getBodyCCD(w, bodyID) == true, "CCD toggle on via UI")
 	clickHit("CCD continuous collision")

@@ -6,6 +6,20 @@ TinyLuaPhysics2D 的重要版本记录。本库是单个纯 Lua 文件，无外�
 
 维护说明：TinyLuaPhysics 最初由 JagYayu 创建并维护（v0.3）。自 v0.4.0 起，TinyLuaPhysics2D 由 JagYayu 主导并维护，AI 协助完成实现、测试、文档与基准测试工作。
 
+## 0.10.2
+
+### 修复
+
+- **Physics Playground 输入框激活状态崩溃。** 双击输入框或再次点击已经激活的输入框不再触发 `ui.lua: attempt to index field 'activeField' (a nil value)`。`UI:addHit` 现在保留字段元数据（`isField`），`UI:fieldRow` 在提交前防御性保存旧文本，使 `App:mousepressed` 不会把正要激活的字段提前提交。该回归由 LOVE selftest 与真实鼠标操作验证。
+- **Windows 高 DPI 渲染模糊。** 此环境下 LOVE 11.5 会忽略 `highdpi/usedpiscale`，1440x900 窗口在 200% 缩放的显示器上被系统位图放大 2 倍。`conf.lua` / `dpi.lua` 现启用进程 DPI 感知，并按系统缩放同步放大窗口、布局、字体、视口相机换算与命中矩形，使文字和矢量图形在 100%–400% 缩放下保持清晰。
+- **右侧标签文字截断与小窗口控件裁切。** 标签改用紧凑内边距使 `Inspector` 完整显示；面板可滚动且命中检测感知裁剪区域；HUD 与底部帮助条在 1100x680 最小窗口下自动适配文本。
+
+### 变更
+
+- **使用 refactoring-ui 设计系统重构 Physics Playground 界面。** 浅色中性画布搭配生成的冷中性色、主色、危险色、成功色、警告色与紫色色阶；语义色与视口 token 均经 WCAG 对比度验证（正文/弱化文字 >= 4.5:1）；统一字号层级（12/14/16/18/20 逻辑像素）；间距、控件尺寸、圆角、边框与阴影 token；仅保留一个主操作按钮（运行/暂停）并区分 secondary / subtle / ghost / danger / segment 变体；焦点环输入框；带滑块位置提示的开关；标签/列表激活指示条；空状态；按类型区分形状的刚体标记；选中光晕与控制点；状态胶囊 HUD；带文字级别前缀的事件日志；清晰的浅色视口。完整规范见 [`love-playground/DESIGN.md`](../love-playground/DESIGN.md)。
+- **Playground selftest 扩展至每种构建 763 项检查**（标准版与压缩版均通过）：新增输入框双击/保持焦点回归，以及适配 DPI 的列表/检查器裁剪区域自动滚动点击。编码风格指南补充游乐场 UI/设计系统规则；中英文游乐场 README 补充设计系统、DPI 缩放与输入框提交按键说明。
+- LuaRocks rockspec 更名为 `tinyluaphysics2d-0.10.2-1.rockspec`（源码标签 `v0.10.2`）；引擎物理 API 与引擎测试总数不变。
+
 ## 0.10.1
 
 ### 变更

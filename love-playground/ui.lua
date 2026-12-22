@@ -1,32 +1,215 @@
--- Minimal immediate-mode UI helpers for the LOVE Physics Playground.
+-- Design tokens and immediate-mode UI helpers for the LOVE Physics Playground.
+-- All metrics are authored in logical pixels and converted to physical pixels by
+-- the active DPI scale so text and vector shapes stay pixel-sharp at 100%-400%,
+-- while hit rectangles and LOVE input coordinates remain in physical pixels.
+local DPI = require("dpi")
+
 local UI = {}
 UI.__index = UI
+UI.scale = DPI.scale
+UI.px = DPI.px
 
-local T = {
-	bg = { 0.086, 0.102, 0.125, 1 },
-	panel = { 0.125, 0.145, 0.176, 1 },
-	panelAlt = { 0.153, 0.176, 0.212, 1 },
-	toolbar = { 0.169, 0.200, 0.243, 1 },
-	border = { 0.251, 0.298, 0.357, 1 },
-	borderBright = { 0.365, 0.435, 0.525, 1 },
-	button = { 0.200, 0.235, 0.286, 1 },
-	buttonHover = { 0.275, 0.325, 0.396, 1 },
-	buttonActive = { 0.200, 0.545, 0.690, 1 },
-	buttonDanger = { 0.545, 0.235, 0.271, 1 },
-	buttonGreen = { 0.220, 0.500, 0.345, 1 },
-	buttonOrange = { 0.690, 0.455, 0.153, 1 },
-	text = { 0.902, 0.933, 0.961, 1 },
-	muted = { 0.600, 0.655, 0.725, 1 },
-	dim = { 0.427, 0.478, 0.545, 1 },
-	accent = { 0.271, 0.718, 0.820, 1 },
-	green = { 0.494, 0.776, 0.600, 1 },
-	yellow = { 0.973, 0.749, 0.302, 1 },
-	red = { 0.878, 0.424, 0.459, 1 },
-	magenta = { 0.788, 0.431, 0.824, 1 },
-	field = { 0.094, 0.110, 0.133, 1 },
-	fieldActive = { 0.114, 0.176, 0.216, 1 },
+local px = DPI.px
+
+-- Palette ramps generated with refactoring-ui's generate_palette.py (base colors
+-- primary #2563eb, danger #dc2626, success #16a34a, warning #d97706, violet #7c3aed
+-- and a cool neutral grey).
+local function hex(value)
+	local r = tonumber(value:sub(2, 3), 16) / 255
+	local g = tonumber(value:sub(4, 5), 16) / 255
+	local b = tonumber(value:sub(6, 7), 16) / 255
+	return { r, g, b, 1 }
+end
+
+local function ramp(names, values)
+	local out = {}
+	for i = 1, #names do out[tonumber(names[i]) or names[i]] = hex(values[i]) end
+	return out
+end
+
+local palette = {
+	neutral = ramp({ "50", "100", "200", "300", "400", "500", "600", "700", "800", "900" }, {
+		"#fafdff", "#f6fbfd", "#d3dee4", "#b1c0c8", "#919eac", "#707a8f", "#5c6479", "#494e62", "#35394c", "#222435",
+	}),
+	primary = ramp({ "50", "100", "200", "300", "400", "500", "600", "700", "800", "900" }, {
+		"#f6fcff", "#ebf8ff", "#b4e5ff", "#7ecfff", "#4b9efb", "#2563eb", "#1246d5", "#052cb8", "#001994", "#000d6b",
+	}),
+	danger = ramp({ "50", "100", "200", "300", "400", "500", "600", "700" }, {
+		"#fff9f6", "#fff1eb", "#ffcbb1", "#ffa477", "#ef724d", "#dc2626", "#c41818", "#aa0d0d",
+	}),
+	success = ramp({ "50", "100", "200", "300", "400", "500", "600", "700", "800" }, {
+		"#f6fffc", "#ebfff9", "#9effe2", "#64edbf", "#32d385", "#16a34a", "#10963c", "#0a882f", "#047b22",
+	}),
+	warning = ramp({ "50", "100", "200", "300", "400", "500", "600", "700", "800" }, {
+		"#fffef6", "#fffceb", "#fff3a8", "#ffd965", "#faaf28", "#d97706", "#c25a00", "#a54100", "#882c00",
+	}),
+	violet = ramp({ "50", "100", "200", "300", "400", "500", "600", "700" }, {
+		"#fcf6ff", "#f9ebff", "#eabaff", "#d689ff", "#ae5cfc", "#7c3aed", "#581ddb", "#390ebb",
+	}),
 }
-UI.theme = T
+
+local function withAlpha(color, alpha)
+	return { color[1], color[2], color[3], alpha }
+end
+
+-- Semantic token layer: components reference roles, never raw palette entries.
+local colors = {
+	canvas = palette.neutral[100],
+	surface = hex("#ffffff"),
+	surfaceSubtle = palette.neutral[50],
+	surfaceSunken = palette.neutral[100],
+	surfaceHover = palette.neutral[100],
+	surfacePressed = palette.neutral[200],
+	border = palette.neutral[200],
+	borderStrong = palette.neutral[300],
+	text = palette.neutral[900],
+	textSecondary = palette.neutral[700],
+	textMuted = palette.neutral[600],
+	textDisabled = palette.neutral[600],
+	textInverse = hex("#ffffff"),
+	action = palette.primary[600],
+	actionHover = palette.primary[700],
+	actionPressed = palette.primary[800],
+	actionSubtle = palette.primary[100],
+	actionSubtleHover = palette.primary[200],
+	actionText = palette.primary[700],
+	focusRing = palette.primary[500],
+	borderFocus = palette.primary[600],
+	success = palette.success[800],
+	successBg = palette.success[50],
+	successBorder = palette.success[300],
+	warning = palette.warning[700],
+	warningBg = palette.warning[100],
+	warningBorder = palette.warning[300],
+	danger = palette.danger[600],
+	dangerText = palette.danger[700],
+	dangerBg = palette.danger[50],
+	dangerSoft = palette.danger[100],
+	dangerBorder = palette.danger[300],
+	violet = palette.violet[600],
+	violetText = palette.violet[700],
+	violetBg = palette.violet[100],
+	disabledBg = palette.neutral[100],
+	disabledBorder = palette.neutral[200],
+	white = hex("#ffffff"),
+	black = hex("#000000"),
+}
+
+-- Backward-compatible aliases used by the editor and event log.
+colors.bg = colors.canvas
+colors.panel = colors.surface
+colors.panelAlt = colors.surfaceSunken
+colors.toolbar = colors.surface
+colors.borderBright = colors.borderStrong
+colors.button = colors.surface
+colors.buttonHover = colors.surfaceHover
+colors.buttonActive = colors.action
+colors.buttonDanger = colors.danger
+colors.buttonGreen = colors.action
+colors.buttonOrange = colors.warning
+colors.muted = colors.textMuted
+colors.dim = colors.textMuted
+colors.accent = colors.actionText
+colors.green = colors.success
+colors.yellow = colors.warning
+colors.red = colors.danger
+colors.magenta = colors.violet
+colors.field = colors.surfaceSubtle
+colors.fieldActive = colors.surface
+colors.logBackground = colors.surfaceSubtle
+
+local viewport = {
+	background = hex("#f3f8fb"),
+	grid = hex("#d9e5ed"),
+	axis = hex("#b7c8d4"),
+	static = palette.neutral[700],
+	kinematic = palette.warning[700],
+	dynamic = palette.primary[600],
+	sleeping = palette.neutral[500],
+	trigger = palette.violet[600],
+	triggerActive = palette.violet[700],
+	selection = palette.primary[800],
+	selectionHalo = palette.primary[500],
+	selectionFill = palette.primary[100],
+	overlap = palette.danger[600],
+	boundary = palette.danger[600],
+	contactActive = palette.primary[700],
+	contactIdle = palette.neutral[500],
+	normal = palette.success[800],
+	aabb = palette.primary[500],
+	triggerAabb = palette.violet[500],
+	handleFill = hex("#ffffff"),
+	handleBorder = palette.primary[700],
+	hudSurface = hex("#ffffff"),
+	hudBorder = palette.neutral[200],
+	hudText = palette.neutral[900],
+	hudSecondary = palette.neutral[700],
+	hudMuted = palette.neutral[600],
+	helpSurface = hex("#ffffff"),
+	helpText = palette.neutral[600],
+	shadow = hex("#0b1b33"),
+}
+colors.viewport = viewport
+UI.theme = colors
+
+local space = {
+	none = 0,
+	xxs = px(2),
+	xs = px(4),
+	sm = px(8),
+	md = px(12),
+	lg = px(16),
+	xl = px(24),
+	xxl = px(32),
+}
+local size = {
+	controlSm = px(28),
+	controlMd = px(32),
+	controlLg = px(36),
+	field = px(28),
+	toggle = px(26),
+	toggleSwitchW = px(34),
+	toggleSwitchH = px(18),
+	toggleKnob = px(14),
+	tab = px(34),
+	listRow = px(26),
+	scrollbar = px(6),
+	buttonPadX = px(12),
+	buttonPadXSmall = px(8),
+	fieldPadX = px(8),
+	panelPad = px(16),
+	compactPad = px(12),
+	sectionGap = px(20),
+	lineH = px(18),
+	handle = px(7),
+}
+local radius = {
+	sm = px(4),
+	md = px(6),
+	lg = px(10),
+	pill = px(999),
+}
+local fontLogical = { small = 12, normal = 14, subtitle = 16, title = 18, heading = 20, mono = 12 }
+local fontPx = {}
+for name, value in pairs(fontLogical) do fontPx[name] = px(value) end
+
+local tokens = {
+	palette = palette,
+	colors = colors,
+	viewport = viewport,
+	fontLogical = fontLogical,
+	fontPx = fontPx,
+	space = space,
+	size = size,
+	radius = radius,
+	borderWidth = px(1),
+	focusWidth = px(2),
+	shadow = {
+		sm = { { y = px(1), grow = px(1), alpha = 0.06 }, { y = px(2), grow = px(3), alpha = 0.04 } },
+		md = { { y = px(2), grow = px(2), alpha = 0.07 }, { y = px(6), grow = px(8), alpha = 0.05 } },
+	},
+}
+UI.tokens = tokens
 
 function UI.new()
 	local self = setmetatable({}, UI)
@@ -37,16 +220,20 @@ function UI.new()
 	self.mouseX = 0
 	self.mouseY = 0
 	self.fonts = {
-		small = love.graphics.newFont(12),
-		normal = love.graphics.newFont(14),
-		title = love.graphics.newFont(16),
-		mono = love.graphics.newFont(12),
+		small = love.graphics.newFont(fontPx.small),
+		normal = love.graphics.newFont(fontPx.normal),
+		subtitle = love.graphics.newFont(fontPx.subtitle),
+		title = love.graphics.newFont(fontPx.title),
+		heading = love.graphics.newFont(fontPx.heading),
+		mono = love.graphics.newFont(fontPx.mono),
 	}
+	self.cursors = {}
+	self.cursorName = nil
 	return self
 end
 
-function UI:setColor(c)
-	love.graphics.setColor(c[1], c[2], c[3], c[4] or 1)
+function UI:setColor(color, alpha)
+	love.graphics.setColor(color[1], color[2], color[3], alpha or color[4] or 1)
 end
 
 function UI:beginFrame()
@@ -54,14 +241,29 @@ function UI:beginFrame()
 	self.mouseX, self.mouseY = love.mouse.getPosition()
 end
 
-function UI:inRect(x, y, w, h, px, py)
-	return px >= x and px <= x + w and py >= y and py <= y + h
+function UI:inRect(x, y, w, h, pxPos, pyPos)
+	return pxPos >= x and pxPos <= x + w and pyPos >= y and pyPos <= y + h
+end
+
+function UI:pointVisible(x, y)
+	if self.clip then
+		local c = self.clip
+		if not self:inRect(c.x, c.y, c.w, c.h, x, y) then return false end
+	end
+	return true
+end
+
+function UI:isHover(x, y, w, h)
+	return self:inRect(x, y, w, h, self.mouseX, self.mouseY) and self:pointVisible(self.mouseX, self.mouseY)
 end
 
 function UI:addHit(x, y, w, h, onClick, opts)
 	if w <= 0 or h <= 0 then return nil end
 	local hit = { x = x, y = y, w = w, h = h, onClick = onClick, clip = self.clip, name = opts and opts.name or nil }
-	if opts and opts.cursor then hit.cursor = opts.cursor end
+	if opts then
+		if opts.cursor then hit.cursor = opts.cursor end
+		if opts.isField then hit.isField = true end
+	end
 	self.hits[#self.hits + 1] = hit
 	return hit
 end
@@ -79,10 +281,27 @@ function UI:hitAt(x, y)
 	return nil
 end
 
+function UI:updateCursor()
+	local hit = self:hitAt(self.mouseX, self.mouseY)
+	local name = "arrow"
+	if hit then
+		if hit.isField then name = "ibeam" elseif hit.onClick then name = "hand" end
+	end
+	if name == self.cursorName then return end
+	local ok, cursor = pcall(function()
+		if not self.cursors[name] then self.cursors[name] = love.mouse.getSystemCursor(name) end
+		return self.cursors[name]
+	end)
+	if ok and cursor then
+		pcall(love.mouse.setCursor, cursor)
+		self.cursorName = name
+	end
+end
+
 function UI:pushClip(x, y, w, h)
 	self.clipStack[#self.clipStack + 1] = self.clip
 	self.clip = { x = x, y = y, w = w, h = h }
-	love.graphics.setScissor(x, y, w, h)
+	love.graphics.setScissor(math.floor(x), math.floor(y), math.floor(w), math.floor(h))
 end
 
 function UI:popClip()
@@ -91,123 +310,343 @@ function UI:popClip()
 	self.clipStack[count] = nil
 	if self.clip then
 		local c = self.clip
-		love.graphics.setScissor(c.x, c.y, c.w, c.h)
+		love.graphics.setScissor(math.floor(c.x), math.floor(c.y), math.floor(c.w), math.floor(c.h))
 	else
 		love.graphics.setScissor()
+	end
+end
+
+-- Primitive drawing helpers (all coordinates are physical pixels).
+function UI:rect(x, y, w, h, radiusValue, color, alpha)
+	self:setColor(color or colors.surface, alpha)
+	love.graphics.rectangle("fill", math.floor(x), math.floor(y), math.max(0, w), math.max(0, h), radiusValue or 0, radiusValue or 0)
+end
+
+function UI:strokeRect(x, y, w, h, radiusValue, color, lineWidth, alpha)
+	self:setColor(color or colors.border, alpha)
+	love.graphics.setLineWidth(lineWidth or tokens.borderWidth)
+	love.graphics.rectangle("line", math.floor(x), math.floor(y), math.max(0, w), math.max(0, h), radiusValue or 0, radiusValue or 0)
+end
+
+function UI:hline(x, y, w, color, lineWidth)
+	self:setColor(color or colors.border)
+	love.graphics.setLineWidth(lineWidth or tokens.borderWidth)
+	love.graphics.line(math.floor(x), math.floor(y) + 0.5, math.floor(x + w), math.floor(y) + 0.5)
+end
+
+function UI:vline(x, y, h, color, lineWidth)
+	self:setColor(color or colors.border)
+	love.graphics.setLineWidth(lineWidth or tokens.borderWidth)
+	love.graphics.line(math.floor(x) + 0.5, math.floor(y), math.floor(x) + 0.5, math.floor(y + h))
+end
+
+function UI:shadow(x, y, w, h, radiusValue, level)
+	local layers = tokens.shadow[level or "md"]
+	for i = 1, #layers do
+		local layer = layers[i]
+		self:setColor(viewport.shadow, layer.alpha)
+		local grow = layer.grow
+		love.graphics.rectangle("fill", math.floor(x - grow), math.floor(y - grow + layer.y), w + grow * 2, h + grow * 2, (radiusValue or radius.md) + grow, (radiusValue or radius.md) + grow)
 	end
 end
 
 function UI:print(text, x, y, color, fontName)
 	local font = self.fonts[fontName or "normal"]
 	love.graphics.setFont(font)
-	self:setColor(color or T.text)
-	love.graphics.print(tostring(text), x, y)
+	self:setColor(color or colors.text)
+	love.graphics.print(tostring(text), math.floor(x), math.floor(y))
 end
 
 function UI:printCentered(text, x, y, w, h, color, fontName)
+	local value = tostring(text)
 	local font = self.fonts[fontName or "normal"]
-	local textWidth = font:getWidth(tostring(text))
+	local textWidth = font:getWidth(value)
 	local fontHeight = font:getHeight()
-	self:print(text, x + (w - textWidth) * 0.5, y + (h - fontHeight) * 0.5, color, fontName)
+	self:print(value, x + math.floor((w - textWidth) * 0.5), y + math.floor((h - fontHeight) * 0.5), color, fontName)
+end
+
+function UI:printRight(text, rightX, y, color, fontName)
+	local value = tostring(text)
+	local font = self.fonts[fontName or "normal"]
+	self:print(value, rightX - font:getWidth(value), y, color, fontName)
 end
 
 function UI:fitText(text, fontName, maxWidth)
 	text = tostring(text)
 	local font = self.fonts[fontName or "normal"]
 	if font:getWidth(text) <= maxWidth then return text end
-	local suffix = ".."
+	if maxWidth <= 0 then return "" end
+	local suffix = "..."
 	local limit = math.max(0, maxWidth - font:getWidth(suffix))
 	local count = #text
 	while count > 0 and font:getWidth(text:sub(1, count)) > limit do count = count - 1 end
 	return text:sub(1, count) .. suffix
 end
 
+function UI:wrapText(text, x, y, width, color, fontName, lineHeight)
+	local font = self.fonts[fontName or "normal"]
+	local step = lineHeight or (font:getHeight() + px(3))
+	local currentY = y
+	for paragraph in (tostring(text) .. "\n"):gmatch("(.-)\n") do
+		local line = ""
+		for word in paragraph:gmatch("%S+") do
+			local candidate = line == "" and word or (line .. " " .. word)
+			if line ~= "" and font:getWidth(candidate) > width then
+				self:print(line, x, currentY, color, fontName)
+				currentY = currentY + step
+				line = word
+			else
+				line = candidate
+			end
+			if line ~= "" and font:getWidth(line) > width then
+				self:print(self:fitText(line, fontName, width), x, currentY, color, fontName)
+				currentY = currentY + step
+				line = ""
+			end
+		end
+		if line ~= "" then
+			self:print(line, x, currentY, color, fontName)
+			currentY = currentY + step
+		end
+	end
+	return currentY
+end
+
+function UI:buttonWidth(label, opts)
+	opts = opts or {}
+	local fontName = opts.small and "small" or "normal"
+	local pad = opts.padX and UI.px(opts.padX) or (opts.small and size.buttonPadXSmall or size.buttonPadX)
+	return self.fonts[fontName]:getWidth(tostring(label)) + pad * 2
+end
+
 function UI:button(label, x, y, w, h, onClick, opts)
 	opts = opts or {}
-	local hovered = not opts.disabled and self:inRect(x, y, w, h, self.mouseX, self.mouseY)
-	local bg = opts.bg or T.button
-	if opts.active then bg = opts.activeBg or T.buttonActive
-	elseif opts.danger then bg = T.buttonDanger
-	elseif opts.green then bg = T.buttonGreen
-	elseif opts.orange then bg = T.buttonOrange
-	elseif opts.disabled then bg = T.panelAlt end
-	if hovered and not opts.disabled then
-		bg = { math.min(1, bg[1] + 0.07), math.min(1, bg[2] + 0.07), math.min(1, bg[3] + 0.07), 1 }
+	local hovered = not opts.disabled and self:isHover(x, y, w, h)
+	local pressed = hovered and love.mouse.isDown and love.mouse.isDown(1) or false
+	local variant = opts.variant
+	if not variant then
+		if opts.danger then variant = "danger"
+		elseif opts.active then variant = "segment"
+		elseif opts.primary or opts.green then variant = "primary"
+		else variant = "secondary" end
 	end
-	self:setColor(bg)
-	love.graphics.rectangle("fill", x, y, w, h, 3, 3)
-	self:setColor(opts.active and T.accent or T.border)
-	love.graphics.setLineWidth(1)
-	love.graphics.rectangle("line", x, y, w, h, 3, 3)
-	self:printCentered(label, x, y, w, h, opts.disabled and T.dim or T.text, opts.small and "small" or "normal")
+	local active = opts.active == true
+	local r = opts.radius or radius.md
+	local bg, border, borderW, textColor
+	if opts.disabled then
+		bg, border, borderW, textColor = colors.disabledBg, colors.disabledBorder, tokens.borderWidth, colors.textDisabled
+	elseif variant == "primary" then
+		bg = pressed and colors.actionPressed or (hovered and colors.actionHover or colors.action)
+		border, borderW, textColor = bg, tokens.borderWidth, colors.textInverse
+	elseif variant == "danger" then
+		if hovered then bg, border, textColor = pressed and palette.danger[700] or colors.danger, colors.danger, colors.textInverse
+		else bg, border, textColor = colors.dangerBg, colors.dangerBorder, colors.dangerText end
+		borderW = tokens.borderWidth
+	elseif variant == "ghost" then
+		bg = pressed and colors.surfacePressed or (hovered and colors.surfaceHover or nil)
+		border, borderW, textColor = nil, 0, colors.textSecondary
+	elseif variant == "subtle" then
+		bg = pressed and colors.surfacePressed or (hovered and colors.surfaceHover or colors.surfaceSubtle)
+		border, borderW, textColor = colors.border, tokens.borderWidth, colors.text
+	elseif variant == "segment" then
+		if active then
+			bg = hovered and colors.actionSubtleHover or colors.surface
+			border, borderW, textColor = colors.borderStrong, tokens.borderWidth, colors.actionText
+		else
+			bg = hovered and colors.surface or nil
+			border, borderW, textColor = nil, 0, hovered and colors.text or colors.textSecondary
+		end
+	elseif variant == "tab" then
+		bg = hovered and colors.surfaceHover or nil
+		border, borderW, textColor = nil, 0, active and colors.actionText or (hovered and colors.text or colors.textSecondary)
+	elseif variant == "list" then
+		if active then
+			bg = hovered and colors.actionSubtleHover or colors.actionSubtle
+			border, borderW, textColor = nil, 0, colors.actionText
+		else
+			bg = pressed and colors.surfacePressed or (hovered and colors.surfaceHover or nil)
+			border, borderW, textColor = nil, 0, colors.text
+		end
+	else -- secondary
+		bg = pressed and colors.surfacePressed or (hovered and colors.surfaceHover or colors.surface)
+		border, borderW, textColor = hovered and colors.borderStrong or colors.border, tokens.borderWidth, colors.text
+	end
+	if bg then self:rect(x, y, w, h, r, bg) end
+	if border and borderW > 0 then self:strokeRect(x, y, w, h, r, border, borderW) end
+	if active and (variant == "segment" or variant == "tab") then
+		local barH = px(2)
+		self:rect(x + px(8), y + h - barH, w - px(16), barH, barH * 0.5, colors.action)
+	elseif active and variant == "list" then
+		local barW = px(3)
+		self:rect(x, y + px(4), barW, h - px(8), px(1.5), colors.action)
+	end
+	local fontName = opts.small and "small" or "normal"
+	local padX = opts.padX and UI.px(opts.padX) or (opts.small and size.buttonPadXSmall or size.buttonPadX)
+	local fitWidth = w - padX * 2
+	local labelText = self:fitText(label, fontName, fitWidth)
+	local aligned = variant == "list"
+	local textX = x + padX
+	if active and variant == "list" then textX = textX + px(4) end
+	if aligned then
+		local font = self.fonts[fontName]
+		self:print(labelText, textX, y + math.floor((h - font:getHeight()) * 0.5), textColor, fontName)
+	else
+		self:printCentered(labelText, x, y, w, h, textColor, fontName)
+	end
 	if not opts.disabled and onClick then
-		self:addHit(x, y, w, h, onClick, opts.name and opts or { name = label })
+		self:addHit(x, y, w, h, onClick, opts.name and opts or { name = label, cursor = "hand" })
 	end
 	return x + w
 end
 
-function UI:toggle(label, x, y, w, checked, onToggle)
-	local h = 22
-	local hovered = self:inRect(x, y, w, h, self.mouseX, self.mouseY)
-	local boxSize = 14
-	self:setColor(hovered and T.buttonHover or T.field)
-	love.graphics.rectangle("fill", x, y + 4, boxSize, boxSize, 2, 2)
-	self:setColor(checked and T.accent or T.borderBright)
-	love.graphics.setLineWidth(1)
-	love.graphics.rectangle("line", x, y + 4, boxSize, boxSize, 2, 2)
-	if checked then
-		love.graphics.setLineWidth(2)
-		love.graphics.line(x + 3, y + 11, x + 6, y + 14, x + 12, y + 6)
+function UI:toggle(label, x, y, w, checked, onToggle, opts)
+	opts = opts or {}
+	local h = opts.height or size.toggle
+	local hovered = not opts.disabled and self:isHover(x, y, w, h)
+	local switchW, switchH = size.toggleSwitchW, size.toggleSwitchH
+	local trackX, trackY = x, y + math.floor((h - switchH) * 0.5)
+	local trackColor
+	if opts.disabled then trackColor = colors.disabledBorder
+	elseif checked then trackColor = hovered and colors.actionHover or colors.action
+	else trackColor = hovered and colors.borderStrong or palette.neutral[400] end
+	self:rect(trackX, trackY, switchW, switchH, switchH * 0.5, trackColor)
+	if checked then self:strokeRect(trackX, trackY, switchW, switchH, switchH * 0.5, colors.actionHover, tokens.borderWidth) end
+	local knob = size.toggleKnob
+	local knobX = checked and (trackX + switchW - knob - px(2)) or (trackX + px(2))
+	local knobY = trackY + math.floor((switchH - knob) * 0.5)
+	self:rect(knobX, knobY, knob, knob, knob * 0.5, colors.white)
+	if not checked then self:strokeRect(knobX, knobY, knob, knob, knob * 0.5, colors.borderStrong, tokens.borderWidth) end
+	local labelX = x + switchW + space.sm
+	local fontName = opts.small and "small" or "normal"
+	local textColor = opts.disabled and colors.textDisabled or colors.text
+	local labelText = self:fitText(label, fontName, w - switchW - space.sm)
+	self:print(labelText, labelX, y + math.floor((h - self.fonts[fontName]:getHeight()) * 0.5), textColor, fontName)
+	if not opts.disabled and onToggle then
+		self:addHit(x, y, w, h, onToggle, { name = opts.name or label, cursor = "hand" })
 	end
-	self:print(label, x + 20, y + 2, T.text, "normal")
-	self:addHit(x, y, w, h, onToggle, { name = label })
 	return y + h
+end
+
+local function drawFieldBox(self, id, text, boxX, boxY, boxW, boxH, onCommit, opts)
+	local active = self.activeField ~= nil and self.activeField.id == id
+	local hovered = not opts.disabled and self:isHover(boxX, boxY, boxW, boxH)
+	local fontName = opts.mono and "mono" or "normal"
+	local font = self.fonts[fontName]
+	if active then
+		self:rect(boxX - px(3), boxY - px(3), boxW + px(6), boxH + px(6), radius.md + px(2), colors.focusRing, 0.22)
+	end
+	local bg
+	if opts.disabled then bg = colors.disabledBg
+	elseif active then bg = colors.surface
+	elseif hovered then bg = colors.surface
+	else bg = colors.surfaceSubtle end
+	self:rect(boxX, boxY, boxW, boxH, radius.md, bg)
+	if active then
+		self:strokeRect(boxX, boxY, boxW, boxH, radius.md, colors.borderFocus, tokens.focusWidth)
+	else
+		self:strokeRect(boxX, boxY, boxW, boxH, radius.md, hovered and colors.borderStrong or colors.border, tokens.borderWidth)
+	end
+	local display = active and self.activeField.text or tostring(text or "")
+	local padX = size.fieldPadX
+	local maxW = math.max(0, boxW - padX * 2)
+	if font:getWidth(display) > maxW then
+		local count = #display
+		while count > 0 and font:getWidth(display:sub(#display - count + 1)) > maxW do count = count - 1 end
+		display = count > 0 and display:sub(#display - count + 1) or ""
+	end
+	local textY = boxY + math.floor((boxH - font:getHeight()) * 0.5)
+	local textColor = opts.disabled and colors.textDisabled or colors.text
+	self:print(display, boxX + padX, textY, textColor, fontName)
+	if active and (math.floor(love.timer.getTime() * 2) % 2 == 0) then
+		local cursorX = boxX + padX + font:getWidth(display) + px(1)
+		if cursorX < boxX + boxW - px(3) then
+			self:rect(cursorX, boxY + px(5), math.max(px(1), px(1)), boxH - px(10), 0, colors.action)
+		end
+	end
+	if not opts.disabled then
+		self:addHit(boxX, boxY, boxW, boxH, function()
+			local previousText = active and self.activeField and self.activeField.text or nil
+			if self.activeField and self.activeField.id ~= id then self:commitField() end
+			if not (self.activeField and self.activeField.id == id) then
+				self.activeField = { id = id, text = previousText or tostring(text or ""), onCommit = onCommit }
+			end
+		end, { isField = true, name = id, cursor = "ibeam" })
+	end
+	return active
 end
 
 function UI:fieldRow(label, id, text, x, y, w, labelW, onCommit, opts)
 	opts = opts or {}
-	local h = opts.height or 22
+	local h = opts.height or size.field
 	local boxX = x + labelW
 	local boxW = w - labelW
-	local active = self.activeField ~= nil and self.activeField.id == id
-	self:print(self:fitText(label, "small", labelW - 6), x, y + 3, T.muted, "small")
-	self:setColor(active and T.fieldActive or T.field)
-	love.graphics.rectangle("fill", boxX, y, boxW, h, 2, 2)
-	self:setColor(active and T.accent or T.border)
-	love.graphics.setLineWidth(1)
-	love.graphics.rectangle("line", boxX, y, boxW, h, 2, 2)
-	local display
-	if active then
-		display = self.activeField.text
-	else
-		display = tostring(text or "")
-	end
-	local maxW = boxW - 8
-	local font = self.fonts[opts.mono and "mono" or "normal"]
-	if font:getWidth(display) > maxW then
-		local count = #display
-		while count > 0 and font:getWidth(display:sub(#display - count + 1)) > maxW do count = count - 1 end
-		display = display:sub(#display - count + 1)
-	elseif opts.mono then
-		display = display
-	end
-	self:print(display, boxX + 4, y + 3, opts.disabled and T.dim or T.text, opts.mono and "mono" or "normal")
-	if active and (math.floor(love.timer.getTime() * 2) % 2 == 0) then
-		local cursorX = boxX + 4 + font:getWidth(display) + 1
-		if cursorX < boxX + boxW - 2 then
-			self:setColor(T.accent)
-			love.graphics.rectangle("fill", cursorX, y + 4, 1, h - 8)
-		end
-	end
-	if not opts.disabled then
-		self:addHit(boxX, y, boxW, h, function()
-			if self.activeField and self.activeField.id ~= id then self:commitField() end
-			if not (self.activeField and self.activeField.id == id) then
-				self.activeField = { id = id, text = active and self.activeField.text or tostring(text or ""), onCommit = onCommit }
-			end
-		end, { isField = true, name = id })
-	end
+	local labelFont = "small"
+	local labelY = y + math.floor((h - self.fonts[labelFont]:getHeight()) * 0.5)
+	local labelColor = opts.disabled and colors.textDisabled or colors.textMuted
+	self:print(self:fitText(label, labelFont, labelW - space.xs), x, labelY, labelColor, labelFont)
+	drawFieldBox(self, id, text, boxX, y, boxW, h, onCommit, opts)
 	return y + h
+end
+
+function UI:field(label, id, text, x, y, w, onCommit, opts)
+	opts = opts or {}
+	local labelFont = "small"
+	local labelColor = opts.disabled and colors.textDisabled or colors.textMuted
+	self:print(self:fitText(label, labelFont, w), x, y, labelColor, labelFont)
+	local boxY = y + self.fonts[labelFont]:getHeight() + px(3)
+	local h = opts.height or size.field
+	drawFieldBox(self, id, text, x, boxY, w, h, onCommit, opts)
+	return boxY + h
+end
+
+function UI:emptyState(title, description, x, y, w, opts)
+	opts = opts or {}
+	local pad = opts.compact and space.md or space.lg
+	if opts.compact then
+		local h = px(34)
+		self:rect(x, y, w, h, radius.md, colors.surfaceSunken)
+		self:strokeRect(x, y, w, h, radius.md, colors.border, tokens.borderWidth)
+		local font = self.fonts.small
+		self:print(self:fitText(title, "small", w - pad * 2), x + pad, y + math.floor((h - font:getHeight()) * 0.5), colors.textMuted, "small")
+		return y + h
+	end
+	local iconSize = px(40)
+	local iconX, iconY = x + pad, y + pad
+	local textX = iconX + iconSize + space.md
+	local textY = iconY + px(1)
+	local textW = x + w - pad - textX
+	local smallFont = self.fonts.small
+	local lineStep = smallFont:getHeight() + px(3)
+	local lineCount = 0
+	local textValue = description or ""
+	for paragraph in (textValue .. "\n"):gmatch("(.-)\n") do
+		local line = ""
+		for word in paragraph:gmatch("%S+") do
+			local candidate = line == "" and word or (line .. " " .. word)
+			if line ~= "" and smallFont:getWidth(candidate) > textW then
+				lineCount = lineCount + 1
+				line = word
+			else
+				line = candidate
+			end
+			if line ~= "" and smallFont:getWidth(line) > textW then
+				lineCount = lineCount + 1
+				line = ""
+			end
+		end
+		if line ~= "" then lineCount = lineCount + 1 end
+	end
+	local afterTitle = textY + self.fonts.subtitle:getHeight() + px(2)
+	local bottom = math.max(iconY + iconSize, afterTitle + lineCount * lineStep) + pad
+	self:rect(x, y, w, bottom - y, radius.lg, colors.surfaceSubtle)
+	self:rect(iconX, iconY, iconSize, iconSize, radius.md, colors.actionSubtle)
+	self:strokeRect(iconX + px(10), iconY + px(11), px(14), px(12), px(2), colors.action, tokens.borderWidth + px(0.5))
+	self:hline(iconX + px(13), iconY + px(16), px(8), colors.action, tokens.borderWidth)
+	self:hline(iconX + px(13), iconY + px(19), px(5), colors.action, tokens.borderWidth)
+	self:print(self:fitText(title, "subtitle", x + w - pad - textX), textX, textY, colors.text, "subtitle")
+	local descY = self:wrapText(textValue, textX, afterTitle, textW, colors.textMuted, "small")
+	self:strokeRect(x, y, w, bottom - y, radius.lg, colors.border, tokens.borderWidth)
+	return bottom
 end
 
 function UI:commitField()
