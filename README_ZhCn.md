@@ -6,10 +6,10 @@
 
 **轻量、零依赖、纯 Lua 实现的 2D 刚体物理引擎。**
 
-[![Version](https://img.shields.io/badge/version-0.6.1-2563eb.svg)](docs/CHANGELOG_ZhCn.md)
+[![Version](https://img.shields.io/badge/version-0.10.1-2563eb.svg)](docs/CHANGELOG_ZhCn.md)
 [![Lua](https://img.shields.io/badge/Lua-5.1%20%7C%205.2%20%7C%205.3%20%7C%205.4%20%7C%205.5%20%7C%20LuaJIT%20%7C%20Luau-2d79c7.svg)](#兼容性与验证)
 [![License](https://img.shields.io/badge/license-WTFPL-16a34a.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-3150%20passing-22c55e.svg)](#兼容性与验证)
+[![Tests](https://img.shields.io/badge/tests-4320%20passing-22c55e.svg)](#兼容性与验证)
 
 [English](README.md) · **简体中文**
 
@@ -17,27 +17,29 @@
 
 ---
 
-TinyLuaPhysics2D 以单个纯 Lua 文件交付，适合需要紧凑、易于嵌入的物理核心的游戏与模拟项目，也可以直接运行在 Crypt of the NecroDancer（WOS）模组的受限 Lua 沙箱中，并支持 LuaJIT、Lua 5.1–5.5 与 Luau。当前版本：**0.6.1**，基于 [WTFPL](LICENSE) 许可证发布。
+TinyLuaPhysics2D 以单个纯 Lua 文件交付，适合需要紧凑、易于嵌入的物理核心的游戏与模拟项目，也可以直接运行在 Crypt of the NecroDancer（WOS）模组的受限 Lua 沙箱中，并支持 LuaJIT、Lua 5.1–5.5 与 Luau。当前版本：**0.10.1**，基于 [WTFPL](LICENSE) 许可证发布。
 
 ## 特点
 
-**模拟**
-- **刚体** —— 支持 Static、Kinematic、Dynamic 三种刚体，质量与转动惯量由形状和密度自动推导。
-- **形状** —— 圆形、矩形、凸多边形，以及具名的预定义多边形。
-- **材质** —— 内置 8 种材质，并支持自定义密度、恢复系数、静/动摩擦系数、摩擦力组合规则和线性/角阻尼。`Material.reset(true)` 可以清空内置材质，供只使用自有材质的应用从空注册表开始；没有材质的 Dynamic 有形状刚体在查询质量、模拟或序列化时会抛出明确错误。
-- **宽相** —— 世界在默认 `'hybrid'` 模式下组合使用动态 `DynAABBTree` 与 `SpatialHashMap`（Static 刚体放入哈希，Dynamic/Kinematic 刚体放入动态树），也可切换为 `'hash'` 或 `'tree'`。空间哈希的网格大小与最大单元数可按实例/世界配置，也可通过公开的 `SpatialHashMap.DefaultGridSize` / `DefaultMaximumCells` 默认值修改。
+**模拟模型**
+- **刚体、碰撞体与触发器** —— Static、Kinematic、Dynamic 刚体保存位姿/运动/CCD，并可拥有任意数量的碰撞体与触发器。**碰撞体**拥有刚体局部位姿、形状、材质与层掩码；**触发器**是仅有检测功能的体积，拥有独立形状与层掩码。形状：圆形、矩形与凸多边形（支持命名预定义多边形）。
+- **材质** —— 内置 8 种材质及自定义材质，支持密度、恢复系数、静/动摩擦、摩擦组合规则和线性/角阻力。`Material.reset(true)` 让注册表从空开始；没有材质的 Dynamic 有形状碰撞体在查询质量、步进或序列化时会抛出明确错误。
+- **层** —— 命名层注册表：前 32 层使用整数位层，之后为命名层（混合掩码）。纯整数掩码走整数快速过滤路径；一旦使用混合掩码自动切换到混合路径。碰撞体与触发器各自拥有独立掩码。
+- **事件** —— 全局 `TLP2D.Event` 回调（`colliderBegin`、`collider`、`colliderEnd`、`triggerBegin`、`trigger`、`triggerEnd`），支持持久 begin/stay/end 检测、规范化碰撞体顺序、逐物理子步分发，以及在回调中安全修改世界。
+- **宽相** —— 世界在默认 `'hybrid'` 模式下组合使用 `DynAABBTree` 与 `SpatialHashMap`（Static 刚体放入哈希，Dynamic/Kinematic 刚体放入动态树），还可选择 `'hash'` 或 `'tree'` 模式。网格大小和最大单元数可按世界配置，也可通过公开的 `SpatialHashMap.DefaultGridSize` / `DefaultMaximumCells` 默认值修改。
+- **连续碰撞检测（CCD）** —— 逐刚体开关（`getBodyCCD`/`setBodyCCD`，Dynamic 与 Kinematic），使用扫掠 AABB 剪枝、精确保守推进/碰撞时间、旋转弧长子扫掠和感知层的查询；作用于刚体全部碰撞体，默认关闭。
 
 **稳定性与性能**
-- **碰撞检测** —— AABB、圆-圆、圆-凸多边形和 SAT 凸多边形检测；严格重叠语义与稳定的参考面/入射面裁剪。
-- **稳定求解器** —— 带持久 feature ID 的接触流形、热启动、可配置的顺序冲量迭代次数、恢复系数阈值（新撞击会反弹，持续静止接触按完全非弹性处理）、摩擦、带穿透容差/修正比例的位置修正与子步。
-- **时间步进** —— `World.tick` 提供固定步长累加器与可配置的追赶上限；`World.step` 支持确定性直接步进；另有世界重力和边界约束。
-- **休眠** —— 基于岛屿的休眠与唤醒传播；休眠刚体会跳过宽相与求解器，直到被唤醒。
+- **碰撞检测** —— AABB、圆-圆、圆-多边形和 SAT 凸多边形检测；严格重叠语义、多边形/边裁剪与持久特征 ID。
+- **稳定求解器** —— 带暖启动的持久接触流形、可配置的顺序冲量速度迭代次数（默认 8，堆叠推荐 8–12）、恢复系数阈值（新撞击反弹，持续静止接触按非弹性处理）、静/动摩擦、穿透容差与可配置的位置修正迭代/比例。
+- **时间步进** —— `World.tick` 固定步长累加器与可配置追赶上限、`World.step` 确定性直接步进、可配置子步、世界重力和无摩擦世界边界约束。
+- **休眠** —— 基于岛屿的休眠与经活跃接触的唤醒传播、运动阈值与可配置时长；休眠刚体跳过积分、宽相查询与求解。运动的 Kinematic 会唤醒其接触到的 Dynamic 刚体。
 
 **集成**
-- **序列化** —— 默认使用安全、确定性的文本格式（永不执行代码）；LuaJIT 2.1 / WOS 上可使用 `LJBuffer` 后端。材质按名称保存，快照在替换世界前会完整校验。
-- **两套 API** —— 函数式 `TLP2D.World` / `TLP2D.Body` 风格调用，以及可选的 `WorldObject` / `BodyObject` 包装器（带安全终结器）。
+- **序列化** —— 带区段标志（`WorldFlags`：世界设置、刚体、碰撞体、触发器）的版本化快照，包含睡眠/唤醒状态、CCD、层掩码和可序列化开关。安全确定性文本后端（永不执行代码），LuaJIT 2.1 / WOS 上使用 `LJBuffer` 后端。Material、Shape、Layer 注册表各有经过校验、检测冲突的 `serialize`/`deserialize` 合并 API。
+- **两套 API** —— 函数式 `TLP2D.World` 调用，以及 `WorldObject`、`BodyObject`、`ColliderObject`、`TriggerObject` 包装器（运行时支持时带安全终结器）。
 - **沙箱安全** —— 自动检测运行环境；在 Lua 5.1–5.5、LuaJIT 2.0/2.1、Luau 与 WOS 默认 Mod 沙箱中零全局写入，仅读取沙箱白名单内的全局变量。
-- **注重性能** —— 缓存变换与质量、数字接触对缓存、感知休眠的宽相查询、防御性 getter 与完整的 LuaLS 类型标注。
+- **注重性能** —— 缓存变换、质量与组合接触数据，数字接触缓存、暖启动、感知休眠的宽相查询、惰性分配的 CCD 状态、防御性 getter 与完整的 LuaLS 类型标注。
 
 ## 文件说明
 
@@ -45,6 +47,8 @@ TinyLuaPhysics2D 以单个纯 Lua 文件交付，适合需要紧凑、易于嵌�
 | --- | --- |
 | [`dist/TinyLuaPhysics2D.lua`](dist/TinyLuaPhysics2D.lua) | 标准单文件引擎（UTF-8、LF、无 BOM）。通过 `dofile("dist/TinyLuaPhysics2D.lua")` 加载，或把 `dist/?.lua` 加入 `package.path` 后使用 `require("TinyLuaPhysics2D")`。也可直接作为 `TinyLuaPhysics2D.lua` 放入 NecroDancer/WOS 模组。 |
 | [`dist/TinyLuaPhysics2DMinified.lua`](dist/TinyLuaPhysics2DMinified.lua) | 构建步骤使用 VS Code Lua Minify 插件（`luamin`）生成的压缩版本。 |
+| [`docs/API_ZhCn.md`](docs/API_ZhCn.md) | 0.10.1 完整 API 参考。 |
+| [`docs/BENCHMARKS_ZhCn.md`](docs/BENCHMARKS_ZhCn.md) | 八种运行时的完整基准测试表格。 |
 
 ## 快速开始
 
@@ -52,29 +56,33 @@ TinyLuaPhysics2D 以单个纯 Lua 文件交付，适合需要紧凑、易于嵌�
 local TLP2D = dofile("dist/TinyLuaPhysics2D.lua")
 local World = TLP2D.World
 
-local world = World.create()
+local world = World.create({ gridSize = 2 })     -- 2 单位网格单元
 World.setGravity(world, 0, -9.8)                 -- 重力加速度，单位/秒^2
-World.setSolverIterations(world, 8)              -- 速度求解迭代次数（推荐 8-12）
-World.setBoundary(world, -100, -100, 100, 100)   -- 可选：世界边界
+World.setVelocityIterations(world, 8)            -- 速度求解迭代次数（推荐 8-12）
 
+-- 带一个矩形碰撞体的静态地面刚体。
 local floor = World.createStaticBody(world)
-World.setBodyShapeRectangle(world, floor, 200, 2) -- 参数为完整宽高
-World.setBodyMaterial(world, floor, "Steel")
-World.setBodyPosition(world, floor, 0, -10)       -- 地面上表面位于 y = -9
+local floorCollider = World.createCollider(world)
+World.setColliderShapeRectangle(world, floorCollider, 40, 2)
+World.setColliderMaterial(world, floorCollider, "Steel")
+World.setColliderBody(world, floorCollider, floor)
+World.setBodyPosition(world, floor, 0, -1)       -- 地面上表面在 y = 0
 
-local ball = World.createDynamicBody(world)
-World.setBodyShapeCircle(world, ball, 1)
-World.setBodyMaterial(world, ball, "Rubber")
-World.setBodyPosition(world, ball, 0, 5)
+-- 带一个矩形碰撞体的动态箱体刚体。
+local box = World.createDynamicBody(world)
+local boxCollider = World.createCollider(world)
+World.setColliderShapeRectangle(world, boxCollider, 2, 2)
+World.setColliderMaterial(world, boxCollider, "Wood")
+World.setColliderBody(world, boxCollider, box)
+World.setBodyPosition(world, box, 0, 5)
 
-local dt = 1 / 60
 for _ = 1, 600 do
-	World.tick(world, dt) -- 固定步长累加器；返回实际执行的步数
+	World.tick(world, 1 / 60) -- 固定步长累加器；返回执行的步数
 end
 
-local x, y = World.getBodyPosition(world, ball)
-local vx, vy = World.getBodyVelocity(world, ball)
-print(TLP2D.version, x, y, vx, vy)
+local x, y = World.getBodyPosition(world, box)
+local vx, vy = World.getBodyVelocity(world, box)
+print(TLP2D.version, x, y, vx, vy, World.isBodyAwake(world, box))
 
 World.destroy(world)
 ```
@@ -84,24 +92,93 @@ World.destroy(world)
 ```lua
 local TLP2D = dofile("dist/TinyLuaPhysics2D.lua")
 
-local w = TLP2D.WorldObject.new()
+local w = TLP2D.WorldObject.new({ gridSize = 2 })
 w:setGravity(0, -9.8)
 
 local floor = w:newStaticBody()
-floor:setShapeRectangle(40, 2)
-floor:setMaterial("Steel")
+local floorCollider = w:newCollider(floor)
+floorCollider:setShapeRectangle(40, 2)
+floorCollider:setMaterial("Steel")
 floor:setPosition(0, -1)
 
 local box = w:newDynamicBody()
-box:setShapeRectangle(2, 2)
-box:setMaterial("Wood")
+local boxCollider = box:createCollider()
+boxCollider:setShapeRectangle(2, 2)
+boxCollider:setMaterial("Wood")
 box:setPosition(0, 5)
+
+-- 可选：绑定到地面的传感器触发器。
+local sensor = w:newTrigger(floor)
+sensor:setShapeRectangle(6, 1)
+sensor:setLocalPosition(0, 2)
+TLP2D.Event.triggerBegin = function(worldID, triggerBodyID, triggerID, otherBodyID, colliderID)
+	print("trigger", triggerID, "hit body", otherBodyID, "collider", colliderID)
+end
 
 for _ = 1, 600 do
 	w:tick(1 / 60)
 end
-print(box:isAwake(), box:getPosition())
+print(box:isAwake(), box:getMass(), box:getAABB())
 w:delete()
+```
+
+### 层、事件与序列化
+
+```lua
+local TLP2D = dofile("dist/TinyLuaPhysics2D.lua")
+local World, Material, Layer, Event = TLP2D.World, TLP2D.Material, TLP2D.Layer, TLP2D.Event
+
+local world = World.create()
+local ground = Layer.register("Ground")   -- ID 1（位层）
+local player = Layer.register("Player")   -- ID 2（位层）
+local enemy = Layer.register("Enemy")     -- ID 3（位层）
+
+-- 仅当两个碰撞体的掩码互相包含对方层时才可能接触：
+-- 让玩家与地面的掩码互相包含，敌人掩码中不含 Player。
+local function addBox(bodyType, materialName, width, height, layerID, x, y)
+	local factory = bodyType == 1 and World.createStaticBody or World.createDynamicBody
+	local body = factory(world)
+	local collider = World.createCollider(world)
+	World.setColliderShapeRectangle(world, collider, width, height)
+	World.setColliderMaterial(world, collider, materialName)
+	World.setColliderBody(world, collider, body)
+	World.setBodyPosition(world, body, x, y)
+	if layerID then World.setColliderLayer(world, collider, layerID) end
+	return body, collider
+end
+
+-- 地面掩码：Ground + Player（玩家可以站上去）。
+local floorBody, floorCollider = addBox(1, "Steel", 40, 2, nil, 0, -1)
+World.setColliderLayerMask(world, floorCollider, { "Ground", "Player", Ground = true, Player = true })
+local heroBody, heroCollider = addBox(3, "Wood", 2, 2, nil, 0, 5)
+World.setColliderLayerMask(world, heroCollider, { "Player", "Ground", Player = true, Ground = true })
+
+Event.colliderBegin = function(worldID, body1, collider1, body2, collider2)
+	print("collision began", collider1, collider2)
+end
+
+local registry = {
+	materials = Material.serialize(),
+	shapes = TLP2D.Shape.serialize(),
+	layers = Layer.serialize(),
+}
+local flags = TLP2D.Serializer.WorldFlags
+local snapshot = World.serialize(world, flags.World + flags.Bodies + flags.Colliders)
+
+-- 在全新的 Lua 状态中：加载库，先合并注册表，再恢复世界。
+Material.deserialize(registry.materials)
+TLP2D.Shape.deserialize(registry.shapes)
+Layer.deserialize(registry.layers)
+local restored = World.create()
+World.deserialize(restored, snapshot)
+local function countIDs(iter, worldID)
+	local n = 0
+	for _, id in iter(worldID) do n = n + 1 end
+	return n
+end
+print(countIDs(World.iterateBodyIDs, restored), countIDs(World.iterateColliderIDs, restored), TLP2D.version)
+World.destroy(restored)
+World.destroy(world)
 ```
 
 ### 自定义材质
@@ -111,50 +188,57 @@ local TLP2D = dofile("dist/TinyLuaPhysics2D.lua")
 local Material = TLP2D.Material
 
 local clayID = Material.register(
-	"Clay",                           -- 唯一名称（序列化快照也使用该名称）
+	"Clay",                           -- 唯一名称（序列化快照中使用）
 	1.8,                              -- 密度 > 0（单位面积质量）
-	0.05,                             -- 恢复系数，范围 [0, 1]
-	0.6,                              -- 静摩擦系数，范围 [0, 1]
-	0.5,                              -- 动摩擦系数，范围 [0, 1]
-	Material.FrictionCombine.Average, -- 摩擦力组合规则
-	0.2,                              -- 线性阻尼 >= 0
-	0.1                               -- 角阻尼 >= 0
+	0.05,                             -- 恢复系数 [0, 1]
+	0.6,                              -- 静摩擦 [0, 1]
+	0.5,                              -- 动摩擦 [0, 1]
+	Material.FrictionCombine.Average, -- 组合规则
+	0.2,                              -- 线性阻力 >= 0
+	0.1                               -- 角阻力 >= 0
 )
 
 local world = TLP2D.World.create()
-local ball = TLP2D.World.createDynamicBody(world)
--- 可按 ID、名称或材质记录表指定。
-TLP2D.World.setBodyMaterial(world, ball, clayID) -- 或 "Clay"
+local body = TLP2D.World.createDynamicBody(world)
+local collider = TLP2D.World.createCollider(world)
+TLP2D.World.setColliderShapeCircle(world, collider, 1)
+TLP2D.World.setColliderMaterial(world, collider, clayID) -- 或 "Clay"
+TLP2D.World.setColliderBody(world, collider, body)
 TLP2D.World.destroy(world)
 ```
 
-快照按材质名称保存，因此恢复包含自定义材质的世界之前必须先注册对应材质。也可以在创建刚体前调用 `Material.setDefaultMaterial("Clay")` 将其设为默认材质，创建后再用 `World.setBodyMaterial(world, body, "Clay")` 指定。完整材质说明和内置材质属性见 [API 参考](docs/API_ZhCn.md)。
+恢复引用了自定义材质的世界快照前，必须先注册或通过 `Material.deserialize` 合并这些材质，因为世界快照按材质名保存。世界快照不内嵌 Material、Shape、Layer 注册表。
 
 ## 核心概念
 
-- **坐标与单位**：世界单位可自定义（米、像素、瓦片等，保持统一即可）；重力是世界加速度；旋转使用弧度；正旋转遵循标准数学约定（+X 朝 +Y 方向）。圆形保存半径；矩形保存以刚体原点为中心的完整 `width` 和 `height`；多边形保存刚体局部空间中的凸顶点，并会归一化为逆时针顺序。
-- **刚体类型**：Static 与 Kinematic 视为无限质量。Kinematic 按给定速度/角速度运动，不受重力、阻尼或碰撞响应影响。Dynamic 受重力、阻尼、碰撞冲量、边界约束与休眠影响。新建刚体默认没有碰撞形状，需要自行设置。
-- **时间步进**：`World.tick(worldID, dt)` 累加经过时间并按完整固定步执行（默认 1/60 秒、每次最多 8 步），超出上限的整步积压会被丢弃；`World.step(worldID, dt)` 绕过累加器直接推进，适合确定性测试或自建循环。`subSteps` 将一次推进拆成多个物理步；`iterations` 控制缓存接触上的求解器迭代次数。
-- **形状与材质**：通过 `World.setBodyShapeCircle/Rectangle/Polygon` 和 `World.setBodyMaterial` 设置；请保存创建刚体时返回的 ID。修改形状或材质会自动刷新质量、AABB 与接触。新刚体复制当前默认材质；`Material.reset(true)` 会清空内置材质并让新建刚体没有材质（ID 0）。没有材质的 Dynamic 有形状刚体在查询质量、推进世界或序列化时会以明确错误失败，直到用 `World.setBodyMaterial` 分配已注册材质。
-- **宽相**：`World.create({gridSize=..., maximumCells=...})` 可在创建世界时配置空间哈希；之后可用 `World.setGridSize` / `World.setSpatialHashMapMaximumCells` 修改。`World.setBroadphase(worldID, 'hybrid' | 'hash' | 'tree')` 可切换宽相后端，不会移动刚体或唤醒休眠刚体。
-- **休眠**：通过活跃接触相连的动态刚体组成岛屿。低运动岛屿持续超过时间阈值后会整体休眠，不再消耗求解与宽相开销；setter、移动刚体碰撞或运动学刚体都会唤醒它们。默认启用休眠。
-- **序列化**：`World.serialize(worldID)` / `World.deserialize(worldID, buffer)` 保存并恢复刚体、形状数据、状态与材质名称；反序列化会保留目标世界的设置（重力、时间步、求解器、休眠、边界、宽相模式、网格大小与最大单元数）。
+- **坐标与单位**：世界单位任意（米、像素、瓦片——保持一致即可）；重力为加速度；旋转单位为弧度，正方向把 +X 转向 +Y。圆形保存半径；矩形保存完整 `width`、`height`；多边形保存凸顶点并规范化为逆时针。
+- **刚体、碰撞体与触发器**：刚体工厂（`createStaticBody`/`createKinematicBody`/`createDynamicBody`）在 `(0, 0)` 创建无形状刚体。碰撞体/触发器另行创建、设置形状，再用 `setColliderBody`/`setTriggerBody` 绑定（可带局部偏移与旋转）。Static 与 Kinematic 为无限质量；Kinematic 按给定速度运动，无重力/阻力/碰撞响应。Dynamic 受重力、阻力、碰撞冲量、边界约束与休眠影响。同一刚体上的碰撞体不自碰撞。
+- **材质、层与质量**：每个有形状的 Dynamic 碰撞体都需要已注册材质（用于质量/惯量与接触属性）。新有形状碰撞体复制 `Collider.DefaultMaterial`（初始为 Wood，`Material.reset(true)` 后为 0）。层掩码过滤碰撞体-碰撞体及触发器-碰撞体重叠；掩码为整数位掩码或来自 `Layer` 的命名混合表。
+- **事件**：`TLP2D.Event` 保存六个全局回调。碰撞体事件使用规范顺序 `colliderID1 < colliderID2`；触发器事件先给触发器所属刚体与 ID。持久检测在重叠开始时触发一次 begin，持续每物理子步 stay，分离时触发一次 end。回调在每个物理子步后运行，可安全修改世界。
+- **时间步进**：`World.tick(worldID, dt)` 累加真实时间并执行完整固定步（默认 1/60 秒，每次最多 8 步），丢弃过多整步积压。`World.step(worldID, dt)` 直接推进，适合确定性测试或自定义循环。`subSteps` 把一次推进分成多个物理步；`velocityIterations` 控制对缓存接触的求解迭代。`World.setFixedStep(worldID, nil)` 禁用累加器。
+- **求解器**：速度迭代默认 8（堆叠推荐 8–12）。位置修正（4 次迭代、比例 0.8、slop 0.005）处理残余重叠。`restitutionThreshold`（默认 0.5）只作用于接近速度超过阈值的新建/重新激活接触。CCD 逐刚体开启（`setBodyCCD(worldID, bodyID, true)`），覆盖其全部碰撞体，适用于 Dynamic/Kinematic 运动体。
+- **宽相**：`hybrid`（默认）把 Static 刚体的碰撞体放入 `SpatialHashMap`，Dynamic/Kinematic 刚体的碰撞体放入 `DynAABBTree`；`setBroadphase` 可切换到 `'hash'` 或 `'tree'`，不改变位姿/接触/休眠。`World.create({gridSize=..., maximumCells=...})` 及 setter API 配置空间哈希。
+- **休眠**：通过活跃接触相连的 Dynamic 刚体组成岛。低运动岛在配置时长后休眠并停止消耗求解器/宽相资源；setter、运动中的 Kinematic 刚体及与运动刚体的碰撞会唤醒它们。休眠默认开启；`isBodyAwake`/`wakeBody`/`sleepBody` 与 `get/setSleepSettings` 提供控制。
+- **序列化**：`World.serialize(worldID, flags?)` / `World.deserialize(worldID, buffer, flags?)` 保存/恢复选中的区段（`WorldFlags`：World、Bodies、Colliders、Triggers），完整校验并原子恢复。省略区段保留目标实体/设置；恢复后的世界会重置缓存接触/事件状态并保留恢复的休眠状态。注册表使用 `Material/Shape/Layer.serialize()` 与 `.deserialize(buffer)`（校验合并并检测冲突）。
 
 ## 文档
 
 | 简体中文 | English |
 | --- | --- |
-| [简中自述.md](README_ZhCn.md) | [README](README.md) |
+| [简体中文](README_ZhCn.md) | [README](README.md) |
 | [API 参考](docs/API_ZhCn.md) | [API Reference](docs/API.md) |
 | [基准测试结果](docs/BENCHMARKS_ZhCn.md) | [Benchmark Results](docs/BENCHMARKS.md) |
 | [更新日志](docs/CHANGELOG_ZhCn.md) | [Changelog](docs/CHANGELOG.md) |
+| [编码风格](docs/CODING_STYLE.md) | [Coding Style](docs/CODING_STYLE.md) |
+| [物理游乐场](love-playground/README_ZhCn.md) | [Physics Playground](love-playground/README.md) |
 
 ## 兼容性与验证
 
 - 支持 Lua 5.1、5.2、5.3、5.4、5.5、LuaJIT 2.0/2.1、Luau 以及严格的 WOS/NecroDancer 模组沙箱；环境检测自动完成且在受限沙箱中安全。
-- 通过 **3150 项测试**，覆盖 18 种运行时配置（标准版与压缩版分别运行在 Lua 5.1–5.5、LuaJIT 2.0/2.1、通过 `luau-web` WASM 运行时测试的 Luau 和严格 WOS 沙箱上），并对两个构建产物执行字节码审计，确保零全局写入、全局读取全部位于沙箱白名单内。
+- 通过 **4320 项测试**，覆盖 **23 个测试文件** 与 **18 种运行时配置**（标准版与压缩版分别运行在上述全部九种运行时上，包括通过 `luau-web` WASM 运行时测试的 Luau 和严格 WOS 沙箱），并对两个构建产物执行字节码审计，确保零全局写入、全局读取全部位于沙箱白名单内。
 - 标准版包含完整的 LuaLS 类型标注（sumneko.lua 3.19.4 在 Hint 级别检查下无任何诊断）。
-- 注重性能：缓存变换与质量、数字接触对缓存、热启动持久流形、感知休眠的宽相查询、防御性 getter 与安全终结器。
+- 基准测试覆盖八种运行时上的堆叠稳定性/吞吐、群体、宽相模式、序列化、CCD、事件与层掩码；见 [BENCHMARKS_ZhCn.md](docs/BENCHMARKS_ZhCn.md)。
+- 注重性能：缓存变换、质量与组合接触数据，数字接触缓存，暖启动持久流形，感知休眠的宽相查询，惰性分配的 CCD 状态，防御性 getter 与安全终结器。
 
 ## 维护
 

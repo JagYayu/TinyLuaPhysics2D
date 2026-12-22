@@ -6,6 +6,79 @@ TinyLuaPhysics2D 的重要版本记录。本库是单个纯 Lua 文件，无外�
 
 维护说明：TinyLuaPhysics 最初由 JagYayu 创建并维护（v0.3）。自 v0.4.0 起，TinyLuaPhysics2D 由 JagYayu 主导并维护，AI 协助完成实现、测试、文档与基准测试工作。
 
+## 0.10.1
+
+### 变更
+
+- **内部模块展平与辅助函数复用。** 嵌套的 `physicsInternal.*` 辅助表（`serializer`、`bodyCore`、`ccd`、`event` 等）展平为单层私有函数，`worldState` 重命名为 `worldInternal` 以明确私有性，并移除重复的薄封装，改用现有的 `shapeCloneVertices` / `cloneShapeData` / `utils` 辅助函数。此次清理不改变公开 API。
+- **显式定义 OO 方法。** 移除运行时方法绑定生成器（`bindWorldMethods`、`bindObjectMethods`、`bindMappedMethods`）；`WorldObject`、`BodyObject`、`ColliderObject` 与 `TriggerObject` 的每个方法现在都是带 LuaDoc 注解的显式函数。移除 `WorldObject:createCollider` / `createTrigger`，改用 `WorldObject:newCollider` / `newTrigger`（`BodyObject` 仍保留 `createCollider` / `createTrigger`）。
+- **标准版分发文件格式化。** `dist/TinyLuaPhysics2D.lua` 现由 StyLua 格式化（配置见 `stylua.toml`；压缩版基于格式化后的标准版生成）。
+- **Physics Playground 移至 `love-playground/`。** 纳入版本控制的 LOVE 11.5 游乐场不再内置引擎副本：`love-playground/engine.lua` 相对项目路径加载 `../dist/TinyLuaPhysics2D.lua` 或 `../dist/TinyLuaPhysics2DMinified.lua`（可选 `engine/<name>.lua` 回退），英文与中文 README 说明启动与游玩方法。
+- 编码风格指南补充 0.10.1 规则（内部结构展平、显式 OO 方法、辅助函数复用、StyLua 构建、代码规则检查）；更新 API/参考文档与 README。
+
+### 修复
+
+- 触发器事件层过滤不再在注册混合字符串层之前缓存纯整数掩码交集函数；新增回归测试覆盖整数掩码与混合掩码之间的切换。
+
+## 0.10.0
+
+### 新增
+
+- **连续碰撞检测（CCD）。** 逐刚体 `World.getBodyCCD` / `World.setBodyCCD`（默认 `false`，作用于 Dynamic 与 Kinematic，覆盖其全部已绑定有形状碰撞体）。运动扫掠使用扫掠 AABB 剪枝、带圆/SAT 距离函数的精确保守推进、旋转弧长子扫掠（每次子扫掠 0.5 弧度，每阶段最多 128 次）和层掩码过滤。涉及 Dynamic 的碰撞对停在小 skin 重叠处交由离散求解器处理；Kinematic 对 Static 停在正间隙。关闭 CCD 的路径只多一次标志检查，不分配扫掠状态。
+- **CCD 测试与基准。** `test_ccd.lua` 覆盖高速圆/多边形撞薄静态墙、旋转 Kinematic 长杆、Kinematic 运动体、多碰撞体刚体、层掩码、Dynamic–Dynamic 与运动目标碰撞、带弹性的 CCD 接触，以及启用 CCD 的堆叠保持稳定并进入休眠。基准套件新增 CCD 扫掠、事件与层掩码数据，并在八种运行时上生成 [BENCHMARKS_ZhCn.md](BENCHMARKS_ZhCn.md)。
+
+### 变更
+
+- 版本 0.10.0；针对碰撞体/触发器架构、事件回调、层掩码、部分世界快照、注册表合并和 CCD 全面重写 API 参考；更新 README 与更新日志。
+- LuaRocks rockspec 更名为 `tinyluaphysics2d-0.10.0-1.rockspec`（源码标签 `v0.10.0`）。
+
+## 0.9.0
+
+### 新增
+
+- **带标志的部分世界快照。** `TLP2D.Serializer.WorldFlags = { World = 1, Bodies = 2, Colliders = 4, Triggers = 8 }`；`World.serialize(worldID, flags?)` 只编码选中区段，`World.deserialize(worldID, buffer, flags?)` 原子恢复选中区段。省略 `flags` 时序列化使用全部区段、反序列化使用快照自身标志；请求快照中不存在的区段会抛错。省略的 World 设置与省略的实体区段保留目标世界内容；保留的碰撞体/触发器会针对恢复后的刚体重新校验。快照版本 2 包含 `flags`、最大 ID、世界设置、CCD、休眠状态与层掩码。
+- **注册表序列化与合并。** `Material.serialize`/`Material.deserialize`、`Shape.serialize`/`Shape.deserialize`、`Layer.serialize`/`Layer.deserialize` 生成版本化字面量快照，并在合并时校验冲突/属性。已有条目必须完全一致（或 ID/名称一致）；新条目保留快照 ID/属性；失败保持原子性。仅当当前没有默认材质时才采用快照默认材质。注册表不内嵌世界快照，恢复世界前需先加载/合并。
+- **交互式 Physics Playground（开发工具，不随 `dist/` 发布）。** LÖVE 11.5 编辑器，支持标准版/压缩版引擎切换、刚体/碰撞体/触发器检查器、实时模拟、层掩码、事件计数、注册表/存档读档、调试叠加层及脚本化 smoke/selftest。两个构建均通过：smoke 45 项、selftest 723 项检查。
+- **序列化与注册表测试套件**（`test_serialize_v07.lua`、`test_registry_v07.lua`）覆盖全部 16 种标志组合、篡改/原子失败、部分计数器/实体、休眠与混合掩码往返、注册表冲突及默认值规则。
+
+### 变更
+
+- 恢复的 Dynamic 刚体保留快照的 awake/sleepTime 状态；Static/Kinematic 恢复为唤醒。恢复的世界清除缓存接触与事件配对状态，并将碰撞体缓存重新指向恢复后的世界。
+
+## 0.8.0
+
+### 新增
+
+- **碰撞与触发事件。** `TLP2D.Event` 提供六个默认空操作的全局回调：`colliderBegin`、`collider`、`colliderEnd`、`triggerBegin`、`trigger`、`triggerEnd`。碰撞体事件按规范顺序 `colliderID1 < colliderID2` 传入 `(worldID, bodyID1, colliderID1, bodyID2, colliderID2)`；触发事件传入 `(worldID, triggerBodyID, triggerID, otherBodyID, colliderID)`。检测是持久的（开始一次、每子步 stay、结束一次）、感知层、包含休眠刚体、忽略触发器-触发器与同刚体对，并在每个物理子步结束后分发。
+- **安全回调分发。** 排队事件在调用前针对存活实体与记录的刚体绑定重新校验；回调可销毁实体/世界、清空刚体或反序列化。`World.clearBodies` 与 `World.deserialize` 静默重置事件配对状态；回调抛出的错误传播到 `step`/`tick` 调用方。
+- **触发器测试套件与 OO 集成**（`test_event.lua`）：规范顺序、触发几何/层过滤、休眠刚体检测、子步节奏、回调修改安全性、重置/反序列化行为与包装转发。
+
+## 0.7.0
+
+本版本围绕独立刚体、碰撞体和触发器重构实体模型，并移除旧的刚体形状/材质 API。
+
+### 新增
+
+- **碰撞体与触发器成为一等实体。** 刚体只保存位姿/运动/CCD，并拥有碰撞体/触发器列表。碰撞体带有局部偏移/旋转、形状、材质、层掩码和序列化标志；触发器除材质与物理响应外与之对应。各类实体 ID 单调递增且相互独立。刚体工厂只接收 `worldID`；刚体在 `(0, 0)` 以无形状状态创建。新增 API：`createCollider`、`containsCollider`、`destroyCollider`、`setColliderBody`、局部位置/旋转、形状 setter、材质、层/掩码、序列化标志及对应触发器 API。销毁刚体级联销毁其碰撞体/触发器；同刚体碰撞体/触发器不配对。
+- **逐碰撞体质量、惯量、阻力与组合材质属性。** Dynamic 质量累加各碰撞体密度 × 面积；惯量按刚体原点针对全部碰撞体计算；没有有形状碰撞体的刚体质量为零。`getBodyAABB` 返回附属有形状碰撞体的联合 AABB。Static/Kinematic 保持无限质量；Dynamic 刚体阻力来自其碰撞体材质组合。
+- **命名层与混合掩码。** `TLP2D.Layer` 提供 `register`、`getCount`、`getNames`、`contains`、`getMask`、`reset`、`serialize`、`deserialize`。层 1–32 映射到整数位；层 33+ 使用命名混合表。纯整数掩码使用快速整数重叠测试；使用混合掩码后整个过滤切换到较慢但完整的路径。掩码设置原子校验/克隆；`getColliderLayer`/`getTriggerLayer` 动态将掩码匹配回已注册层。位运算支持 `bit32`（Luau）、`bit`（LuaJIT/Lua 5.2）和纯 Lua 回退。
+- **刚体 CCD 标志管线与序列化**（`getBodyCCD`/`setBodyCCD`、快照、OO），为 0.10.0 的求解器扫掠做准备。
+- **新增测试套件** 覆盖碰撞体生命周期/质量、触发器行为、层、OO 包装与版本 2 序列化；旧回归套件通过仅开发用的兼容层适配。
+
+### 变更
+
+- `TLP2D.Collider.DefaultMaterial` 取代 `TLP2D.Body.DefaultMaterial`；新有形状碰撞体复制当前默认材质。`Material.reset(true)` 清除内置材质并令材质 ID 为 0；没有已注册材质的有形状 Dynamic 碰撞体在质量查询、步进与序列化时抛错。
+- Serializer 仅公开 `type` 与 `WorldFlags`；世界编码/解码通过 `World.serialize`/`deserialize` 间接完成。世界快照版本 2 按材质名保存刚体、碰撞体、触发器、设置、CCD 与休眠状态。
+- World 与 OO 包装公开逐实体数量/迭代器和 `World.setBodySerializable`/碰撞体/触发器开关；OO 包装管理其拥有的刚体/碰撞体/触发器并清理失效子包装。
+
+### 移除
+
+- 移除旧 `TLP2D.Body` 形状/材质/默认形状 API 与 `TLP2D.Body.DefaultMaterial`；旧 `World.setBodyShape*`、`getBodyShape*`、`setBodyMaterial`、`getBodyMaterial`、`getBodyData`、`getBodyRadius`、`getBodyVertices`、`getBodyShapeRadiusOrVertices`、`World.getIterations`/`setIterations` 以及旧 `getSolverIterations`/`setSolverIterations` 别名（使用 `getVelocityIterations`/`setVelocityIterations` 与碰撞体 API）。
+
+### 修复
+
+- Serializer 环境判断改为比较字面量环境名（`"LuaJIT"`、`"LuaJIT-WOS"`），正确选择 `LJBuffer`。
+- 碰撞体/触发器 OO 包装对已删除实体安全返回，并在创建实体前校验跨世界 body 参数。
 ## 0.6.1
 
 ### 修复

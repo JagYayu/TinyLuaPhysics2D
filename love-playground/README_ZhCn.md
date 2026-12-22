@@ -1,0 +1,111 @@
+# TinyLuaPhysics2D 物理游乐场（Physics Playground）
+
+一个自包含的 [LOVE 11.5](https://love2d.org/) 桌面小程序，用来直观体验和调试
+TinyLuaPhysics2D：查看与编辑实体、拖动刚体、调节求解器与固定步长、切换睡眠/CCD/宽相模式、
+观察接触与触发器事件，并把快照保存/加载到本地槽位。
+
+游乐场**不内置引擎副本**。启动时 `engine.lua` 会以包含 `main.lua` 的目录为基准，
+读取仓库里的 `../dist/TinyLuaPhysics2D.lua`（standard 构建）或
+`../dist/TinyLuaPhysics2DMinified.lua`（minified 构建）。重新执行
+`python .tools/dev/tools/build.py` 后，重启游乐场或点击工具栏里的构建切换按钮即可加载最新版本。
+
+## 环境要求
+
+- LOVE 11.5（桌面版，32/64 位均可；更早的 11.x 一般也能运行，但只在 11.5 上验证）。
+- 保持仓库目录结构：`love-playground/` 与 `dist/` 同级。
+
+## 启动方式
+
+在仓库根目录运行：
+
+```sh
+love love-playground
+```
+
+Windows 默认安装路径示例：
+
+```powershell
+& "C:\Program Files\LOVE\love.exe" love-playground
+```
+
+也可以进入本目录后运行 `love .`，引擎加载器会自动找到上级的 `../dist/`。
+如果把本目录单独打包/分发，可把自包含的引擎放到
+`love-playground/engine/standard.lua`（或 `minified.lua`）作为回退。
+
+窗口顶栏会显示引擎版本与当前构建；点击 **Build: standard/minified** 会用另一份
+分发文件重新载入当前场景，便于比较性能和行为。
+
+## 界面说明
+
+- **顶栏**：运行/暂停、单步、重置场景、移动/旋转工具、时间倍率、构建切换、适配视图。
+- **左侧面板**：内置场景预设（`Stack`、`Pyramid`、`Pile`、`Bounce`、
+  `Sensors`、`CCD`）、新建按钮，以及刚体/碰撞体/触发器列表。
+- **视口**：实时场景与叠加显示（网格、AABB、接触点/法线、特征 ID、触发器、睡眠标记、
+  CCD 扫掠、速度箭头）。在 Move 或 Rotate 工具下可直接拖拽对象。
+- **右侧面板**：四个标签页：
+  - **Inspector（检查器）**：编辑选中刚体/碰撞体/触发器的类型、位姿、速度、CCD 与可序列化
+    标记、睡眠状态、形状、材质、层或混合层掩码、局部变换。
+  - **World（世界）**：求解器与时间步调参（重力、速度/位置迭代、子步、位置修正、穿透容差、
+    恢复系数阈值、固定步长、睡眠阈值、边界、宽相模式、网格大小、哈希单元上限、全部唤醒/睡眠）。
+  - **Debug（调试）**：叠加开关、性能数据（FPS、每步物理耗时、实体数/接触数/唤醒数）、
+    事件计数器与重置按钮。
+  - **Save（保存）**：选择 `WorldFlags` 分区，将世界及材质/形状/层注册表保存到三个本地
+    槽位或从中加载，并显示 LOVE 的存档目录。
+
+### 操作方式
+
+| 输入 | 功能 |
+| --- | --- |
+| 鼠标左键 | 选择/拖动碰撞体或触发器 |
+| 鼠标右键/中键拖动 | 平移视角 |
+| 滚轮 | 缩放 |
+| `Space` | 运行/暂停模拟 |
+| `S` | 单步物理更新 |
+| `R` | 重新载入当前预设 |
+| `Delete` / `Backspace` | 删除选中对象 |
+| `M` / `E`（或 `T`） | 移动 / 旋转工具 |
+| `F` | 聚焦显示全部刚体 |
+| `G` | 切换网格叠加 |
+| `Escape` | 取消选择 |
+| 拖动/旋转时按住 `Shift` | 吸附网格 / 15 度步进 |
+
+预设分别演示：堆叠稳定性与睡眠（Stack/Pyramid/Pile）、恢复系数（Bounce）、触发器
+begin/stay/end 与运动学重叠（Sensors）、高速物体穿过薄墙时的 CCD 扫掠（CCD）。
+
+## 文件说明
+
+| 文件 | 作用 |
+| --- | --- |
+| `main.lua`、`conf.lua` | LOVE 入口、窗口配置、命令行参数（`--smoke`、`--selftest`、`--engine=standard|minified`） |
+| `engine.lua` | 从 `../dist/` 定位并加载引擎（失败时回退 `engine/<build>.lua`） |
+| `playground.lua` | 应用状态、预设、编辑操作与存档槽位 |
+| `panels.lua`、`layout.lua`、`ui.lua` | 面板、布局与即时模式控件 |
+| `render.lua` | 场景绘制、拾取辅助与调试叠加 |
+| `smoke.lua`、`selftest.lua` | 无头冒烟测试与界面自测驱动 |
+
+## 自动检查
+
+在仓库根目录执行（以 Windows 为例）：
+
+```powershell
+& ".tools\love\lovec.exe" love-playground --smoke --engine=standard
+& ".tools\love\lovec.exe" love-playground --smoke --engine=minified
+& ".tools\love\lovec.exe" love-playground --selftest --engine=standard
+& ".tools\love\lovec.exe" love-playground --selftest --engine=minified
+```
+
+如果运行环境禁止 LOVE 写入默认存档目录（例如受限 CI），请在运行 Save 页自测前把
+`APPDATA` 指向可写目录，例如：
+`$env:APPDATA = "$PWD\.tools\love_appdata"`。
+
+## 常见问题
+
+- **提示无法加载 TinyLuaPhysics2D 引擎**：错误信息会列出所有尝试过的路径。请从仓库根目录启动，
+  或保持 `love-playground/` 与 `dist/` 同级；若单独分发本目录，可把构建产物放到
+  `love-playground/engine/standard.lua` / `minified.lua`。
+- **提示无法设置写入目录（Could not set write directory）**：LOVE 无法写入存档目录。
+  请改用可写的存档位置，或在当前会话把 `APPDATA` 指向本地可写目录。
+- **界面显示的版本过旧**：执行 `python .tools/dev/tools/build.py` 重新构建；游乐场每
+  次启动或切换构建时都会从 `dist/` 重新读取。
+- **界面提示引擎错误**：完整堆栈同时写入 LOVE 存档目录下的 `crash.log`（源码目录运行时
+  也会写到 `main.lua` 旁边）。

@@ -6,10 +6,10 @@
 
 **A lightweight, zero-dependency 2D rigid-body physics engine written in pure Lua.**
 
-[![Version](https://img.shields.io/badge/version-0.6.1-2563eb.svg)](docs/CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.10.1-2563eb.svg)](docs/CHANGELOG.md)
 [![Lua](https://img.shields.io/badge/Lua-5.1%20%7C%205.2%20%7C%205.3%20%7C%205.4%20%7C%205.5%20%7C%20LuaJIT%20%7C%20Luau-2d79c7.svg)](#compatibility-and-verification)
 [![License](https://img.shields.io/badge/license-WTFPL-16a34a.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-3150%20passing-22c55e.svg)](#compatibility-and-verification)
+[![Tests](https://img.shields.io/badge/tests-4320%20passing-22c55e.svg)](#compatibility-and-verification)
 
 **English** · [简体中文](README_ZhCn.md)
 
@@ -17,34 +17,38 @@
 
 ---
 
-TinyLuaPhysics2D ships as a single pure-Lua file and is designed for games and simulations that need a compact, embeddable physics core — including the sandboxed Lua environment of Crypt of the NecroDancer (WOS) mods, and runs on LuaJIT, Lua 5.1–5.5 and Luau. Current version: **0.6.1**, released under the [WTFPL](LICENSE).
+TinyLuaPhysics2D ships as a single pure-Lua file and is designed for games and simulations that need a compact, embeddable physics core — including the sandboxed Lua environment of Crypt of the NecroDancer (WOS) mods — and runs on LuaJIT, Lua 5.1–5.5 and Luau. Current version: **0.10.1**, released under the [WTFPL](LICENSE).
 
 ## Features
 
-**Simulation**
-- **Rigid bodies** — Static, Kinematic and Dynamic bodies with mass and rotational inertia derived from shape and density.
-- **Shapes** — Circle, rectangle and convex-polygon shapes, plus named predefined polygons.
-- **Materials** — eight built-in materials and custom materials with density, restitution, static/dynamic friction, a friction-combine rule and linear/angular drag. `Material.reset(true)` starts with an empty registry for applications that only want their own materials; a Dynamic shaped body without a material raises an explicit error when mass is queried, simulated or serialized.
-- **Broadphase** — worlds combine a dynamic `DynAABBTree` and a `SpatialHashMap` in the default `'hybrid'` mode (static bodies in the hash, dynamic/kinematic bodies in the tree), with selectable `'hash'` and `'tree'` modes. Spatial-hash grid size and maximum cells are configurable per instance/world or through the public `SpatialHashMap.DefaultGridSize` / `DefaultMaximumCells` defaults.
+**Simulation model**
+- **Bodies, colliders and triggers** — Static, Kinematic and Dynamic bodies hold pose/motion/CCD and own any number of colliders and triggers. A **collider** has its own body-local pose, shape, material and layer mask; a **trigger** is a detect-only volume with its own shape and layer mask. Shapes: circle, rectangle and convex polygon (named predefined polygons supported).
+- **Materials** — eight built-in materials and custom materials with density, restitution, static/dynamic friction, a friction-combine rule and linear/angular drag. `Material.reset(true)` starts with an empty registry; a Dynamic shaped collider without a material raises an explicit error when mass is queried, stepped or serialized.
+- **Layers** — named layer registry with up to 32 integer bit layers plus named-only layers (hybrid masks). Integer-only masks use a fast integer filtering path; hybrid masks fall back automatically. Colliders and triggers have independent masks.
+- **Events** — global `TLP2D.Event` callbacks (`colliderBegin`, `collider`, `colliderEnd`, `triggerBegin`, `trigger`, `triggerEnd`) with persistent begin/stay/end detection, canonical collider ordering, per-substep dispatch and safe callback-driven world mutation.
+- **Broadphase** — worlds combine `DynAABBTree` and `SpatialHashMap` in the default `'hybrid'` mode (static bodies in the hash, dynamic/kinematic bodies in the tree), with selectable `'hash'` and `'tree'` modes. Grid size and maximum cells are configurable per world and through the public `SpatialHashMap.DefaultGridSize` / `DefaultMaximumCells` defaults.
+- **Continuous collision detection (CCD)** — per-body toggle (`getBodyCCD`/`setBodyCCD`, Dynamic and Kinematic) using swept-AABB pruning, exact conservative advancement / time of impact, rotational arc sub-sweeps and layer-aware queries. Applies to all colliders of the body; default off.
 
 **Stability & performance**
-- **Collision detection** — AABB, circle-circle, circle-convex-polygon and SAT convex-polygon tests with strict overlap semantics and stable reference/incident-face clipping.
-- **Stable solver** — persistent contact manifolds with feature IDs, warm starting, configurable sequential-impulse iterations, restitution threshold (fresh impacts bounce; sustained resting contacts are inelastic), friction, slop/fraction position correction and sub-steps.
-- **Time stepping** — fixed-timestep accumulator in `World.tick` with a configurable catch-up cap, plus deterministic direct stepping with `World.step`, world gravity and boundary constraints.
-- **Sleeping** — island-based sleeping and wake propagation; sleeping bodies skip broadphase and solver work until woken.
+- **Collision detection** — AABB, circle-circle, circle-polygon and SAT convex-polygon tests with strict overlap semantics, polygon/edge clipping and persistent feature IDs.
+- **Stable solver** — persistent contact manifolds with warm starting, configurable sequential-impulse velocity iterations (8 default, 8–12 recommended for stacks), restitution threshold (fresh impacts bounce; sustained resting contacts are inelastic), static/dynamic friction, penetration slop and configurable position-correction iterations/fraction.
+- **Time stepping** — fixed-timestep accumulator in `World.tick` with a configurable catch-up cap, deterministic direct stepping with `World.step`, configurable sub-steps, world gravity and frictionless world boundary constraints.
+- **Sleeping** — island-based sleeping and wake propagation through active contacts, motion thresholds and configurable timing; sleeping bodies skip integration, broadphase queries and solving. Moving kinematic bodies wake dynamics they touch.
 
 **Integration**
-- **Serialization** — safe deterministic text format (never executes code) and an `LJBuffer` backend on LuaJIT 2.1 / WOS; materials are saved by name and snapshots are fully validated before replacing a world.
-- **Two APIs** — functional `TLP2D.World` / `TLP2D.Body` style calls and optional `WorldObject` / `BodyObject` wrappers with safe finalizers.
-- **Sandbox-safe** — automatic environment detection, no global writes and only sandbox-whitelisted global reads on Lua 5.1–5.5, LuaJIT 2.0/2.1, Luau and the default WOS mod sandbox.
-- **Performance-oriented** — cached transforms and masses, numeric contact-pair caches, sleep-aware broadphase queries, defensive getters and full LuaLS type annotations.
+- **Serialization** — versioned snapshots with section flags (`WorldFlags`: world settings, bodies, colliders, triggers), included silently for sleeping/awake state, CCD, layer masks and serializable toggles. Safe deterministic text backend (never executes code) and an `LJBuffer` backend on LuaJIT 2.1 / WOS. Material, Shape and Layer registries each have validated, conflict-checked `serialize`/`deserialize` merge APIs.
+- **Two APIs** — functional `TLP2D.World` calls and OO wrappers `WorldObject`, `BodyObject`, `ColliderObject`, `TriggerObject` with safe finalizers where supported.
+- **Sandbox-safe** — automatic environment detection, zero global writes and only sandbox-whitelisted global reads on Lua 5.1–5.5, LuaJIT 2.0/2.1, Luau and the default WOS mod sandbox.
+- **Performance-oriented** — cached transforms, masses and combined contact data, numeric contact caches, warm starting, sleep-aware broadphase queries, lazily allocated CCD state, defensive getters and full LuaLS type annotations.
 
 ## Files
 
 | Path | Description |
 | --- | --- |
-| [`dist/TinyLuaPhysics2D.lua`](dist/TinyLuaPhysics2D.lua) | Standard single-file library (UTF-8, LF, no BOM). Load with `dofile("dist/TinyLuaPhysics2D.lua")`, or add `dist/?.lua` to `package.path` and use `require("TinyLuaPhysics2D")`. Also works as a drop-in `TinyLuaPhysics2D.lua` in NecroDancer/WOS mods. |
+| [`dist/TinyLuaPhysics2D.lua`](dist/TinyLuaPhysics2D.lua) | Standard single-file library (UTF-8, LF, no BOM). Load with `dofile("dist/TinyLuaPhysics2D.lua")`, or add `dist/?.lua` to `package.path` and use `require("TinyLuaPhysics2D")`. Works as a drop-in `TinyLuaPhysics2D.lua` in NecroDancer/WOS mods. |
 | [`dist/TinyLuaPhysics2DMinified.lua`](dist/TinyLuaPhysics2DMinified.lua) | Minified build generated by the build step with the VS Code Lua Minify extension (`luamin`). |
+| [`docs/API.md`](docs/API.md) | Complete API reference for 0.10.1. |
+| [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) | Full benchmark tables across eight runtimes. |
 
 ## Quick start
 
@@ -52,29 +56,33 @@ TinyLuaPhysics2D ships as a single pure-Lua file and is designed for games and s
 local TLP2D = dofile("dist/TinyLuaPhysics2D.lua")
 local World = TLP2D.World
 
-local world = World.create()
+local world = World.create({ gridSize = 2 })     -- wide default-grid world, 2-unit hash cells
 World.setGravity(world, 0, -9.8)                 -- gravity in units/s^2
-World.setSolverIterations(world, 8)              -- solver iterations (8-12 recommended)
-World.setBoundary(world, -100, -100, 100, 100)   -- optional invisible boundary
+World.setVelocityIterations(world, 8)            -- velocity solver iterations (8-12 recommended)
 
+-- A static floor body with one rectangle collider.
 local floor = World.createStaticBody(world)
-World.setBodyShapeRectangle(world, floor, 200, 2) -- width and height
-World.setBodyMaterial(world, floor, "Steel")
-World.setBodyPosition(world, floor, 0, -10)       -- floor top at y = -9
+local floorCollider = World.createCollider(world)
+World.setColliderShapeRectangle(world, floorCollider, 40, 2)
+World.setColliderMaterial(world, floorCollider, "Steel")
+World.setColliderBody(world, floorCollider, floor)
+World.setBodyPosition(world, floor, 0, -1)       -- floor top at y = 0
 
-local ball = World.createDynamicBody(world)
-World.setBodyShapeCircle(world, ball, 1)
-World.setBodyMaterial(world, ball, "Rubber")
-World.setBodyPosition(world, ball, 0, 5)
+-- A dynamic box body with one rectangle collider.
+local box = World.createDynamicBody(world)
+local boxCollider = World.createCollider(world)
+World.setColliderShapeRectangle(world, boxCollider, 2, 2)
+World.setColliderMaterial(world, boxCollider, "Wood")
+World.setColliderBody(world, boxCollider, box)
+World.setBodyPosition(world, box, 0, 5)
 
-local dt = 1 / 60
 for _ = 1, 600 do
-	World.tick(world, dt) -- fixed-step accumulator; returns the number of steps executed
+	World.tick(world, 1 / 60) -- fixed-step accumulator; returns steps executed
 end
 
-local x, y = World.getBodyPosition(world, ball)
-local vx, vy = World.getBodyVelocity(world, ball)
-print(TLP2D.version, x, y, vx, vy)
+local x, y = World.getBodyPosition(world, box)
+local vx, vy = World.getBodyVelocity(world, box)
+print(TLP2D.version, x, y, vx, vy, World.isBodyAwake(world, box))
 
 World.destroy(world)
 ```
@@ -84,24 +92,92 @@ World.destroy(world)
 ```lua
 local TLP2D = dofile("dist/TinyLuaPhysics2D.lua")
 
-local w = TLP2D.WorldObject.new()
+local w = TLP2D.WorldObject.new({ gridSize = 2 })
 w:setGravity(0, -9.8)
 
 local floor = w:newStaticBody()
-floor:setShapeRectangle(40, 2)
-floor:setMaterial("Steel")
+local floorCollider = w:newCollider(floor)
+floorCollider:setShapeRectangle(40, 2)
+floorCollider:setMaterial("Steel")
 floor:setPosition(0, -1)
 
 local box = w:newDynamicBody()
-box:setShapeRectangle(2, 2)
-box:setMaterial("Wood")
+local boxCollider = box:createCollider()
+boxCollider:setShapeRectangle(2, 2)
+boxCollider:setMaterial("Wood")
 box:setPosition(0, 5)
+
+-- Optional sensor trigger attached to the floor.
+local sensor = w:newTrigger(floor)
+sensor:setShapeRectangle(6, 1)
+sensor:setLocalPosition(0, 2)
+TLP2D.Event.triggerBegin = function(worldID, triggerBodyID, triggerID, otherBodyID, colliderID)
+	print("trigger", triggerID, "hit body", otherBodyID, "collider", colliderID)
+end
 
 for _ = 1, 600 do
 	w:tick(1 / 60)
 end
-print(box:isAwake(), box:getPosition())
+print(box:isAwake(), box:getMass(), box:getAABB())
 w:delete()
+```
+
+### Layers, events and serialization
+
+```lua
+local TLP2D = dofile("dist/TinyLuaPhysics2D.lua")
+local World, Material, Layer, Event = TLP2D.World, TLP2D.Material, TLP2D.Layer, TLP2D.Event
+
+local world = World.create()
+local ground = Layer.register("Ground")   -- ID 1 (bit layer)
+local player = Layer.register("Player")   -- ID 2 (bit layer)
+local enemy = Layer.register("Enemy")     -- ID 3 (bit layer)
+
+-- Only colliders whose masks overlap collide: give the player and ground masks
+-- that contain each other's layer, and leave the enemy without Player.
+local function addBox(bodyType, materialName, width, height, layerID, x, y)
+	local factory = bodyType == 1 and World.createStaticBody or World.createDynamicBody
+	local body = factory(world)
+	local collider = World.createCollider(world)
+	World.setColliderShapeRectangle(world, collider, width, height)
+	World.setColliderMaterial(world, collider, materialName)
+	World.setColliderBody(world, collider, body)
+	World.setBodyPosition(world, body, x, y)
+	if layerID then World.setColliderLayer(world, collider, layerID) end
+	return body, collider
+end
+
+-- Ground mask: Ground + Player (so players can stand on it).
+local floorBody, floorCollider = addBox(1, "Steel", 40, 2, nil, 0, -1)
+World.setColliderLayerMask(world, floorCollider, { "Ground", "Player", Ground = true, Player = true })
+local heroBody, heroCollider = addBox(3, "Wood", 2, 2, nil, 0, 5)
+World.setColliderLayerMask(world, heroCollider, { "Player", "Ground", Player = true, Ground = true })
+
+Event.colliderBegin = function(worldID, body1, collider1, body2, collider2)
+	print("collision began", collider1, collider2)
+end
+
+local registry = {
+	materials = Material.serialize(),
+	shapes = TLP2D.Shape.serialize(),
+	layers = Layer.serialize(),
+}
+local snapshot = World.serialize(world, TLP2D.Serializer.WorldFlags.World + TLP2D.Serializer.WorldFlags.Bodies + TLP2D.Serializer.WorldFlags.Colliders)
+
+-- In a fresh Lua state: load the library, merge the registries, then restore.
+Material.deserialize(registry.materials)
+TLP2D.Shape.deserialize(registry.shapes)
+Layer.deserialize(registry.layers)
+local restored = World.create()
+World.deserialize(restored, snapshot)
+local function countIDs(iter, worldID)
+	local n = 0
+	for _, id in iter(worldID) do n = n + 1 end
+	return n
+end
+print(countIDs(World.iterateBodyIDs, restored), countIDs(World.iterateColliderIDs, restored), TLP2D.version)
+World.destroy(restored)
+World.destroy(world)
 ```
 
 ### Custom material
@@ -111,7 +187,7 @@ local TLP2D = dofile("dist/TinyLuaPhysics2D.lua")
 local Material = TLP2D.Material
 
 local clayID = Material.register(
-	"Clay",                           -- unique name (also used in serialized snapshots)
+	"Clay",                           -- unique name (used in serialized snapshots)
 	1.8,                              -- density > 0 (mass per unit area)
 	0.05,                             -- restitution in [0, 1]
 	0.6,                              -- static friction in [0, 1]
@@ -122,39 +198,46 @@ local clayID = Material.register(
 )
 
 local world = TLP2D.World.create()
-local ball = TLP2D.World.createDynamicBody(world)
--- Assign by ID, name or material record.
-TLP2D.World.setBodyMaterial(world, ball, clayID) -- or "Clay"
+local body = TLP2D.World.createDynamicBody(world)
+local collider = TLP2D.World.createCollider(world)
+TLP2D.World.setColliderShapeCircle(world, collider, 1)
+TLP2D.World.setColliderMaterial(world, collider, clayID) -- or "Clay"
+TLP2D.World.setColliderBody(world, collider, body)
 TLP2D.World.destroy(world)
 ```
 
-Custom materials must be registered before restoring a snapshot that references them, because snapshots store material names. You can also call `Material.setDefaultMaterial("Clay")` before creating bodies, or `World.setBodyMaterial(world, body, "Clay")` after creation. See the [API reference](docs/API.md) for the full material guide and built-in material properties.
+Custom materials must be registered (or merged with `Material.deserialize`) before restoring a snapshot that references them, because world snapshots store material names. World snapshots never embed the Material, Shape or Layer registries.
 
 ## Core concepts
 
-- **Coordinates and units**: world units are arbitrary (metres, pixels, tiles — just stay consistent); gravity is a world acceleration; rotations are in radians; positive rotation follows the standard math convention (+X towards +Y). Circles store a radius; rectangles store full `width` and `height` centred on the body origin; polygons store convex local-space vertices and are normalized to counter-clockwise order.
-- **Bodies**: Static and Kinematic bodies behave as infinite mass. Kinematic bodies move by their prescribed velocity without gravity, drag or collision response. Dynamic bodies receive gravity, drag, collision impulses, boundary constraints and sleeping. New bodies have no shape until one is assigned.
-- **Time stepping**: `World.tick(worldID, dt)` accumulates elapsed time and runs whole fixed steps (default 1/60 s, at most 8 per call), dropping excessive backlog. `World.step(worldID, dt)` advances directly for deterministic tests or your own loop. `subSteps` splits one advance into multiple physics steps; `iterations` controls solver iterations against cached contacts.
-- **Shapes and materials**: use `World.setBodyShapeCircle/Rectangle/Polygon` and `World.setBodyMaterial` on a body, and keep the IDs returned by creation calls. Shape and material changes automatically refresh mass, AABB and contacts. New bodies copy the current default material; `Material.reset(true)` clears built-ins and leaves new bodies without a material (ID 0). Dynamic shaped bodies without a material raise explicit errors when mass is queried, stepped/ticked, or serialized until assigned a registered material with `World.setBodyMaterial`.
-- **Broadphase**: `World.create({gridSize=..., maximumCells=...})` configures a world's spatial hash at creation; `World.setGridSize` / `World.setSpatialHashMapMaximumCells` change it later. `World.setBroadphase(worldID, 'hybrid' | 'hash' | 'tree')` selects the broadphase backend without moving bodies or waking sleeping ones.
-- **Sleeping**: dynamic bodies connected by active contacts form islands. Low-motion islands sleep after the configured time threshold and stop consuming solver/broadphase work; setters, collisions with moving bodies and kinematic motion wake them. Sleep is enabled by default.
-- **Serialization**: `World.serialize(worldID)` / `World.deserialize(worldID, buffer)` save and restore bodies, shapes, state and material names; world settings (gravity, timestep, solver, sleep, boundary, broadphase mode, grid size and maximum cells) are preserved by deserialization.
+- **Coordinates and units**: world units are arbitrary (metres, pixels, tiles — stay consistent); gravity is an acceleration; rotations are radians, positive rotation +X toward +Y. Circles store radius; rectangles store full `width` and `height`; polygons store convex vertices and are normalized to counter-clockwise order.
+- **Bodies, colliders and triggers**: body factories (`createStaticBody`/`createKinematicBody`/`createDynamicBody`) create a body at `(0, 0)` with no shape. Create colliders/triggers separately, give them shapes and attach them with `setColliderBody`/`setTriggerBody` (local offset/rotation allowed). Static and Kinematic bodies have infinite mass; Kinematic moves by its prescribed velocity without gravity/drag/collision response. Dynamic bodies receive gravity, drag, collision impulses, boundary constraints and sleeping. Colliders on the same body do not self-collide.
+- **Materials, layers and mass**: each shaped Dynamic collider needs a registered material (for mass/inertia and contact properties). New shaped colliders copy `Collider.DefaultMaterial` (Wood initially; 0 after `Material.reset(true)`). Layer masks filter collider-collider and trigger-collider overlap; masks are integer bitmasks or hybrid name tables from `Layer`.
+- **Events**: `TLP2D.Event` holds six global callbacks. Collider events use canonical `colliderID1 < colliderID2`; trigger events put the trigger's body and ID first. Persistent detection fires begin once, stay each substep while overlapping, end once on separation. Callbacks run after each physics substep and may mutate the world safely.
+- **Time stepping**: `World.tick(worldID, dt)` accumulates elapsed time and runs whole fixed steps (default 1/60 s, at most 8 per call), dropping excessive whole-step backlog. `World.step(worldID, dt)` advances directly for deterministic tests or your own loop. `subSteps` splits one advance into multiple physics steps; `velocityIterations` controls solver iterations against cached contacts. `World.setFixedStep(worldID, nil)` disables the accumulator.
+- **Solver**: velocity iterations default 8 (8–12 recommended for stacks). Position correction (4 iterations, 0.8 fraction, slop 0.005) resolves residual overlap. `restitutionThreshold` (0.5 default) applies only to new/re-activated contacts approaching faster than the threshold. CCD is opt-in per body (`setBodyCCD(worldID, bodyID, true)`), covers all its colliders and works for Dynamic/Kinematic movers.
+- **Broadphase**: `hybrid` (default) places static-body colliders in the `SpatialHashMap` and dynamic/kinematic-body colliders in the `DynAABBTree`; `setBroadphase` switches to `'hash'` or `'tree'` without changing poses/contacts/sleep. `World.create({gridSize=..., maximumCells=...})` and the setter APIs configure the spatial hash.
+- **Sleeping**: dynamic bodies connected by active contacts form islands. Low-motion islands sleep after the configured time threshold and stop consuming solver/broadphase work; setters, moving kinematic bodies and collisions with moving bodies wake them. Sleep is enabled by default; `isBodyAwake`/`wakeBody`/`sleepBody` and `get/setSleepSettings` control it.
+- **Serialization**: `World.serialize(worldID, flags?)` / `World.deserialize(worldID, buffer, flags?)` save and restore the selected sections (`WorldFlags`: World, Bodies, Colliders, Triggers) with full validation and atomic restore. Omitted sections keep target entities/settings; restored worlds reset cached contacts/event state and preserve restored sleeping state. Registries use `Material/Shape/Layer.serialize()` and `.deserialize(buffer)` (validated merges with conflict detection).
 
 ## Documentation
 
 | English | 中文 |
 | --- | --- |
-| [README](README.md) | [简中自述.md](README_ZhCn.md) |
+| [README](README.md) | [简体中文](README_ZhCn.md) |
 | [API Reference](docs/API.md) | [API 参考](docs/API_ZhCn.md) |
 | [Benchmark Results](docs/BENCHMARKS.md) | [基准测试结果](docs/BENCHMARKS_ZhCn.md) |
 | [Changelog](docs/CHANGELOG.md) | [更新日志](docs/CHANGELOG_ZhCn.md) |
+| [Coding Style](docs/CODING_STYLE.md) | [编码风格](docs/CODING_STYLE.md) |
+| [Physics Playground](love-playground/README.md) | [物理游乐场](love-playground/README_ZhCn.md) |
 
 ## Compatibility and verification
 
 - Lua 5.1, 5.2, 5.3, 5.4, 5.5, LuaJIT 2.0/2.1, Luau and the strict WOS/NecroDancer mod sandbox; environment detection is automatic and safe in restricted sandboxes.
-- Verified by **3150 tests** across 18 runtime configurations (both the standard and minified builds on Lua 5.1–5.5, LuaJIT 2.0/2.1, Luau via the `luau-web` WASM runtime and a strict WOS sandbox), plus a bytecode audit of both builds enforcing zero global writes and only sandbox-whitelisted global reads.
+- Verified by **4320 tests** across **23 test files** and **18 runtime configurations** (standard and minified builds on all nine runtimes listed above, including Luau via the `luau-web` WASM runtime and the strict WOS sandbox), plus a bytecode audit of both builds enforcing zero global writes and only sandbox-whitelisted global reads.
 - Full LuaLS annotations on the standard build (sumneko.lua 3.19.4 reports no diagnostics at Hint level).
-- Written for performance: cached transforms and masses, numeric contact-pair caches, warm-started persistent manifolds, sleep-aware broadphase queries, defensive getters and safe finalizers.
+- Benchmarks cover stack stability/throughput, crowds, broadphase modes, serialization, CCD, events and layer masks on eight runtimes; see [BENCHMARKS.md](docs/BENCHMARKS.md).
+- Written for performance: cached transforms, masses and combined contact data, numeric contact caches, warm-started persistent manifolds, sleep-aware broadphase queries, lazily allocated CCD state, defensive getters and safe finalizers.
 
 ## Maintenance
 

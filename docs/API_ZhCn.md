@@ -1,542 +1,485 @@
 # TinyLuaPhysics2D API 参考
 
-版本：**0.6.1**  
-[English](API.md) | **简体中文** · [README](../README_ZhCn.md)
+[English](API.md) | **简体中文** · [README](../README_ZhCn.md) · [基准测试](BENCHMARKS_ZhCn.md) · [更新日志](CHANGELOG_ZhCn.md)
 
-本文档完整介绍 TinyLuaPhysics2D 的所有公开模块、字段与函数，包括可选的面向对象封装层。引擎以单个表加载：
-
-```lua
-local TLP2D = dofile("dist/TinyLuaPhysics2D.lua")
--- 或把 dist/?.lua 加入 package.path 后使用：local TLP2D = require("TinyLuaPhysics2D")
--- 压缩版：local TLP2D = dofile("dist/TinyLuaPhysics2DMinified.lua")
-```
-
-两种方式都会返回 `TLP2D` 模块表。所有功能都可通过函数式 API（`TLP2D.World`、`TLP2D.Material` 等）使用；`TLP2D.WorldObject` / `TLP2D.BodyObject` 只是其上的可选封装。标准版与压缩版均支持 Lua 5.1–5.5、LuaJIT 2.0/2.1、WOS 模组沙箱和 Luau。
+本参考对应 TinyLuaPhysics2D **0.10.1**。本库是单文件纯 Lua 实现，无外部依赖。所有公开模块都挂在 `require` 返回的表上（直接加载文件时即全局 `TLP2D`）。
 
 ## 1. 约定与类型
 
 ### 坐标、单位与形状
 
-- 世界坐标是二维数值 `(x, y)`。单位可自由选择，只要全局保持一致即可（例如米或瓦片）。
-- 旋转与角速度使用弧度、弧度每秒。正旋转遵循标准数学约定：局部 +X 方向转向 +Y（当 +Y 朝上时表现为逆时针）。
-- 重力是世界加速度，单位为 单位/秒²；引擎不预设方向，常用 `World.setGravity(0, -9.8)`。
-- 圆形保存正数 `radius`。矩形保存以刚体原点为中心的完整 `width` 与 `height`（不是半宽/半高）。多边形保存刚体局部空间中的凸顶点；输入绕序会被归一化为逆时针。
-- 顶点和点使用两元素数组 `{x, y}`，通过 `v[1]`、`v[2]` 读取。碰撞辅助函数接收的多边形顶点必须是**世界空间**顶点（例如 `World.getBodyVertices` 的返回值）；`World.setBodyShapePolygon` 接收的是**刚体局部空间**顶点。
-- 刚体局部原点 `(0, 0)` 是位置、旋转和转动惯量的参考点。多边形转动惯量围绕刚体原点 `(0, 0)` 计算。
-- 动态刚体质量 = `密度 × 面积`；Static 与 Kinematic 视为无限质量（质量/逆质量、转动惯量/逆转动惯量返回 0）。
+- 世界坐标为二维 `(x, y)`。单位任意，只要保持一致（例如米或瓦片）。
+- 旋转与角速度使用弧度、弧度/秒。正方向把局部 +X 转向 +Y（+Y 朝上时为逆时针）。
+- 重力为加速度，单位/秒²。引擎不假定方向；常用 `World.setGravity(worldID, 0, -9.8)`。
+- 圆形保存正 `radius`。矩形保存完整 `width` 与 `height`，以碰撞体/触发器原点为中心（不是半宽高）。多边形保存凸顶点；输入绕序会规范化为逆时针。
+- 顶点与点为两元素数组 `{x, y}`（`v[1]`、`v[2]`）。`Collision` 辅助函数接收**世界空间**顶点；`setColliderShapePolygon` / `setTriggerShapePolygon` 接收**碰撞体/触发器局部**顶点，随后由碰撞体/触发器位姿及其所属刚体位姿变换到世界空间。
+- 碰撞体/触发器拥有独立位姿：`世界位姿 = 刚体位姿 + rotate(局部偏移, 刚体旋转)`，再加自身 `localRotation`。圆形忽略旋转。局部变换默认为 `(0, 0, 0)`。
+- Dynamic 质量 = `密度 × 面积`；Static/Kinematic 质量为无穷大（质量/逆质量与转动惯量/逆惯量均返回 `0, 0`）。转动惯量按刚体原点计算。
+- **刚体**保存位姿、运动状态、CCD 标志以及附属的**碰撞体**和**触发器**列表。刚体本身没有形状和材质。只有已绑定且有形状的碰撞体参与碰撞；触发器只产生事件，不影响运动。
+- 碰撞对中至少一方必须是 Dynamic。通过碰撞体接触相连的刚体组成同一个休眠岛。同一刚体上的碰撞体互不碰撞，也不与同一刚体上的触发器触发事件。
 
 ### 公开类型
 
 | 类型 | 定义 / 含义 |
 |---|---|
-| `TLP2D.WorldID` | 标识存活世界的正整数；0 表示无效/已删除的 OO 包装器。 |
-| `TLP2D.BodyID` | 世界内刚体的正整数单调 ID；0 表示无效/已删除的 OO 包装器。 |
-| `TLP2D.MaterialID` | `Material.register` 返回的正整数 ID。 |
-| `TLP2D.MaterialName` | 唯一的材质注册名称（区分大小写）。 |
-| `TLP2D.MaterialData` | 材质记录：`id, name, density, restitution, staticFriction, dynamicFriction, frictionCombine, linearDrag, angularDrag`。 |
-| `TLP2D.MaterialRef` | 所有可作为材质引用的形式：`MaterialID | MaterialName | MaterialData`。 |
-| `TLP2D.Vertex` | 点/顶点数组 `{x, y}`。 |
-| `TLP2D.AABB` | 四元数组 `{minX, minY, maxX, maxY}`。 |
-| `TLP2D.ShapeData` | 圆形半径（数字）、矩形 `{width, height}`、多边形 `TLP2D.Vertex[]`，或无形状时为 0。 |
-| `TLP2D.BodyType` | 刚体类型枚举：`Static = 1`、`Kinematic = 2`、`Dynamic = 3`。 |
-| `TLP2D.BodyShape` | 形状类型枚举：`None = 0`、`Circle = 1`、`Rectangle = 2`、`Polygon = 3`。 |
-| `TLP2D.FrictionCombineMode` | 摩擦力组合规则枚举：`Average = 1`、`Minimum = 2`、`Maximum = 3`、`Multiply = 4`。 |
-| `TLP2D.ContactPoint` | 调试接触点：`x, y, depth, featureID, normalImpulse, tangentImpulse`。 |
-| `TLP2D.ContactSnapshot` | 调试接触：`bodyID1, bodyID2, normalX, normalY, depth, pointCount, solve, points`。 |
-| `TLP2D.PointContact` | `{count, list}`，每个列表项为 `{x, y}`；`count` 为 0 或 1。 |
-| `TLP2D.PolygonContact` | `{count, list}`，每个点为 `{x, y, featureID, depth}`。 |
-| `TLP2D.DynAABBTreeElement` | AABB 树元素记录：`elementID, customData, placed, minX, minY, maxX, maxY`。 |
-| `TLP2D.SpatialHashMapElement` | 空间哈希元素记录：`elementID, customData, minX, minY, maxX, maxY`。 |
-| `TLP2D.SerializerModule` | 序列化模块表，带字段 `type`。 |
+| `TLP2D.WorldID` | 存活世界的正整数 ID；0 表示已删除 OO 包装 |
+| `TLP2D.BodyID` | 世界内单调递增的正整数刚体 ID；0 表示已删除包装 |
+| `TLP2D.ColliderID` | 世界内单调递增的正整数碰撞体 ID，与刚体 ID 独立 |
+| `TLP2D.TriggerID` | 世界内单调递增的正整数触发器 ID，与刚体/碰撞体 ID 独立 |
+| `TLP2D.MaterialID` | `Material.register` 返回的正整数 ID |
+| `TLP2D.MaterialName` | 唯一、区分大小写的材质名 |
+| `TLP2D.MaterialData` | `id, name, density, restitution, staticFriction, dynamicFriction, frictionCombine, linearDrag, angularDrag` |
+| `TLP2D.MaterialRef` | 材质函数接受的 `MaterialID | MaterialName | MaterialData` |
+| `TLP2D.Vertex` | 点/顶点数组 `{x, y}` |
+| `TLP2D.ShapeType` | `TLP2D.Shape.Type`：`None = 0`、`Circle = 1`、`Rectangle = 2`、`Polygon = 3` |
+| `TLP2D.ShapeData` | 圆半径（number）、矩形 `{width, height}`、多边形 `Vertex[]`，或表示无形状的 `0` |
+| `TLP2D.BodyType` | `TLP2D.Body.Type`：`Static = 1`、`Kinematic = 2`、`Dynamic = 3` |
+| `TLP2D.FrictionCombineMode` | `TLP2D.Material.FrictionCombine`：`Average = 1`、`Minimum = 2`、`Maximum = 3`、`Multiply = 4` |
+| `TLP2D.LayerMask` | 整数位掩码（位 0–31），或命名层（ID 33+）混合表 `{ [0] = bits, "LayerName", LayerName = true, ... }` |
+| `TLP2D.ContactPoint` | 调试接触点：`x, y, depth, featureID, normalImpulse, tangentImpulse` |
+| `TLP2D.ContactSnapshot` | 调试接触：`colliderID1, colliderID2, bodyID1, bodyID2, normalX, normalY, depth, pointCount, solve, points` |
+| `TLP2D.PointContact` | `{count, list}`，每项 `{x, y}`，`count` 为 0 或 1 |
+| `TLP2D.PolygonContact` | `{count, list}`，每项 `{x, y, featureID, depth}` |
 
 ### 校验与所有权
 
-- 数值 setter 会校验参数为有限数字，并执行文档中说明的范围检查（例如 `> 0` 或 `[0, 1]`）。非法输入会抛出错误，且之前的状态保持不变。
-- 操作世界/刚体/材质的函数在 ID 或引用不存在时会报错；`World.exists`、`World.hasBody`、`Material.contains` 提供不会抛错的检查方式。
-- getter 返回数字或表/顶点列表的独立副本；修改返回数据不会影响引擎状态。
-- 正常创建与 `World.clearBodies` 期间，同一世界内刚体 ID 单调递增，已销毁的 ID 永不复用。`World.deserialize` 在替换世界刚体时会恢复快照中的 `latestBodyID`（以及刚体 ID）。
-- 被销毁/清空的刚体会使其 OO 包装器失效；调用这些包装器的其他 `BodyObject` 方法会通过底层 World API 报错。
+- 数值 setter 校验有限数值及文档化范围（`> 0`、`[0, 1]` 等）。无效输入抛错且不改变状态。
+- 对不存在世界/刚体/碰撞体/触发器/材质调用函数会抛错。不抛错的检查：`World.exists`、`World.hasBody`、`World.containsCollider`、`World.containsTrigger`、`Material.contains`、`Layer.contains`、OO `:exists()`。
+- getter 返回数值或表/顶点/掩码的独立副本，修改返回值不会改变引擎状态。
+- 同一世界内 ID 单调递增。`clearBodies` 清空实体但不重置最大 ID 计数器；恢复快照会恢复快照的 ID 与计数器。
+- 被销毁/清空的实体会使相关 OO 包装失效，其方法经由函数式 API 抛错。
 
 ## 2. TLP2D 顶层字段
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
-| `TLP2D.version` | string | 库语义化版本，当前为 `"0.6.1"`。 |
-| `TLP2D.Object` | boolean | 当前运行时是否提供面向对象 API（`WorldObject` / `BodyObject`）。 |
-| `TLP2D.Vector` | table | 标量向量数学辅助函数（第 3 节）。 |
-| `TLP2D.Utils` | table | 数组复制与序列化工具（第 4 节）。 |
-| `TLP2D.DynAABBTree` | table | 动态 AABB 树宽相容器（第 5 节）。 |
-| `TLP2D.SpatialHashMap` | table | 均匀网格空间哈希及世界使用的公开默认设置（第 6 节）。 |
-| `TLP2D.Collision` | table | 底层重叠、相交与接触辅助函数（第 7 节）。 |
-| `TLP2D.Material` | table | 材质注册表与属性访问函数（第 8 节）。 |
-| `TLP2D.Shape` | table | 形状类型枚举与预定义多边形注册表（第 9 节）。 |
-| `TLP2D.Body` | table | 刚体类型枚举与当前默认材质字段（第 10 节）。 |
-| `TLP2D.Serializer` | table | 快照编码/解码函数（第 11 节）。 |
-| `TLP2D.World` | table | 世界创建、刚体、求解器/时间步/休眠设置、步进与序列化（第 12 节）。 |
-| `TLP2D.WorldObject`、`TLP2D.BodyObject` | tables | 可选 OO 包装器（第 13 节）；当 `TLP2D.Object` 为 true 时存在。 |
+| `TLP2D.version` | string | 语义版本号，当前 `"0.10.1"` |
+| `TLP2D.Object` | boolean | OO API 是否可用（所有支持的运行时均为 true） |
+| `TLP2D.Vector` | table | 标量向量数学（第 3 节） |
+| `TLP2D.Utils` | table | 数组/复制/编码工具（第 4 节） |
+| `TLP2D.DynAABBTree` | table | 动态 AABB 树宽相容器（第 5 节） |
+| `TLP2D.SpatialHashMap` | table | 均匀网格空间哈希（第 6 节） |
+| `TLP2D.Collision` | table | 底层重叠/相交/接触辅助函数（第 7 节） |
+| `TLP2D.Material` | table | 材质注册表（第 8 节） |
+| `TLP2D.Shape` | table | 形状枚举与预定义多边形注册表（第 9 节） |
+| `TLP2D.Layer` | table | 碰撞/触发层注册表（第 10 节） |
+| `TLP2D.Body` | table | `Body.Type` 枚举（第 11 节） |
+| `TLP2D.Collider` | table | `Collider.DefaultMaterial`（第 11 节） |
+| `TLP2D.Trigger` | table | 触发器类型标记表（第 11 节） |
+| `TLP2D.Event` | table | 六个全局碰撞/触发回调（第 12 节） |
+| `TLP2D.Serializer` | table | `Serializer.type` 与 `Serializer.WorldFlags`（第 13 节） |
+| `TLP2D.World` | table | 世界、实体、求解器设置、步进与序列化（第 14 节） |
+| `TLP2D.WorldObject`, `BodyObject`, `ColliderObject`, `TriggerObject` | table | OO 包装（第 15 节） |
 
 ## 3. TLP2D.Vector
 
-所有函数都是纯标量辅助函数，不分配表。向量以独立的 `x, y` 数字传入。
+纯标量辅助函数，不分配表；向量以独立 `x, y` 数值传入。
 
 | 函数 | 返回 | 说明 |
 |---|---|---|
-| `Vector.cross(x1, y1, x2, y2)` | number | 二维叉积的 z 分量 `x1 * y2 - y1 * x2`。 |
-| `Vector.distance(x1, y1, x2, y2)` | number | 两点欧氏距离。 |
-| `Vector.dot(x1, y1, x2, y2)` | number | 点积 `x1 * x2 + y1 * y2`。 |
-| `Vector.magnitude(x, y)` | number | 欧氏长度 `sqrt(x² + y²)`。 |
-| `Vector.normalize(x, y)` | `nx, ny` | 单位向量。零向量或非有限输入返回 `TLP2D.Vector.normalizeFallback`（默认 `{1, 0}`）。对很大/很小的模长会先缩放，避免溢出/下溢。 |
-| `Vector.squareDistance(x1, y1, x2, y2)` | number | 平方距离（避免开方）。 |
-| `Vector.squareMagnitude(x, y)` | number | 平方长度。 |
-| `Vector.findClosestPointToSegment(x, y, x1, y1, x2, y2)` | `px, py, distSq` | 线段 `(x1,y1)-(x2,y2)` 上离 `(x,y)` 最近的点及其平方距离。零长度线段返回其端点。 |
+| `Vector.cross(x1, y1, x2, y2)` | number | 二维叉积 z 分量 `x1 * y2 - y1 * x2` |
+| `Vector.distance(x1, y1, x2, y2)` | number | 欧氏距离 |
+| `Vector.dot(x1, y1, x2, y2)` | number | 点积 |
+| `Vector.magnitude(x, y)` | number | 欧氏长度 |
+| `Vector.normalize(x, y)` | `nx, ny` | 单位向量；零/非有限输入返回 `Vector.normalizeFallback`（默认 `{1, 0}`），缩放以避免上溢/下溢 |
+| `Vector.squareDistance(x1, y1, x2, y2)` | number | 距离平方 |
+| `Vector.squareMagnitude(x, y)` | number | 长度平方 |
+| `Vector.findClosestPointToSegment(x, y, x1, y1, x2, y2)` | `px, py, distSq` | 线段上最近点及距离平方；零长线段返回端点 |
 
-`TLP2D.Vector.normalizeFallback` 是两数字表 `{ x, y }`（默认 `{1, 0}`），供 `normalize` 在零/非有限向量时返回；需要时可赋予新表来修改回退值。
+`TLP2D.Vector.normalizeFallback` 是退化向量使用的 `{x, y}` 表；可赋新表替换。
 
 ## 4. TLP2D.Utils
 
 | 函数 | 返回 | 说明 |
 |---|---|---|
-| `Utils.clamp(min, value, max)` | number | 将 `value` 限制在闭区间 `[min, max]`。 |
-| `Utils.copyArray(list, depth?)` | table | 复制 `list` 的数组部分。`depth` 默认 0（仅外层数组）并向下取整；深度 N 表示最多递归复制 N 层嵌套表。会保留共享引用，且能在不无限递归的情况下复制循环表。 |
-| `Utils.listFastRemoveFirst(list, value)` | integer? | 以 O(n) 方式删除第一个 `== value` 的元素：把末尾元素移入该位置（不保持顺序）。返回被删除的索引，不存在则返回 `nil`。 |
-| `Utils.serializeNumberArray(array)` | string | 使用安全编解码器把由有限数字组成的嵌套数组序列化为确定性 Lua 字面量字符串（永不执行代码）。稀疏数组、非数字项和非有限数字会报错。 |
-| `Utils.deserializeNumberArray(arrayBuffer)` | table | 解析并校验 `serializeNumberArray` 产生的文本，返回独立的嵌套数组。 |
-| `Utils.emptyFunction()` | — | 供只读代理使用的共享空回调。 |
-| `Utils.emptyTable` | table | 共享空表；对其写入新键会被静默忽略（空迭代器使用）。 |
+| `Utils.clamp(min, value, max)` | number | 将 `value` 限制到闭区间 `[min, max]` |
+| `Utils.copyArray(list, depth?)` | table | 复制数组部分；depth 默认 0（仅外层），depth N 递归复制到 N 层；保留共享引用并处理循环引用 |
+| `Utils.listFastRemoveFirst(list, value)` | integer? | O(n) 删除首个 `== value` 的元素，把末尾元素移入空位（不保序）；返回被删除下标或 nil |
+| `Utils.serializeNumberArray(array)` | string | 将有限数值嵌套数组编码为确定性文本字面量（安全编解码，不执行代码）；稀疏/非数值/非有限输入抛错 |
+| `Utils.deserializeNumberArray(buffer)` | table | 解析并校验 `serializeNumberArray` 文本，返回独立数组 |
+| `Utils.emptyFunction()` | — | 共享空回调 |
+| `Utils.emptyTable` | table | 忽略新键的共享空表（空迭代器使用） |
 
 ## 5. TLP2D.DynAABBTree
 
-用于二维 AABB 的动态包围盒层次树。元素通过 `addElement` / `insertElement` 分配的单调整数 ID 标识，ID 永不复用（包括 `clearElements` 之后）。查询列表均为新分配。
+用于二维 AABB 的动态包围盒层次结构。元素 ID 为单调递增整数，永不复用（`clearElements` 之后亦然）。查询结果是新分配列表。
 
 ```lua
 local Tree = TLP2D.DynAABBTree
-local tree = Tree.new()                    -- 冒号方法作用于 tree 实例
+local tree = Tree.new()
 local id = tree:insertElement(-1, -1, 1, 1, { name = "box" })
-local hits = tree:queryAABB(-2, -2, 2, 2)  -- 元素记录数组
+local hits = tree:queryAABB(-2, -2, 2, 2)
 for i = 1, #hits do print(hits[i].elementID, hits[i].customData.name) end
 tree:removeElement(id)
 ```
 
 | 方法 | 返回 | 说明 |
 |---|---|---|
-| `DynAABBTree.new()` | tree | 创建空动态 AABB 树。 |
-| `tree:addElement(customData)` | integer | 分配一个未放入树中的元素 ID 并保存任意调用方数据；树不会修改 `customData`。 |
-| `tree:insertElement(minX, minY, maxX, maxY, customData)` | integer | 分配并放置元素。边界必须有限；min/max 顺序颠倒时会自动归一化。 |
-| `tree:updateElement(elementID, minX?, minY?, maxX?, maxY?)` | boolean | 移动已有元素。四个边界全部传 `nil` 时将其移出层次树但保留 ID。ID 不存在时返回 `false`。 |
-| `tree:removeElement(elementID)` | boolean | 从树中移除元素并释放 ID；仅当元素存在时返回 `true`。 |
-| `tree:containsElement(elementID)` | boolean | ID 当前是否已分配。 |
-| `tree:getElementBounds(elementID)` | `minX?, minY?, maxX?, maxY?` | 已放置元素的边界；不存在或未放置时全部返回 `nil`。 |
-| `tree:getElementCount()` | integer | 已分配元素总数（含未放置元素）。 |
-| `tree:getPlacedCount()` | integer | 已放置元素数量。 |
-| `tree:getHeight()` | integer | 当前层次树高度（边数计，空树为 0）。 |
-| `tree:queryAABB(minX, minY, maxX, maxY)` | `DynAABBTreeElement[]` | 新列表，包含与查询 AABB 重叠（含相切）的已放置元素；顺序不保证。 |
-| `tree:clearElements()` | — | 移除所有元素并重置树节点；元素 ID 从之前的最大值继续递增。 |
-| `tree:clearCaches()` | — | 为 API 对称性保留的空操作；动态树没有延迟缓存。 |
-| `DynAABBTree.query(tree, minX, minY, maxX, maxY)` | `DynAABBTreeElement[]` | `tree:queryAABB(...)` 的静态别名，便于作为回调使用。 |
+| `DynAABBTree.new()` | tree | 新建空树 |
+| `tree:addElement(customData)` | integer | 分配未放置元素 ID，附带任意负载 |
+| `tree:insertElement(minX, minY, maxX, maxY, customData)` | integer | 分配并放置元素；边界须有限，交换的 min/max 会被规范化 |
+| `tree:updateElement(elementID, minX?, minY?, maxX?, maxY?)` | boolean | 移动元素；四个值全为 nil 时移除放置但保留 ID；未知 ID 返回 false；无效边界原子抛错 |
+| `tree:removeElement(elementID)` | boolean | 移除放置并释放 ID |
+| `tree:containsElement(elementID)` | boolean | ID 是否已分配 |
+| `tree:getElementBounds(elementID)` | `minX?, minY?, maxX?, maxY?` | 已放置元素的边界；不存在/未放置返回全 nil |
+| `tree:getElementCount()` | integer | 已分配元素总数（含未放置） |
+| `tree:getPlacedCount()` | integer | 已放置元素数 |
+| `tree:getHeight()` | integer | 树高（边数，空树 0） |
+| `tree:queryAABB(minX, minY, maxX, maxY)` | element[] | 返回与查询 AABB 重叠（含边界接触）的已放置元素新列表，顺序未定义 |
+| `tree:clearElements()` | — | 清空元素/节点，ID 继续单调递增 |
+| `tree:clearCaches()` | — | 为 API 对称性的无操作 |
+| `DynAABBTree.query(tree, minX, minY, maxX, maxY)` | element[] | `tree:queryAABB(...)` 的静态别名 |
 
-元素记录字段：`elementID`、`customData`、`placed`、`minX/minY/maxX/maxY`（未放置时为 `nil`）。
+元素记录字段：`elementID`、`customData`、`placed`、`minX/minY/maxX/maxY`（未放置时为 nil）。世界在默认 `hybrid` 宽相中用本结构保存 Dynamic/Kinematic 碰撞体，在 `tree` 模式中保存全部碰撞体。
 
 ## 6. TLP2D.SpatialHashMap
 
-均匀网格空间哈希。元素的 AABB 覆盖一个或多个网格单元；单元键由向下取整的网格坐标精确生成字符串。元素 ID 单调递增且永不复用（包括 `clearElements` 之后）。单个放置覆盖的单元数超过该实例配置的 `maximumCells`（默认 100000）时会报错。
+均匀网格空间哈希。单元键由向下取整的网格坐标生成精确字符串。元素 ID 单调递增永不复用（含 `clearElements` 后）。单个放置跨越的单元数超过实例 `maximumCells` 时抛错。
 
-公开默认值 `SpatialHashMap.DefaultGridSize = 50` 与 `SpatialHashMap.DefaultMaximumCells = 100000` 可修改：在创建哈希表/世界前修改它们，可以为当前 Lua 状态设置新的默认值。构造参数、`World.create(options)` 与实例 setter 会覆盖默认值而不修改默认值本身；修改默认值不会影响已存在的实例。
-
-```lua
-local HashMap = TLP2D.SpatialHashMap
-local map = HashMap.new(4, 5000)           -- 可选网格大小 / 最大单元数（默认 50 / 100000）
-local id = map:insertElement(0, 0, 3, 3, "crate")
-for _, element in map:iteratePosition(1, 1) do print(element.customData) end
-local found = map:queryAABB(-1, -1, 10, 10) -- 去重后的新列表
-```
+公开默认值 `SpatialHashMap.DefaultGridSize = 50` 与 `SpatialHashMap.DefaultMaximumCells = 100000` 可变：创建哈希/世界前修改它们可设置新默认值。构造参数、`World.create(options)` 与实例 setter 覆盖默认值但不修改公开默认值；修改默认值不影响已有实例。
 
 | 方法 | 返回 | 说明 |
 |---|---|---|
-| `SpatialHashMap.new(gridSize?, maximumCells?)` | map | 创建空哈希表。`gridSize` 是正有限的世界单位单元大小（默认取当前 `SpatialHashMap.DefaultGridSize`，初始为 50）；`maximumCells` 是单个元素允许覆盖的最大单元数，必须为正整数（默认取当前 `SpatialHashMap.DefaultMaximumCells`，初始为 100000）。非法参数会报错且不创建哈希表。 |
-| `map:addElement(customData)` | integer | 分配元素 ID，但不放入任何单元。 |
-| `map:insertElement(minX, minY, maxX, maxY, customData)` | integer | 分配并放置覆盖给定世界空间 AABB 的元素（校验边界并归一化 min/max 顺序）。 |
-| `map:updateElement(elementID, minX?, minY?, maxX?, maxY?)` | boolean | 更新放置。四个边界全为 `nil` 时只移出单元但保留 ID。非法边界会在不改变现有放置的情况下报错。未知 ID 返回 `false`。 |
-| `map:removeElement(elementID)` | boolean | 移除元素并从所有占用的单元中擦除；仅当元素存在时返回 `true`。 |
-| `map:containsElement(elementID)` | boolean | ID 当前是否已分配。 |
-| `map:getElementBounds(elementID)` | `minX?, minY?, maxX?, maxY?` | 已放置元素边界；不存在/未放置时全部返回 `nil`。 |
-| `map:getElementCount()` | integer | 已分配元素总数（含未放置）。 |
-| `map:queryAABB(minX, minY, maxX, maxY)` | `SpatialHashMapElement[]` | 新列表，包含所在单元与查询 AABB 重叠的元素（已去重）。 |
-| `map:iterateGrid(gridX, gridY)` | iterator, list, index | 遍历向下取整后的网格单元内元素的泛型 for 三元组（类似 `ipairs`）。空单元返回空迭代器且不分配。 |
-| `map:iteratePosition(posX, posY)` | iterator, list, index | 同上，但使用世界坐标所在单元。 |
-| `map:getGridSize()` | number | 当前单元大小（世界单位）。 |
-| `map:setGridSize(gridSize)` | — | 修改单元大小并重新分桶所有已放置元素。会先按实例的 `maximumCells` 校验所有元素在新大小下的占用，再原子更新；出错时哈希表保持不变。 |
-| `map:getMaximumCells()` | integer | 当前单个元素允许覆盖的最大单元数。 |
-| `map:setMaximumCells(maximumCells)` | — | 设置单元素单元占用上限（正整数）。会先校验所有已放置元素的占用；若任一元素超过新上限，则报错 `new maximumCells is smaller than an existing element footprint` 且不做任何修改。 |
-| `map:reducePosition(x, y)` | `gridX, gridY` | 整数单元坐标：`floor(x / gridSize)`、`floor(y / gridSize)`。 |
-| `map:unwrapPosition(gridX, gridY)` | `posX, posY` | 单元原点的世界坐标：`gridX * gridSize`、`gridY * gridSize`。 |
-| `map:hashGrid(gridX, gridY)` | string | 无碰撞的精确单元键；网格坐标无需预先取整。 |
-| `map:hashPosition(posX, posY)` | string | 世界坐标所在单元的键。 |
-| `map:clearElements()` | — | 移除所有元素与分桶项；ID 保持单调。 |
-| `map:clearCaches()` | — | 清理内部单元表中残留的空桶。 |
+| `SpatialHashMap.new(gridSize?, maximumCells?)` | map | 新建空哈希；`gridSize` 为正有限数，`maximumCells` 为正整数；默认值取自公开默认字段 |
+| `map:addElement(customData)` | integer | 分配未放置元素 ID |
+| `map:insertElement(minX, minY, maxX, maxY, customData)` | integer | 分配并放置元素（校验并规范化边界） |
+| `map:updateElement(elementID, minX?, minY?, maxX?, maxY?)` | boolean | 更新放置；四个值全为 nil 仅移除放置；无效边界抛错且不改变状态 |
+| `map:removeElement(elementID)` | boolean | 移除元素并从所有占用单元擦除 |
+| `map:containsElement(elementID)` | boolean | ID 是否已分配 |
+| `map:getElementBounds(elementID)` | `minX?, minY?, maxX?, maxY?` | 边界，或全 nil |
+| `map:getElementCount()` | integer | 已分配元素数（含未放置） |
+| `map:queryAABB(minX, minY, maxX, maxY)` | element[] | 返回单元与查询重叠的去重新列表 |
+| `map:iterateGrid(gridX, gridY)` | iterator, list, index | 遍历指定取整网格单元内元素的泛型 for 三元组 |
+| `map:iteratePosition(posX, posY)` | iterator, list, index | 同上，按世界位置所在单元 |
+| `map:getGridSize()` | number | 当前单元大小 |
+| `map:setGridSize(gridSize)` | — | 修改单元大小并重新分桶；所有新占用先校验，出错不修改状态 |
+| `map:getMaximumCells()` | integer | 单元素单元数上限 |
+| `map:setMaximumCells(maximumCells)` | — | 设置上限（正整数）；先校验已有占用，出错不改状态 |
+| `map:reducePosition(x, y)` | `gridX, gridY` | `floor(x / gridSize), floor(y / gridSize)` |
+| `map:unwrapPosition(gridX, gridY)` | `posX, posY` | `gridX * gridSize, gridY * gridSize` |
+| `map:hashGrid(gridX, gridY)` | string | 精确无冲突单元键（坐标无需预先取整） |
+| `map:hashPosition(posX, posY)` | string | 位置所在单元的键 |
+| `map:clearElements()` | — | 清空所有元素与桶；ID 保持单调 |
+| `map:clearCaches()` | — | 清除单元表中的空桶 |
 
-元素记录字段：`elementID`、`customData`、`minX`、`minY`、`maxX`、`maxY`。
-
-公开默认字段：`SpatialHashMap.DefaultGridSize`（正有限数字，初始 50）与 `SpatialHashMap.DefaultMaximumCells`（正整数，初始 100000）。`new` 读取时会校验它们；赋予非法值会让构造失败，而不是静默回退。
+元素记录字段：`elementID`、`customData`、`minX`、`minY`、`maxX`、`maxY`。世界在 `hybrid` 模式用本结构保存 Static 刚体的碰撞体，在 `hash` 模式保存全部碰撞体。
 
 ## 7. TLP2D.Collision
 
-底层碰撞辅助函数。所有多边形函数都接收世界空间凸多边形 `Vertex[]`，且不修改输入。`check`/相交测试采用**严格重叠**语义：仅边或点相切不算碰撞。非法多边形（顶点少于 3 个、退化/零面积、坐标非有限）在检查函数中视为不碰撞，在相交函数中返回无命中；接触函数返回 `count = 0`。
+底层辅助函数。所有多边形函数接收世界空间凸多边形 `Vertex[]`，不修改输入。检测/相交使用**严格重叠**：仅在边或点接触不算碰撞。畸形多边形（顶点少于 3、面积为零、非有限坐标）视为不碰撞，接触函数返回 `count = 0`。
 
 | 函数 | 返回 | 说明 |
 |---|---|---|
-| `Collision.checkAABB(aabb1, aabb2)` | boolean | 两个 `{minX, minY, maxX, maxY}` 盒子的严格重叠测试；边/角相切不算重叠。 |
-| `Collision.checkCircleWithCircle(x1, y1, r1, x2, y2, r2)` | boolean | 两个半径为正的圆是否严格重叠。 |
-| `Collision.intersectCircleWithCircle(x1, y1, r1, x2, y2, r2)` | `depth?, normalX, normalY` | 圆-圆穿透深度及从圆 1 指向圆 2 的单位法线。分离、相切或非法时返回 `nil, 0, 0`。 |
-| `Collision.checkPolygonWithPolygon(vertices1, vertices2)` | boolean | 两个世界空间凸多边形的 SAT 严格重叠测试。 |
-| `Collision.intersectPolygonWithPolygon(x1, y1, vertices1, x2, y2, vertices2)` | `depth?, normalX, normalY` | SAT 重叠深度与从多边形 1 指向多边形 2 的单位法线。`x1,y1,x2,y2` 是参考位置，仅在两个多边形中心重合时作为确定性方向平局裁决。分离或非法时返回 `nil, 0, 0`。 |
-| `Collision.intersectPolygonWithCircle(vertices1, x2, y2, r2)` | `depth?, normalX, normalY` | 多边形-圆重叠深度与**从多边形指向圆**的单位法线。圆心位于多边形内部时，会把圆沿最近边界点推出。分离、相切、非法或 `r2 <= 0` 时返回 `nil, 0, 0`。 |
-| `Collision.contactCircleWithCircle(x1, y1, r1, x2, y2)` | `PointContact` | 圆 1 边界上朝向圆 2 圆心的新接触点：`{count = 1, list = {{x, y}, {0, 0}}}`。该辅助函数不检查重叠。 |
-| `Collision.contactPolygonWithPolygon(vertices1, vertices2)` | `PolygonContact` | 两个重叠凸多边形的新参考面/入射面裁剪接触。每个点为 `{x, y, featureID, depth}`；`featureID` 在同一裁剪顶点/边对持续活跃期间保持稳定。分离/非法时 count 为 0。 |
-| `Collision.contactPolygonWithCircle(vertices1, x2, y2)` | `PointContact` | 多边形边界上离圆心最近的点，返回 `{count = 1, list = {{x, y}, {0, 0}}}`；非法或空多边形返回 `count = 0`。该辅助函数不检查重叠。 |
+| `Collision.checkAABB(aabb1, aabb2)` | boolean | 两个 `{minX, minY, maxX, maxY}` 的严格重叠 |
+| `Collision.checkCircleWithCircle(x1, y1, r1, x2, y2, r2)` | boolean | 两个正半径圆的严格重叠 |
+| `Collision.intersectCircleWithCircle(x1, y1, r1, x2, y2, r2)` | `depth?, nx, ny` | 圆穿透深度与单位法线 **圆1 -> 圆2**；分离/接触/无效返回 `nil, 0, 0` |
+| `Collision.checkPolygonWithPolygon(vertices1, vertices2)` | boolean | 两个凸多边形的 SAT 严格重叠测试 |
+| `Collision.intersectPolygonWithPolygon(x1, y1, vertices1, x2, y2, vertices2)` | `depth?, nx, ny` | SAT 深度与法线 **多边形1 -> 多边形2**；参考位置用于方向平局判定 |
+| `Collision.intersectPolygonWithCircle(vertices1, x2, y2, r2)` | `depth?, nx, ny` | 多边形-圆深度与法线 **多边形 -> 圆**；圆心在多边形内部时经最近边界点推出 |
+| `Collision.contactCircleWithCircle(x1, y1, r1, x2, y2)` | `PointContact` | 圆1边界上朝圆2圆心的一点；不检查重叠 |
+| `Collision.contactPolygonWithPolygon(vertices1, vertices2)` | `PolygonContact` | 两凸多边形的新裁剪接触（包含顶点 + 边交点，最多保留两个切向极值点）；点为 `{x, y, featureID, depth}`，`depth` 为沿分离法线的重叠量 |
+| `Collision.contactPolygonWithCircle(vertices1, x2, y2)` | `PointContact` | 多边形边界上距圆心最近的点；畸形/空多边形返回 `count = 0`；不检查重叠 |
 
-求解器实际使用的持久接触调试快照请参见 `World.getContacts`。
 ## 8. TLP2D.Material
 
-材质保存密度、碰撞响应参数与阻尼。刚体保存一个材质 ID；若存在默认材质，新刚体使用当前默认材质（初始为 Wood）。材质引用（`MaterialRef`）可以是 ID、已注册名称，或一个能通过其 `id`/名称解析到已注册材质的材质记录表。刚体可以合法地没有材质（材质 ID 0）：创建仍会成功，Static/Kinematic 或无形状刚体也可以参与模拟；但没有材质的 Dynamic 有形状刚体在查询质量、推进世界（`tick`/`step`）或序列化时会抛出明确的错误。请用 `World.setBodyMaterial` 分配材质，或在推进前设置默认材质。
+注册物理材质。注册顺序决定 ID。加载时 `Material.reset()` 生成 8 个内置材质：
 
-### 参数与规则
+| ID | 名称 | 密度 | 恢复系数 | 静摩擦 | 动摩擦 | 组合 | 线性阻力 | 角阻力 |
+|---|---|---|---|---|---|---|---|---|
+| 1 | Glass | 2.5 | 0.1 | 0.3 | 0.25 | Average | 0.06 | 0.02 |
+| 2 | Ice | 0.9 | 0.05 | 0.05 | 0.01 | Average | 0.03 | 0.01 |
+| 3 | Lead | 11.3 | 0.05 | 0.3 | 0.28 | Average | 0.03 | 0.05 |
+| 4 | Plastic | 1.2 | 0.4 | 0.4 | 0.35 | Average | 0.12 | 0.06 |
+| 5 | Rubber | 1.1 | 0.8 | 0.9 | 0.75 | Average | 0.3 | 0.2 |
+| 6 | Steel | 7.8 | 0.03 | 0.35 | 0.30 | Average | 0.06 | 0.03 |
+| 7 | Stone | 2.4 | 0.1 | 0.45 | 0.40 | Average | 0.15 | 0.04 |
+| 8 | Wood | 0.6 | 0.3 | 0.5 | 0.45 | Average | 0.25 | 0.08 |
 
-| 属性 | 范围 | 含义 |
-|---|---|---|
-| `name` | 唯一非空字符串 | 区分大小写的标识名称；快照中保存该名称。传给 `register` 的数字会用 `tostring` 转换。 |
-| `density` | 有限 `> 0` | 单位面积质量。动态刚体质量 = 密度 × 形状面积。 |
-| `restitution` | `[0, 1]` | 弹性/恢复系数。两材质配对的有效恢复系数为 `min(r1, r2)`。 |
-| `staticFriction` | `[0, 1]` | 静摩擦系数（物体开始滑动前使用）。 |
-| `dynamicFriction` | `[0, 1]` | 动（滑动）摩擦系数（滑动时使用）。 |
-| `frictionCombine` | `TLP2D.FrictionCombineMode`（1..4） | 组合两个材质摩擦系数的规则。 |
-| `linearDrag` | 有限 `>= 0` | 动态刚体线性阻尼率。 |
-| `angularDrag` | 有限 `>= 0` | 动态刚体角阻尼率。 |
-
-`TLP2D.Material.FrictionCombine` 包含 `Average = 1`、`Minimum = 2`、`Maximum = 3`、`Multiply = 4`。组合与参数顺序无关：比较两个材质的 `frictionCombine`，采用枚举值更高的规则（Multiply > Maximum > Minimum > Average）。所选规则同时作用于静摩擦与动摩擦系数。
-
-阻尼只作用于动态刚体，每个物理步在积分前按 `exp(-drag × dt)` 分别衰减线速度和角速度。Kinematic 按给定速度运动，不受阻尼影响。刚体只使用自身材质的阻尼，不与接触对象平均。
-
-### 内置材质
-
-`Material.reset()`（模块加载时也会执行）按以下顺序以 ID 1–8 注册八种材质，并将 **Wood** 设为默认。传入 `Material.reset(true)` 时不会注册任何内置材质：注册表清空、没有默认材质（`Material.getDefaultMaterial()` 返回 `nil`，`Material.count()` 返回 0，`TLP2D.Body.DefaultMaterial` 变为 0），之后注册材质时 ID 重新从 1 开始：
-
-| 材质 | 密度 | 恢复系数 | 静摩擦 | 动摩擦 | 组合规则 | 线性阻尼 | 角阻尼 |
-|---|---:|---:|---:|---:|---|---:|---:|
-| Glass | 2.5 | 0.10 | 0.30 | 0.25 | Average | 0.06 | 0.02 |
-| Ice | 0.9 | 0.05 | 0.05 | 0.01 | Average | 0.03 | 0.01 |
-| Lead | 11.3 | 0.05 | 0.30 | 0.28 | Average | 0.03 | 0.05 |
-| Plastic | 1.2 | 0.40 | 0.40 | 0.35 | Average | 0.12 | 0.06 |
-| Rubber | 1.1 | 0.80 | 0.90 | 0.75 | Average | 0.30 | 0.20 |
-| Steel | 7.8 | 0.03 | 0.35 | 0.30 | Average | 0.06 | 0.03 |
-| Stone | 2.4 | 0.10 | 0.45 | 0.40 | Average | 0.15 | 0.04 |
-| Wood | 0.6 | 0.30 | 0.50 | 0.45 | Average | 0.25 | 0.08 |
-
-### 函数
+Wood（ID 8）为初始默认材质。`TLP2D.Collider.DefaultMaterial` 镜像默认材质 ID（无默认时为 0），创建带形状碰撞体时使用。内置精确数值可通过 getter 或运行时读取确认。
 
 | 函数 | 返回 | 说明 |
 |---|---|---|
-| `Material.register(materialName, density, restitution, staticFriction, dynamicFriction, frictionCombine, linearDrag, angularDrag)` | `MaterialID` | 注册新材质（校验名称唯一性与全部参数范围）。名称重复会报错且不消耗 ID。 |
-| `Material.contains(materialIDOrName)` | boolean | 材质引用当前是否已注册。 |
-| `Material.getDefaultMaterial()` | `MaterialData?` | 当前默认材质的独立副本；未设置默认材质时（例如 `Material.reset(true)` 之后）返回 `nil`。 |
-| `Material.setDefaultMaterial(materialIDOrName)` | `MaterialID` | 设置新刚体使用的默认材质，并同步 `TLP2D.Body.DefaultMaterial`。 |
-| `Material.getID(material)` | `MaterialID` | 将任意材质引用解析为数字 ID；未知时抛错。 |
-| `Material.getName(material)` | string | 将任意材质引用解析为注册名称。 |
-| `Material.getDensity(material)` | number | 密度（> 0）。 |
-| `Material.getRestitution(material)` | number | 恢复系数 [0, 1]。 |
-| `Material.getStaticFriction(material)` | number | 静摩擦系数 [0, 1]。 |
-| `Material.getDynamicFriction(material)` | number | 动摩擦系数 [0, 1]。 |
-| `Material.getFrictionCombine(material)` | `FrictionCombineMode` | 摩擦力组合规则（1..4）。 |
-| `Material.getLinearDrag(material)` | number | 非负线性阻尼系数。 |
-| `Material.getAngularDrag(material)` | number | 非负角阻尼系数。 |
-| `Material.iterate()` | iterator, list, index | 按注册顺序遍历所有已注册材质**独立副本**的泛型 for 三元组。 |
-| `Material.count()` | integer | 已注册材质数量。 |
-| `Material.reset(withoutDefaultMaterials?)` | — | 重建注册表并把材质 ID 重置为从 1 开始。`withoutDefaultMaterials` 为 `false` 或 `nil` 时注册八种内置材质（ID 1–8）并设 Wood 为默认；为 `true`（必须是布尔值）时不注册任何内置材质，注册表为空且清除默认材质（`Body.DefaultMaterial = 0`）。不会重新映射已有刚体的材质 ID；若刚体 ID 无法再解析，在重新分配材质前，推进/质量查询/序列化会以明确错误失败。 |
+| `Material.register(name, density, restitution, staticFriction, dynamicFriction, frictionCombine, linearDrag, angularDrag)` | `MaterialID` | 校验并注册材质；重名抛错；`density > 0`；恢复系数与摩擦在 `[0, 1]`；`frictionCombine` 为 1–4；阻力有限且 `>= 0` |
+| `Material.contains(materialRef)` | boolean | ID、名称或记录是否对应已注册材质 |
+| `Material.getDefaultMaterial()` | `MaterialData?` | 当前默认材质副本，或 nil |
+| `Material.setDefaultMaterial(material)` | — | 校验后设置默认材质（ID/名称/记录），并更新 `Collider.DefaultMaterial` |
+| `Material.getID(materialRef)` / `getName` / `getDensity` / `getRestitution` / `getStaticFriction` / `getDynamicFriction` / `getFrictionCombine` / `getLinearDrag` / `getAngularDrag` | value | 属性访问器，接受材质引用；未知材质抛错 |
+| `Material.iterate()` | iterator, list, index | 遍历所有已注册材质记录副本的泛型 for 三元组 |
+| `Material.count()` | integer | 已注册材质数 |
+| `Material.reset(withoutDefaultMaterials?)` | — | 重新注册 8 个内置材质并重置注册表。`withoutDefaultMaterials == true` 时不注册任何材质：注册表为空、默认材质 nil、`Collider.DefaultMaterial` 为 0，之后注册 ID 从 1 开始 |
+| `Material.serialize()` | string | 版本化字面量 `{version = 1, materials = {...}, defaultMaterial = 名称 | false}`，按注册顺序保存全部材质及当前默认名称 |
+| `Material.deserialize(buffer)` | — | 解析并**合并**材质快照：已有 ID/名称必须一致（含属性），否则原子抛错；新 ID/名称按快照 ID/属性加入并推进 `latestID`。当前无默认材质而快照有默认时采用快照默认（同步更新 `Collider.DefaultMaterial`），否则保留当前默认。相同记录幂等。错误前缀 `cannot deserialize materials:` |
 
-### 指南：添加并使用自定义材质
-
-1. **检查参数。** 密度必须大于 0；恢复系数与两个摩擦系数在 `[0, 1]`；`frictionCombine` 取 `Material.FrictionCombine` 中的值；阻尼为非负有限数字。所有数值必须有限。
-2. **只注册一次并保存返回的 ID。** 名称必须唯一；重复注册会报错且不消耗 ID。`Material.register` 接受数字名称并用 `tostring` 转换。
-3. **把材质分配给刚体。** 创建刚体后调用 `World.setBodyMaterial(worldID, bodyID, ref)`，`ref` 可以是返回的 ID、注册名称或材质记录。若希望新建刚体直接使用该材质，可在创建刚体前调用 `Material.setDefaultMaterial(ref)`。修改刚体材质会使其质量与接触缓存失效并唤醒刚体。
-4. **按玩法调参。** 恢复系数控制弹性，配对取较小值；恢复系数偏置只在接触新建或分离后重新激活时施加，持续静止的接触按完全非弹性处理，因此重力不会每一步都向静止堆叠注入反弹能量；摩擦力组合取两者中更高优先级的规则（Multiply > Maximum > Minimum > Average）。阻尼只作用于动态刚体且每步生效；较高阻尼有助于静止物体沉降并更快入睡，但也会减慢主动运动。高密度会降低相同力/冲量下的加速度，并提升对抗较轻物体时的碰撞稳定性。
-5. **安全序列化。** 快照按材质**名称**保存。在 `World.deserialize` 前必须用相同名称注册所有自定义材质；缺失材质会使反序列化失败且不修改世界。`Material.reset()` 会以内置材质重新占用 ID 1–8 且不迁移已有刚体，因此不要在存在自定义材质或现存世界时随意调用。
-6. **无默认材质模式。** `Material.reset(true)` 适合只注册自己材质的应用。若刚体没有材质（ID 0）且是 Dynamic 有形状刚体，质量查询、`step`/`tick` 与序列化都会报错，直到重新分配材质；Static/Kinematic 与无形状刚体仍可推进。`World.setBodyMaterial` 与 `Material.setDefaultMaterial` 都需要已注册的材质。完整行为矩阵见 `tests/test_material.lua`。
+两材质摩擦组合按最高枚举优先级：`Multiply (4) > Maximum (3) > Minimum (2) > Average (1)`；恢复系数取较小值。修改默认材质不会追溯修改已有碰撞体。
 
 ```lua
-local TLP2D = require("TinyLuaPhysics2D")
-local Material = TLP2D.Material
-
--- 注册一种较重、低弹性、高摩擦的材质。
-local clayID = Material.register(
-	"Clay",                            -- 快照中保存的名称
-	1.8,                               -- 密度
-	0.05,                              -- 恢复系数
-	0.6,                               -- 静摩擦
-	0.5,                               -- 动摩擦
-	Material.FrictionCombine.Average,  -- 组合规则
-	0.2,                               -- 线性阻尼
-	0.1                                -- 角阻尼
-)
-
-local world = TLP2D.World.create()
-local body = TLP2D.World.createDynamicBody(world)
-TLP2D.World.setBodyShapeCircle(world, body, 1)
-TLP2D.World.setBodyMaterial(world, body, clayID) -- "Clay"、clayID 或材质记录均可
-TLP2D.World.setBodyPosition(world, body, 0, 3)
-
--- 在创建刚体前修改默认材质：
-Material.setDefaultMaterial("Clay")
-local another = TLP2D.World.createDynamicBody(world) -- 自动使用 "Clay"
+local clayID = TLP2D.Material.register("Clay", 1.8, 0.05, 0.6, 0.5, TLP2D.Material.FrictionCombine.Average, 0.2, 0.1)
+TLP2D.Material.getDefaultMaterial()
 ```
+
+**无材质模式：** `Material.reset(true)` 后仍可创建带形状碰撞体（材质 ID 为 0）。当已绑定、有形状的 Dynamic 碰撞体没有有效材质时，`World.step` / `World.tick` 抛出明确错误；质量查询和序列化也会抛错。通过 `World.setColliderMaterial` 分配已注册材质，或设置默认材质即可恢复。Static/Kinematic 与无形状碰撞体仍能步进。
 
 ## 9. TLP2D.Shape
 
-`TLP2D.Shape.Type` 是形状枚举：`None = 0`、`Circle = 1`、`Rectangle = 2`、`Polygon = 3`。模块还维护可复用命名凸多边形的注册表。预定义多边形保存经过校验并归一化（逆时针）的**局部空间**顶点列表；通过 `World.setBodyShapePolygon(worldID, bodyID, Shape.getPredefinedPolygonVertices(name))` 应用到刚体（刚体会保存自己的副本）。
+| 字段 / 函数 | 返回 | 说明 |
+|---|---|---|
+| `Shape.Type` | `ShapeType` 枚举 | `None = 0`、`Circle = 1`、`Rectangle = 2`、`Polygon = 3` |
+| `Shape.predefinePolygon(name, vertices)` | `integer` | 注册命名可复用凸多边形。`name` 为唯一非空字符串；顶点校验（至少 3 个不同点、有限、非零面积、凸、允许共线），克隆并规范化为逆时针。返回单调预定义多边形 ID |
+| `Shape.getPredefinedPolygonVertices(predefPolygon)` | `Vertex[]` | 返回预定义 ID 或名称对应的顶点副本 |
+| `Shape.reset()` | — | 清除全部预定义多边形并重置 ID 计数器 |
+| `Shape.serialize()` | string | 版本化字面量 `{version = 1, polygons = {{id, name, vertices}, ...}}`，按 ID 排序 |
+| `Shape.deserialize(buffer)` | — | 解析并**合并**预定义多边形；已有 ID/名称必须一致且规范化顶点完全相同，否则原子抛错（`cannot deserialize shapes: ...`）；新多边形按快照 ID 追加 |
+
+预定义多边形可直接以名称或 ID 作为多边形参数传给 `setColliderShapePolygon` / `setTriggerShapePolygon`，也可传给 `Shape.getPredefinedPolygonVertices`。
+
+## 10. TLP2D.Layer
+
+命名碰撞/触发层。前 32 个注册层映射到位 0–31（掩码 `2^(id-1)`）；ID 33 及之后为命名层，保存在混合掩码中。注册为 Lua 状态内全局；ID 顺序分配，`Layer.reset()` 会清空注册表并让 ID 从 1 重新开始。
 
 | 函数 | 返回 | 说明 |
 |---|---|---|
-| `Shape.reset()` | — | 移除所有预定义多边形并重置预定义多边形 ID。 |
-| `Shape.predefinePolygon(name, vertices)` | integer | 用唯一非空字符串名称注册凸多边形，返回正预定义 ID。输入会校验（至少 3 个顶点、每个 `{x, y}` 坐标有限、点不重复、面积非零、具有一致转向的凸性，允许共线边），随后克隆并归一化为逆时针绕序。名称重复会报错且不消耗 ID。 |
-| `Shape.getPredefinedPolygonVertices(predefPolygon)` | `Vertex[]` | 按已注册名称或数字预定义 ID 查找，返回逆时针顶点的独立副本；找不到时报错。 |
+| `Layer.register(layerName)` | `integer` | 注册唯一非空层名，返回正整数 ID；重名抛错 |
+| `Layer.getCount()` | integer | 已注册层数 |
+| `Layer.getNames()` | `string[]` | 按 ID 顺序返回名称数组副本 |
+| `Layer.contains(layerIDOrName)` | boolean | 层 ID 或名称是否存在 |
+| `Layer.getMask(layerIDOrName)` | `LayerMask` | 返回新掩码：层 1–32 为整数；层 33+ 为 `{ [0] = 0, name, [name] = true }` |
+| `Layer.reset()` | — | 清空注册表（ID 从 1 重新开始）。已有碰撞体/触发器掩码保持不变，可能失效；混合过滤状态保留 |
+| `Layer.serialize()` | string | 版本化字面量 `{version = 1, layers = {name1, ...}}` |
+| `Layer.deserialize(buffer)` | — | 解析并**合并**层名：已有 ID/名称必须一致，否则原子抛错；新层按顺序追加并保留 ID |
+
+碰撞体/触发器可通过 `setColliderLayerMask` / `setTriggerLayerMask` 指定层掩码（或用 `setColliderLayer` / `setTriggerLayer` 使用某层默认掩码）。两碰撞体仅当掩码有交集时才可能接触：A 的掩码包含 B 的至少一个层且 B 的掩码包含 A 的至少一个层。默认掩码为整数 `0xFFFFFFFF`（全部 32 个位层）。只要所有掩码都是整数且未使用字符串层，分发走纯整数快速路径；一旦使用任何混合掩码/字符串层，所有过滤改用混合路径。
 
 ```lua
-local Shape = TLP2D.Shape
-local triID = Shape.predefinePolygon("Wedge", { {0, 0}, {1, 0}, {0, 1} })
-local verts = Shape.getPredefinedPolygonVertices("Wedge") -- 或 triID
-TLP2D.World.setBodyShapePolygon(worldID, bodyID, verts)
+local ground = TLP2D.Layer.register("Ground")   -- ID 1
+local player = TLP2D.Layer.register("Player")   -- ID 2
+TLP2D.World.setColliderLayerMask(worldID, floorCollider, TLP2D.Layer.getMask(ground))
+TLP2D.World.setColliderLayer(worldID, playerCollider, player)
 ```
 
-多边形规则：
+位运算依次尝试 `bit32`（含 Luau）、LuaJIT/5.2 `bit`、纯 Lua 回退；不要求存在全局位运算库。
 
-- 至少三个顶点；坐标必须有限；不允许重复点。
-- 有符号面积必须非零（拒绝退化/零面积多边形）；不允许非有限顶点。
-- 多边形必须为凸：所有非共线拐角方向一致。允许连续共线边和顺时针输入（输出归一化为逆时针）。
-- 顶点位于刚体局部空间；局部 `(0, 0)` 是刚体原点，转动惯量围绕该点计算。
-- 非法多边形永远无法设置到刚体上；`World.setBodyShapePolygon` 会校验一份新副本。
+## 11. 刚体、碰撞体与触发器
 
-## 10. TLP2D.Body
+- `Body.Type`：`Static = 1`、`Kinematic = 2`、`Dynamic = 3`。
+- Static 与 Kinematic 为无限质量；Kinematic 按给定速度/角速度积分且无阻力，不受碰撞/重力推动；Static 不积分。Dynamic 受重力、阻力、碰撞与休眠影响。
+- 创建刚体只生成刚体本身：位姿 `(0, 0)`、旋转 0、速度 `(0, 0)`、角速度 0、CCD 为 false、唤醒。用 `setColliderBody` / `setTriggerBody` 另行创建并绑定碰撞体/触发器。
+- 碰撞体/触发器位姿为刚体局部。`setColliderShape*`：圆半径 > 0；矩形完整宽高 > 0；多边形接受碰撞体/触发器局部顶点列表、预定义多边形名称或预定义 ID，按与 `Shape.predefinePolygon` 相同的规则校验、克隆并规范化逆时针。
+- 未绑定的碰撞体/触发器不参与碰撞、事件、质量、AABB（返回 0,0,0,0）或宽相放置。绑定/重绑、局部变换修改和形状修改会重算变换/缓存；碰撞体变更会清除涉及它的接触并唤醒相关刚体。
+- 移动/旋转刚体会在下次变换刷新时更新附属碰撞体/触发器。`World.setBodyPosition/Rotation` 清除该刚体的缓存接触。
+- 同一刚体上的碰撞体互不碰撞。不同刚体的碰撞体在至少一方为 Dynamic 且层掩码允许时碰撞。触发器不与刚体/碰撞体发生物理碰撞。
+- `TLP2D.Collider.DefaultMaterial` 是新带有形状碰撞体使用的材质 ID（0 表示无）。使用 `World.setColliderMaterial`（ID、名称或记录）设置材质。
 
-`TLP2D.Body.Type` 是刚体类型枚举：`Static = 1`、`Kinematic = 2`、`Dynamic = 3`。
+## 12. TLP2D.Event
 
-### 刚体类型
+六个全局回调（所有世界共享），默认空操作。赋值为函数启用；赋值为 nil、非函数或原始空操作可禁用。回调在每个物理子步结束后（休眠更新后）调用一次，由 `World.step`/`World.tick` 触发。
 
-- **Static** —— 无限质量，永不移动，不受重力、阻尼、碰撞或边界约束影响。它作为不可移动障碍物与动态刚体以及运动的 Kinematic 刚体碰撞。Static 永不休眠，并始终参与来自运动刚体的宽相查询。
-- **Kinematic** —— 无限质量，只按给定线速度/角速度移动。不受重力、阻尼、碰撞响应或位置修正影响，也永不休眠。运动的 Kinematic 会与动态刚体碰撞并唤醒它们；静止的 Kinematic 在接触中相当于静态障碍物，但当速度非零时仍会积分位置/旋转。Kinematic 不要求世界中存在动态刚体，但只有至少包含一个动态刚体的配对才会保留接触。
-- **Dynamic** —— 根据当前材质密度与形状得到有限质量/逆质量与转动惯量/逆转动惯量；受世界重力、阻尼、碰撞冲量、位置修正、边界约束和休眠影响。
-
-动态刚体的质量与转动惯量公式（密度 `ρ`，质量 `m = ρ × 面积`）：
-
-| 形状 | 面积 | 绕刚体原点的转动惯量 |
+| 字段 | 签名 | 触发时机 |
 |---|---|---|
-| 圆形（半径 `r`） | `π r²` | `0.5 × m × r²` |
-| 矩形（宽 `w`、高 `h`） | `w × h` | `m × (w² + h²) / 12` |
-| 凸多边形 | `|带符号面积|`（由归一化顶点计算） | 由 `ρ × |面积|` 与多边形顶点绕局部原点 `(0, 0)` 计算（包含相对原点的平行轴项）。 |
+| `Event.colliderBegin` | `(worldID, bodyID1, colliderID1, bodyID2, colliderID2)` | 碰撞体对变为激活（存在持久接触） |
+| `Event.collider` | 同上 | 碰撞体对保持激活（stay），每子步一次 |
+| `Event.colliderEnd` | 同上 | 之前激活的碰撞体对不再碰撞 |
+| `Event.triggerBegin` | `(worldID, triggerBodyID, triggerID, otherBodyID, colliderID)` | 碰撞体开始与触发器重叠 |
+| `Event.trigger` | 同上 | 重叠保持（stay），每子步一次 |
+| `Event.triggerEnd` | 同上 | 重叠结束 |
 
-Static 与 Kinematic 刚体的质量、逆质量、转动惯量、逆转动惯量均返回 0。新建刚体没有形状（`None`，数据 `0`）、位置 `(0, 0)`、旋转 0、速度/角速度 0、使用当前默认材质，并获得新的单调 ID。请通过 World setter 显式设置状态。
+- 碰撞体事件对采用规范顺序 `colliderID1 < colliderID2`；参数给出各碰撞体所属刚体（`bodyID1, colliderID1, bodyID2, colliderID2`）。
+- 触发器事件先给触发器所属刚体（`triggerBodyID, triggerID`），再给另一刚体/碰撞体。只有触发器-碰撞体对产生触发事件：触发器-触发器和同刚体对忽略。
+- 重叠是持久的：开始时触发一次 begin，持续每子步 stay，结束时触发一次 end。检测使用碰撞体/触发器层掩码与严格形状重叠；休眠刚体也会被检测。
+- 回调队列是当前子步的快照。回调可以安全修改世界（销毁实体、清空、重置事件状态、反序列化）；已不存在或绑定不再匹配的排队条目会跳过，重置世界事件状态会停止该步剩余分发。回调抛出的错误会传播到 `step`/`tick` 调用方。
+- `World.clearBodies` 与 `World.deserialize` 静默重置世界的配对状态（不发 end 事件）；之后重新形成的活跃对会再次触发 `begin`。
+- 触发器检测针对已绑定、有形状的触发器与已绑定、有形状的碰撞体；未绑定/无形状或同刚体实体不触发。
 
-### 默认材质
+```lua
+TLP2D.Event.colliderBegin = function(worldID, body1, collider1, body2, collider2)
+	print("hit", worldID, body1, collider1, body2, collider2)
+end
+TLP2D.Event.colliderEnd = function(worldID, body1, collider1, body2, collider2)
+	print("separated", collider1, collider2)
+end
+```
 
-`TLP2D.Body.DefaultMaterial` 是 `TLP2D.Body` 上唯一的默认状态常量。它保存当前默认材质的 ID（初始为 Wood 的 ID 8，由 `Material.setDefaultMaterial` 同步），没有默认材质时（`Material.reset(true)` 之后）为 `0`。新刚体在创建时复制该 ID。不存在其他 `Body.Default*` 字段。
+## 13. TLP2D.Serializer
 
-## 11. TLP2D.Serializer
+`TLP2D.Serializer` 暴露两个公开字段：
 
-`TLP2D.Serializer` 负责编码/解码世界刚体快照。大多数应用应使用 `World.serialize(worldID)` 与 `World.deserialize(worldID, buffer)`，它们在此之上提供完整校验与原子替换世界状态。
+- `Serializer.type`：LuaJIT 2.1 且 `string.buffer` 可用、或 LuaJIT-WOS 可 `require("system.utils.serial.LJBuffer")` 时为 `"LJBuffer"`，否则为 `"Default"`。Default 是安全确定性 Lua 字面量编解码器，不调用 `load`/`loadstring`，解析有深度限制并校验整个快照。
+- `Serializer.WorldFlags`：`{ World = 1, Bodies = 2, Colliders = 4, Triggers = 8 }`，供 `World.serialize`/`World.deserialize` 使用。
 
-| 字段 / 函数 | 返回 | 说明 |
-|---|---|---|
-| `Serializer.type` | string | 当前后端：`"Default"` 或 `"LJBuffer"`。 |
-| `Serializer.serialize(latestBodyID, bodiesData)` | string | 根据世界的最新刚体 ID 与其内部刚体数据映射（世界持有的值）编码快照。ID 非法、刚体没有材质（`has no material` 错误）、材质未知、形状非法或状态非有限时报错。 |
-| `Serializer.deserialize(buffer)` | `latestBodyID, bodiesData` | 解析并校验快照，返回按刚体 ID 为键的新刚体数据映射以及保存的最新刚体 ID。格式错误、非有限、语义非法或材质未知时报错。 |
-| `Serializer.deserializeBodiesData(buffer)` | `bodiesData` | 执行与 `deserialize` 相同的校验，只返回刚体数据映射。 |
+世界快照格式（版本 2；两后端编码同一逻辑结构）：
 
-### 后端
+```lua
+{
+	version = 2, flags = 15,
+	latestBodyID = 0, latestColliderID = 0, latestTriggerID = 0,
+	world = { velocityIterations, positionIterations, positionCorrection, penetrationSlop,
+		restitutionThreshold, subSteps, fixedStep = true/false, maxSubSteps, accumulator,
+		gravityX, gravityY, sleepingEnabled, sleepLinearThreshold, sleepAngularThreshold,
+		sleepTimeThreshold, boundary = {minX, minY, maxX, maxY} 或省略,
+		gridSize, maximumCells, broadphase = "hybrid" },
+	bodies = { { id, bodyType, x, y, vx, vy, rotation, angularVelocity, ccd, awake, sleepTime }, ... },
+	colliders = { { id, bodyID, localX, localY, localRotation, shape, shapeData,
+		material = "Wood" 或 0, layerMask = 整数|混合表, serializable = true }, ... },
+	triggers = { { id, bodyID, localX, localY, localRotation, shape, shapeData,
+		layerMask = ..., serializable = true }, ... },
+}
+```
 
-- **Default** —— 确定性的纯 Lua 字面量文本格式，永不加载或执行代码（不使用 `load`/`loadstring`）。字典键按排序输出；数字只输出有限值；解析期间拒绝格式错误或越界数据。适用于所有支持的 Lua 运行时，是推荐的跨平台格式。
-- **LJBuffer** —— 在带 `string.buffer` 的 LuaJIT 2.1 以及带 `system.utils.serial.LJBuffer` 的 WOS 上自动启用，把 Lua 值编码为紧凑二进制缓冲区。二进制缓冲与运行时/后端相关：不要把某个后端的缓冲交给另一个运行时或后端读取。后端不可用时会回退到 `"Default"`。
+- 只写入可序列化实体（默认 true；`serializable = false` 排除）。碰撞体/触发器按材质**名称**保存（只有无形状碰撞体允许 0）。自定义材质、预定义多边形名称和层名不内嵌于世界快照：请先注册/合并（`Material.deserialize`、`Shape.deserialize`、`Layer.deserialize` 或注册 API）。
+- 若刚体被排除但其碰撞体/触发器仍包含，生成的快照会在反序列化校验时因孤立引用失败；请一并关闭其子实体。
+- `World.serialize(worldID, flags?)` 只写 `flags` 选中的区段（默认 15 全部）。`World.deserialize(worldID, buffer, flags?)` 要求快照包含请求的所有位；省略 `flags` 时使用快照自身标志。
 
-### 快照内容与安全性
-
-快照保存信封字段 `version = 1`、`latestBodyID` 和 `bodies` 数组。每个刚体记录包含 ID、刚体类型、位置、线速度、旋转、角速度、材质**名称**、形状类型与形状数据（圆形半径、矩形宽高或归一化凸多边形顶点）。接触、冲量、休眠计时器、缓存 AABB 等运行时数据以及世界设置不属于快照；`World.deserialize` 会保留目标世界的设置（包括宽相模式、空间哈希网格大小与最大单元数），清空接触，成功后使旧的刚体 ID/包装器失效，并以全新缓存唤醒状态恢复所有刚体。
-
-所有校验在修改任何目标世界状态之前完成：非法信封、不支持的版本、非整数/负数 `latestBodyID`、重复或非正刚体 ID、非有限数字、非法刚体类型、未注册的材质名称、格式错误的形状/顶点，以及 `latestBodyID` 小于最大刚体 ID，都会报错并保持世界不变。要恢复使用自定义材质的刚体，请先注册同名材质。
-## 12. TLP2D.World
-
-一个世界拥有刚体、缓存的接触、求解器/时间步/休眠设置、重力、可选的矩形边界、`DynAABBTree` 与 `SpatialHashMap` 宽相。默认宽相模式为 `'hybrid'`：Static 刚体放在空间哈希中，Dynamic/Kinematic 刚体放在动态 AABB 树中；`'hash'` 把所有刚体放入空间哈希，`'tree'` 把所有刚体放入动态树。世界 ID 在 Lua 状态生命周期内唯一。
+## 14. TLP2D.World
 
 ### 默认值与常量
 
-`World.create()` 用以下设置初始化每个世界；对应的 `Default*` 常量导出在 `TLP2D.World` 上：
+| 常量 | 默认 | 含义 |
+|---|---|---|
+| `World.DefaultVelocityIterations` | 8 | 每个物理子步的速度求解迭代次数（堆叠推荐 8–12） |
+| `World.DefaultSubSteps` | 1 | 每次 `step`/固定刻度的物理子步数 |
+| `World.DefaultFixedTimeStep` | 1/60 | 默认固定刻度时长（秒） |
+| `World.DefaultMaxSubSteps` | 8 | 每次 `tick` 最多执行的固定步数 |
+| `World.DefaultSleepLinearThreshold` | 0.05 | 线速度休眠阈值（单位/秒） |
+| `World.DefaultSleepAngularThreshold` | 0.05 | 角速度休眠阈值（弧度/秒） |
+| `World.DefaultSleepTimeThreshold` | 0.25 | 持续低运动时间（秒） |
+| `World.DefaultPositionIterations` | 4 | 每子步位置修正迭代次数 |
+| `World.DefaultPositionCorrection` | 0.8 | 每次位置迭代修正的穿透比例 |
+| `World.DefaultPenetrationSlop` | 0.005 | 容忍的穿透深度 |
+| `World.DefaultRestitutionThreshold` | 0.5 | 施加恢复系数的最小接近速度 |
 
-| 设置 | 默认值 | 常量 / setter |
-|---|---:|---|
-| 重力 | `(0, 0)` | `setGravity` |
-| 速度求解迭代次数 | 8 | `DefaultSolverIterations = 8`，`getSolverIterations` / `setSolverIterations` |
-| 每次推进的物理子步数 | 1 | `DefaultSubSteps = 1`，`setSubSteps` |
-| 位置求解迭代次数 | 4 | `DefaultPositionIterations = 4`，`setPositionIterations` |
-| 位置修正比例 | 0.8 | `DefaultPositionCorrection = 0.8`，`setPositionCorrection` |
-| 穿透容差（slop） | 0.005 | `DefaultPenetrationSlop = 0.005`，`setPenetrationSlop` |
-| 恢复系数速度阈值 | 0.5 | `DefaultRestitutionThreshold = 0.5`，`setRestitutionThreshold` |
-| 固定时间步 | 1/60 秒 | `DefaultFixedTimeStep = 1/60`，`setFixedStep` |
-| 每次 tick 最大固定步数 | 8 | `DefaultMaxSubSteps = 8`，`setFixedStep` |
-| 休眠 | 启用 | `setSleepingEnabled` |
-| 休眠线速度阈值 | 0.05 | `DefaultSleepLinearThreshold = 0.05`，`setSleepSettings` |
-| 休眠角速度阈值 | 0.05 | `DefaultSleepAngularThreshold = 0.05`，`setSleepSettings` |
-| 休眠时间阈值 | 0.25 秒 | `DefaultSleepTimeThreshold = 0.25`，`setSleepSettings` |
-| 空间哈希网格大小 | 当前 `SpatialHashMap.DefaultGridSize`（50） | `SpatialHashMap.DefaultGridSize`、`setGridSize`、`World.create({gridSize=...})` |
-| 空间哈希单元素最大单元数 | 当前 `SpatialHashMap.DefaultMaximumCells`（100000） | `SpatialHashMap.DefaultMaximumCells`、`setSpatialHashMapMaximumCells`、`World.create({maximumCells=...})` |
-| 宽相模式 | `'hybrid'` | `setBroadphase` / `getBroadphase` |
-| 边界 | 无 | `setBoundary` |
-| 刚体 ID / 最新刚体 ID | 从 0 开始，首刚体为 1 | 单调，永不复用 |
-| 固定步累加器 | 0 | `getFixedStep` |
-
-### 物理步执行顺序
-
-推进前，`tick`/`step` 会检查每个刚体是否引用已注册的材质；否则直接报错且不推进。每个物理步（一次固定 tick，或 `World.step` 的 `subSteps` 之一）随后按以下顺序执行：
-
-1. 持久步计数器递增；积分清醒的 Dynamic 刚体（先加重力加速度，再乘指数材质阻尼，最后按速度积分），并按给定速度积分 Kinematic 刚体。
-2. 对有形状且清醒的 Dynamic 刚体执行世界边界约束（按 AABB 分别在 X、Y 方向无摩擦位置钳制，并清零被修正的速度分量）。
-3. 为发生变化的刚体刷新变换/AABB 与宽相放置（`setBroadphase`、`setGridSize` 及脏刚体会被同步）。
-4. 宽相：每个有形状的清醒 Dynamic 刚体以及每个有形状且正在运动的 Kinematic 刚体查询当前配置的宽相。默认 `'hybrid'` 模式中 Static 刚体存放在空间哈希、Dynamic/Kinematic 刚体存放在动态 AABB 树；活跃刚体查询动态树，当静态体相对活跃体较少时改为每个静态 AABB 查询一次动态树（命中按活跃刚体缓冲，并在该刚体自身的树结果之前处理）。否则 hybrid 用哈希查询静态体、用树查询 Dynamic/Kinematic 刚体。`'hash'` 只查询空间哈希，`'tree'` 只查询动态树。每步每个无序对只测试一次，且只有至少包含一个 Dynamic 刚体的配对才能产生接触。
-5. 刷新或停用缓存接触：本步未被看到且任一端点参与宽相查询的接触会停用；休眠/静态缓存接触保留。新接触使用参考面/入射面裁剪并带持久 feature ID。
-6. 根据活跃 Dynamic–Dynamic 接触重建岛屿、传播唤醒状态，并唤醒被运动 Kinematic 接触到的 Dynamic 刚体。
-7. 准备接触（组合摩擦/恢复系数、有效质量、仅为新建或重新激活的接触一次性计算速度偏置、锚点；过期冲量清零）。跨步持续接触不会获得恢复系数偏置。
-8. 热启动：施加缓存的法向/切向冲量。
-9. 对活跃接触执行 `iterations` 次速度求解迭代（顺序冲量、静/动摩擦、新建/重新激活接触高于阈值的恢复系数），并把缓存的边界平面作为无摩擦平动约束投影（将法向速度分量钳制为零）。
-10. 执行 `positionIterations` 次位置修正迭代，应用 slop 与修正比例；位置修正会通过接触点的有效质量同时包含角修正。
-11. 更新休眠计时器，让低运动岛屿进入休眠（速度清零）。
-
-禁用休眠时 Dynamic 始终清醒；非 Dynamic 始终视为清醒。调用刚体 setter、形状/材质修改、重力变化（数值不同时）、休眠设置修改、边界修改以及禁用休眠时，会按各函数说明唤醒目标动态刚体或全部动态刚体。
-
-### 世界生命周期
+### 生命周期与选项
 
 | 函数 | 返回 | 说明 |
 |---|---|---|
-| `World.create(options?)` | `WorldID` | 创建独立世界并返回正整数 ID。可选 `options` 表只接受 `gridSize`（正有限单元大小）与 `maximumCells`（正整数的单元素单元上限）；未知选项或非法值会在分配世界 ID 之前报错。 |
-| `World.exists(worldID)` | boolean | `worldID` 是否为存活世界。 |
-| `World.destroy(worldID)` | — | 销毁世界、全部刚体与缓存接触。世界不存在时报错（错误信息区分世界 0 / 从未创建或已销毁）。 |
-| `World.clearBodies(worldID)` | — | 移除所有刚体与缓存接触，同时保留世界、设置与单调刚体 ID 计数器。OO 刚体包装器失效。 |
-| `World.hasBody(worldID, bodyID)` | boolean | 存活世界是否包含该刚体。世界非法时报错；刚体不存在返回 false。 |
+| `World.create(options?)` | `WorldID` | 创建世界。`options` 可含 `gridSize`（正有限数）与/或 `maximumCells`（正整数）；未知键或无效值在分配世界 ID 前抛错。默认值来自 `SpatialHashMap` 公开默认。默认：速度迭代 8、subSteps 1、fixedStep 1/60、maxSubSteps 8、accumulator 0、重力 0,0、休眠开启且阈值 0.05/0.05/0.25、位置迭代 4、修正 0.8、slop 0.005、恢复阈值 0.5、宽相 `'hybrid'`、无边界 |
+| `World.destroy(worldID)` | — | 销毁世界；从未创建或已销毁时抛错 |
+| `World.exists(worldID)` | boolean | 世界 ID 是否存活 |
+| `World.clearBodies(worldID)` | — | 销毁所有刚体、碰撞体、触发器、接触、事件配对状态和宽相放置；最大 ID 保持单调 |
 
 ### 刚体
 
 | 函数 | 返回 | 说明 |
 |---|---|---|
-| `World.createStaticBody(worldID)` | `BodyID` | 在 `(0, 0)` 创建 Static 刚体，旋转/速度 0、形状 None、使用当前默认材质 ID（没有默认材质时为 0）。 |
-| `World.createKinematicBody(worldID)` | `BodyID` | 创建相同初始状态的 Kinematic 刚体。 |
-| `World.createDynamicBody(worldID)` | `BodyID` | 创建相同初始状态的 Dynamic 刚体。 |
-| `World.destroyBody(worldID, bodyID)` | — | 移除刚体、其空间哈希与动态树元素，以及所有与它相关的缓存接触。世界或刚体非法时报错。 |
-| `World.getBodyType(worldID, bodyID)` | `BodyType` | Static（1）、Kinematic（2）或 Dynamic（3）。 |
-| `World.iterateBodyIDs(worldID)` | iterator, list, index | 按世界创建顺序遍历存活刚体 ID 的泛型 for 三元组（类似 `ipairs`）。迭代过程中不要增删刚体。 |
+| `World.createStaticBody(worldID)` / `createKinematicBody` / `createDynamicBody` | `BodyID` | 创建空刚体：`(0, 0)`、旋转 0、速度 0、CCD false、唤醒。碰撞体/触发器另行创建 |
+| `World.destroyBody(worldID, bodyID)` | — | 销毁刚体并级联销毁其附属碰撞体与触发器 |
+| `World.hasBody(worldID, bodyID)` | boolean | 存活刚体是否存在 |
+| `World.getBodyType(worldID, bodyID)` | `BodyType` | Static (1)、Kinematic (2)、Dynamic (3) |
+| `World.iterateBodyIDs(worldID)` | iterator, list, index | 按创建顺序遍历存活刚体 ID 的泛型 for 三元组。请使用 `for _, bodyID in World.iterateBodyIDs(worldID) do`（第二个值才是 ID） |
+| `World.getBodyPosition(worldID, bodyID)` | `x, y` | 位置 |
+| `World.setBodyPosition(worldID, bodyID, x, y)` | — | 传送；清除该刚体缓存接触并唤醒刚体 |
+| `World.changeBodyPosition(worldID, bodyID, dx, dy)` | — | 平移 `(dx, dy)` |
+| `World.getBodyRotation(worldID, bodyID)` | number | 旋转（弧度） |
+| `World.setBodyRotation(worldID, bodyID, rotation)` | — | 设置旋转；清除该刚体缓存接触 |
+| `World.changeBodyRotation(worldID, bodyID, delta)` | — | 增加旋转 |
+| `World.getBodyVelocity(worldID, bodyID)` | `vx, vy` | 线速度 |
+| `World.setBodyVelocity(worldID, bodyID, vx, vy)` | — | 设置线速度 |
+| `World.changeBodyVelocity(worldID, bodyID, dvx, dvy)` | — | 增加线速度 |
+| `World.getBodyAngularVelocity(worldID, bodyID)` | number | 角速度 |
+| `World.setBodyAngularVelocity(worldID, bodyID, av)` | — | 设置角速度 |
+| `World.changeBodyAngularVelocity(worldID, bodyID, delta)` | — | 增加角速度 |
+| `World.getBodyCCD(worldID, bodyID)` | boolean | CCD 标志 |
+| `World.setBodyCCD(worldID, bodyID, enabled)` | — | 开关 CCD（布尔，默认 false）。仅对 Dynamic 与 Kinematic 生效，作用于全部附属有形状碰撞体；Static 不扫掠 |
+| `World.getBodyAABB(worldID, bodyID)` | `minX, minY, maxX, maxY` | 附属有形状碰撞体的联合世界 AABB；没有时返回 `0, 0, 0, 0` |
+| `World.getBodyMass(worldID, bodyID)` | `mass, inverseMass` | Dynamic 质量 = 碰撞体密度 × 面积之和；Static/Kinematic 或无有形状碰撞体返回 `0, 0`。Dynamic 有形状碰撞体无有效材质时抛错 |
+| `World.getBodyAngularMass(worldID, bodyID)` | `angularMass, inverseAngularMass` | 关于刚体原点的转动惯量；Static/Kinematic 为 `0, 0` |
+| `World.getBodySerializable` / `setBodySerializable` | boolean / — | 是否被 `World.serialize` 包含 |
 
-### 位姿与运动（setter 会唤醒刚体）
+位置/旋转/速度/CCD/材质/形状/绑定 setter 会唤醒受影响的 Dynamic 刚体（作用于 Static/Kinematic 刚体时唤醒所有 Dynamic 刚体）。
 
-位置、旋转、速度与角速度 setter 校验有限数字，并在目标是 Dynamic 时唤醒它；当 `bodyID` 为 Static/Kinematic 时唤醒世界内全部 Dynamic 刚体。形状/材质修改也会唤醒刚体（见下节）。
-
-| 函数 | 返回 | 说明 |
-|---|---|---|
-| `World.getBodyPosition(worldID, bodyID)` | `x, y` | 世界坐标位置。 |
-| `World.setBodyPosition(worldID, bodyID, x, y)` | — | 传送到 `(x, y)`，标记变换/AABB 需更新。 |
-| `World.changeBodyPosition(worldID, bodyID, dx, dy)` | — | 平移 `(dx, dy)`。 |
-| `World.getBodyRotation(worldID, bodyID)` | number | 旋转弧度。 |
-| `World.setBodyRotation(worldID, bodyID, rotation)` | — | 设置旋转弧度并刷新几何。 |
-| `World.changeBodyRotation(worldID, bodyID, deltaRotation)` | — | 增加 `deltaRotation` 弧度。 |
-| `World.getBodyVelocity(worldID, bodyID)` | `vx, vy` | 线速度（单位/秒）。 |
-| `World.setBodyVelocity(worldID, bodyID, vx, vy)` | — | 设置线速度（单位/秒）。 |
-| `World.changeBodyVelocity(worldID, bodyID, dvx, dvy)` | — | 给线速度增加 `(dvx, dvy)`。 |
-| `World.getBodyAngularVelocity(worldID, bodyID)` | number | 角速度（弧度/秒）。 |
-| `World.setBodyAngularVelocity(worldID, bodyID, angularVelocity)` | — | 设置角速度（弧度/秒）。 |
-| `World.changeBodyAngularVelocity(worldID, bodyID, deltaAngularVelocity)` | — | 增加角速度（弧度/秒）。 |
-| `World.getBodyAABB(worldID, bodyID)` | `minX, minY, maxX, maxY` | 当前世界空间轴对齐包围盒（基于缓存的变换/质量数据，必要时更新）。无形状刚体的包围盒为引擎计算的退化/零尺寸盒。 |
-
-### 材质、形状与质量
-
-修改刚体材质或形状会唤醒刚体（或当目标是非 Dynamic 时唤醒全部 Dynamic 刚体），使缓存的质量/惯量/AABB 数据失效，并清除该刚体的缓存接触。
+### 碰撞体
 
 | 函数 | 返回 | 说明 |
 |---|---|---|
-| `World.getBodyMaterial(worldID, bodyID)` | `MaterialID` | 刚体材质 ID（没有材质时为 0）。 |
-| `World.setBodyMaterial(worldID, bodyID, material)` | — | 按 ID、注册名称或记录设置材质；未知材质报错。 |
-| `World.getBodyShape(worldID, bodyID)` | `BodyShape` | None(0)、Circle(1)、Rectangle(2) 或 Polygon(3)。 |
-| `World.getBodyData(worldID, bodyID)` | `ShapeData` | 形状负载的独立副本：圆形半径（数字）、矩形 `{width, height}` 副本、多边形深拷贝顶点，或无形状时 `0`。 |
-| `World.setBodyShapeCircle(worldID, bodyID, radius)` | — | 将形状替换为圆形；`radius` 必须是有限数字且 > 0。 |
-| `World.setBodyShapeRectangle(worldID, bodyID, width, height)` | — | 将形状替换为以刚体原点为中心的矩形；完整 `width`/`height` 必须是有限数字且 > 0。 |
-| `World.setBodyShapePolygon(worldID, bodyID, vertices)` | — | 将形状替换为**刚体局部空间**凸多边形；顶点会校验、克隆并归一化为逆时针（规则见第 9 节）。 |
-| `World.getBodyRadius(worldID, bodyID)` | number | 圆形返回半径，其他形状返回 `0`。 |
-| `World.getBodyVertices(worldID, bodyID)` | `Vertex[]` | 变换后世界空间顶点的独立副本：矩形 4 个、多边形 N 个、圆形/无形状为空。 |
-| `World.getBodyShapeRadiusOrVertices(worldID, bodyID)` | number 或 `Vertex[]` | 圆形返回半径；其他返回世界空间顶点副本（无形状为空）。 |
-| `World.getBodyMass(worldID, bodyID)` | `mass, inverseMass` | 由密度 × 面积计算的质量与逆质量；Static/Kinematic 与无形状刚体返回 `0, 0`。Dynamic 有形状刚体没有材质（或材质未知）时报错。 |
-| `World.getBodyAngularMass(worldID, bodyID)` | `angularMass, inverseAngularMass` | 绕刚体原点的转动惯量及其倒数；Static/Kinematic 与无形状刚体返回 `0, 0`。Dynamic 有形状刚体没有材质（或材质未知）时报错。 |
+| `World.createCollider(worldID)` | `ColliderID` | 创建未绑定、无形状碰撞体：局部变换 `(0,0,0)`、材质 `Collider.DefaultMaterial`、层掩码全部位（`0xFFFFFFFF`）、serializable true |
+| `World.containsCollider(worldID, colliderID)` / `destroyCollider(worldID, colliderID)` | boolean / — | 存在检查 / 移除碰撞体及其接触 |
+| `World.iterateColliderIDs(worldID)` | iterator, list, index | 按创建顺序遍历（`for _, id in ...`） |
+| `World.getColliderBody(worldID, colliderID)` | `BodyID?` | 附属刚体 ID，未绑定为 nil |
+| `World.setColliderBody(worldID, colliderID, bodyID?, localX?, localY?, localRotation?)` | — | 绑定、重绑（nil 解绑）并可选更新局部变换；省略的变换分量保持原值；先校验全部参数再修改 |
+| `World.getColliderLocalPosition` / `setColliderLocalPosition` | `x, y` / — | 局部偏移 |
+| `World.getColliderLocalRotation` / `setColliderLocalRotation` | number / — | 局部旋转（弧度） |
+| `World.getColliderShape(worldID, colliderID)` | `ShapeType` | 形状类型枚举 |
+| `World.getColliderShapeData(worldID, colliderID)` | `ShapeData` | 形状载荷副本（半径、`{width, height}`、顶点列表或 0） |
+| `World.setColliderShape(worldID, colliderID, shapeType, shapeData?)` | — | 用 `Shape.Type` + 载荷设置形状（半径、`{width, height}` 或顶点；None 省略载荷） |
+| `World.setColliderShapeCircle(worldID, colliderID, radius)` | — | 圆，半径 > 0 |
+| `World.setColliderShapeRectangle(worldID, colliderID, width, height)` | — | 居中矩形，完整宽高 > 0 |
+| `World.setColliderShapePolygon(worldID, colliderID, vertices)` | — | 碰撞体局部顶点或预定义多边形名称/ID 的凸多边形 |
+| `World.getColliderRadius(worldID, colliderID)` | number | 圆半径，否则 0 |
+| `World.getColliderVertices(worldID, colliderID)` | `Vertex[]` | 世界空间顶点副本（矩形 4、多边形 N，圆/无形状/未绑定为空） |
+| `World.getColliderShapeRadiusOrVertices(worldID, colliderID)` | number 或 `Vertex[]` | 圆返回半径，否则世界空间顶点 |
+| `World.getColliderAABB(worldID, colliderID)` | `minX, minY, maxX, maxY` | 世界 AABB；未绑定/无形状返回 `0, 0, 0, 0` |
+| `World.getColliderMaterial(worldID, colliderID)` | `MaterialID` | 材质 ID（无材质为 0） |
+| `World.setColliderMaterial(worldID, colliderID, materialRef)` | — | 按 ID/名称/记录设置材质；未知材质抛错 |
+| `World.getColliderLayer(worldID, colliderID)` | `LayerID?` | 默认掩码与当前掩码相同的已注册层，或自定义掩码返回 nil |
+| `World.setColliderLayer(worldID, colliderID, layerIDOrName)` | — | 将掩码设为该层默认掩码 |
+| `World.getColliderLayerMask(worldID, colliderID)` | `LayerMask` | 掩码副本（整数或混合表） |
+| `World.setColliderLayerMask(worldID, colliderID, layerMask)` | — | 校验并克隆整数或混合掩码；清除该碰撞体接触 |
+| `World.getColliderSerializable` / `setColliderSerializable` | boolean / — | 是否纳入快照 |
+
+`World.setColliderShape` 接收形状枚举与载荷（圆半径、`{width, height}` 或顶点）；类型/载荷无效时抛错并保留原形状。形状变更清除该碰撞体接触并唤醒刚体。
+
+### 触发器
+
+触发器与碰撞体对应，但没有材质与物理响应。提供 `createTrigger`、`containsTrigger`、`destroyTrigger`、`iterateTriggerIDs`、`getTriggerBody`/`setTriggerBody`、`getTriggerLocalPosition`/`setTriggerLocalPosition`、`getTriggerLocalRotation`/`setTriggerLocalRotation`、`getTriggerShape`、`getTriggerShapeData`、`setTriggerShape`、`setTriggerShapeCircle`、`setTriggerShapeRectangle`、`setTriggerShapePolygon`、`getTriggerRadius`、`getTriggerVertices`、`getTriggerShapeRadiusOrVertices`、`getTriggerAABB`、`getTriggerLayer`/`setTriggerLayer`、`getTriggerLayerMask`/`setTriggerLayerMask`、`getTriggerSerializable`/`setTriggerSerializable`，语义、校验和默认值相同（未绑定、无形状、全位掩码）；`setTriggerShapePolygon` 接受触发器局部顶点。触发器对掩码允许的碰撞体产生 `TLP2D.Event.trigger*` 回调；触发器-触发器与同刚体对忽略。销毁刚体级联销毁其触发器。
 
 ### 求解器、时间步与重力设置
 
 | 函数 | 返回 | 说明 |
 |---|---|---|
-| `World.getSolverIterations(worldID)` | integer | 每个物理步的速度求解迭代次数。 |
-| `World.setSolverIterations(worldID, iterations)` | — | 设置速度求解迭代次数。正数向下取整且至少为 1；`<= 0` 重置为 `DefaultSolverIterations`（8）。非数字/非有限报错。 |
-| `World.getSubSteps(worldID)` | integer | 每次直接步进或固定 tick 的等长物理子步数。 |
-| `World.setSubSteps(worldID, subSteps)` | — | 正数向下取整且至少为 1；`<= 0` 重置为 `DefaultSubSteps`（1）。 |
-| `World.getPositionIterations(worldID)` | integer | 每个物理步的位置修正迭代次数。 |
-| `World.setPositionIterations(worldID, iterations)` | — | 正数向下取整且至少为 1；`<= 0` 重置为 `DefaultPositionIterations`（4）。 |
-| `World.getPositionCorrection(worldID)` | number | 每次位置迭代修正剩余穿透的比例，范围 [0, 1]。 |
-| `World.setPositionCorrection(worldID, correction)` | — | 有限数字，闭区间 [0, 1]。 |
-| `World.getPenetrationSlop(worldID)` | number | 位置求解器容忍的穿透深度。 |
-| `World.setPenetrationSlop(worldID, slop)` | — | 非负有限数字。 |
-| `World.getRestitutionThreshold(worldID)` | number | 抑制恢复系数偏置的接近速度阈值（仅对新撞击或重新激活的接触生效）。 |
-| `World.setRestitutionThreshold(worldID, threshold)` | — | 非负有限数字。 |
-| `World.setFixedStep(worldID, fixedDeltaTime, maxSubSteps?)` | — | 配置 `World.tick`。`fixedDeltaTime` 为有限数字且 > 0，或传 `nil` 禁用固定步并重置累加器。可选 `maxSubSteps`（默认保持当前值）会向下取整且必须 >= 1。校验是原子的：非法输入不会改变任何设置。 |
-| `World.getFixedStep(worldID)` | `fixedDeltaTime, maxSubSteps, accumulator` | 当前固定步长（秒，禁用时为 `nil`）、每次 tick 最大固定步数、未消费的小数累加时间（秒）。 |
-| `World.setGravity(worldID, gx, gy)` | — | 设置世界重力加速度（单位/秒²），每个物理步在阻尼/积分前作用于清醒的 Dynamic 刚体。任一数值改变时唤醒所有 Dynamic 刚体；数值相同则不做任何事。 |
-| `World.getGravity(worldID)` | `gx, gy` | 当前重力加速度。 |
+| `World.getVelocityIterations(worldID)` | integer | 每个物理子步的序列冲量速度迭代次数 |
+| `World.setVelocityIterations(worldID, iterations)` | — | 正数向下取整且 >= 1；`<= 0` 重置为 8；非数值/非有限抛错 |
+| `World.getSubSteps` / `setSubSteps` | integer / — | 每次 `step` 或固定刻度的等分物理子步数；正数向下取整 >= 1；`<= 0` 重置为 1 |
+| `World.getPositionIterations` / `setPositionIterations` | integer / — | 每子步位置修正迭代次数；`<= 0` 重置为 4 |
+| `World.getPositionCorrection` / `setPositionCorrection` | number / — | 每次位置迭代修正穿透的比例，`[0, 1]` |
+| `World.getPenetrationSlop` / `setPenetrationSlop` | number / — | 容忍穿透，有限且 `>= 0` |
+| `World.getRestitutionThreshold` / `setRestitutionThreshold` | number / — | 恢复系数速度阈值，有限且 `>= 0` |
+| `World.setFixedStep(worldID, fixedDeltaTime, maxSubSteps?)` | — | 配置 `tick`。`fixedDeltaTime` 为有限 > 0，或 nil 禁用固定步进并清零累加器。可选 `maxSubSteps`（向下取整 >= 1）省略时默认 `DefaultMaxSubSteps` (8)。校验原子 |
+| `World.getFixedStep(worldID)` | `fixedDeltaTime?, maxSubSteps, accumulator` | 固定步长（禁用为 nil）、每次 tick 最大固定步数、待处理累加秒数 |
+| `World.setGravity(worldID, gx, gy)` | — | 重力加速度（单位/秒²），每物理子步在阻力/积分前对唤醒的 Dynamic 刚体施加一次；数值变化唤醒全部 Dynamic 刚体 |
+| `World.getGravity(worldID)` | `gx, gy` | 当前重力加速度 |
 
-### 休眠
+### 休眠与岛
 
-Static 与 Kinematic 始终报告清醒，不能休眠。通过活跃 Dynamic–Dynamic 接触相连的 Dynamic 刚体组成岛屿：只有当所有成员线速度不高于线速度阈值、角速度绝对值不高于角速度阈值，并持续至少 `timeThreshold` 秒时，整个岛屿才进入休眠。休眠会清零速度，并跳过这些刚体的积分、宽相查询与求解；它们的接触保留在缓存中且 `solve = false`。唤醒其中一个成员会通过活跃接触唤醒整个岛屿。运动的 Kinematic 接触休眠 Dynamic 时会将其唤醒（在其持续运动期间阻止休眠）。
+Static 与 Kinematic 永远报告唤醒。通过活跃 Dynamic–Dynamic 接触相连的 Dynamic 刚体组成岛。若岛内所有成员连续 `timeThreshold` 秒保持线速度与角速度幅值不超过阈值（且未被运动的 Kinematic 接触阻止），整岛进入休眠。休眠会清零速度，跳过积分、宽相查询与求解，并保留缓存接触且 `solve = false`。唤醒任一成员会在下一步唤醒整岛。运动中的 Kinematic 会唤醒接触到的休眠 Dynamic 刚体。
 
 | 函数 | 返回 | 说明 |
 |---|---|---|
-| `World.isBodyAwake(worldID, bodyID)` | boolean | Static/Kinematic 始终 true；Dynamic 休眠时为 false。 |
-| `World.wakeBody(worldID, bodyID)` | — | 唤醒休眠的 Dynamic 刚体（重置休眠计时器；唤醒会在下一步通过岛屿传播）。对 Static/Kinematic 调用会唤醒所有 Dynamic 刚体。 |
-| `World.sleepBody(worldID, bodyID)` | — | 立即让 Dynamic 刚体休眠并清零速度；对 Static/Kinematic 无效。 |
-| `World.setSleepingEnabled(worldID, enabled)` | — | 布尔值。禁用休眠会唤醒所有 Dynamic 刚体；启用后低运动岛屿会随时间再次入睡。 |
-| `World.getSleepingEnabled(worldID)` | boolean | 当前自动休眠开关。 |
-| `World.setSleepSettings(worldID, linearThreshold, angularThreshold, timeThreshold)` | — | 设置非负有限休眠阈值并唤醒所有 Dynamic 刚体。线速度阈值比较速度（非平方值）；角速度阈值比较角速度绝对值；时间阈值单位为秒。 |
-| `World.getSleepSettings(worldID)` | `linearThreshold, angularThreshold, timeThreshold` | 当前休眠阈值。 |
+| `World.isBodyAwake(worldID, bodyID)` | boolean | 仅休眠的 Dynamic 刚体返回 false |
+| `World.wakeBody(worldID, bodyID)` | — | 唤醒刚体（重置休眠计时，下一步经接触传播）；对 Static/Kinematic 调用会唤醒全部 Dynamic 刚体 |
+| `World.sleepBody(worldID, bodyID)` | — | 立即令 Dynamic 刚体休眠并清零速度；对 Static/Kinematic 无效果 |
+| `World.setSleepingEnabled` / `getSleepingEnabled` | — / boolean | 自动休眠开关；禁用会唤醒全部 Dynamic 刚体 |
+| `World.setSleepSettings` / `getSleepSettings` | — / 三个数值 | 非负有限阈值（线速度、角速度、秒）；设置时唤醒全部 Dynamic 刚体 |
 
-### 边界与宽相配置
+### 边界、宽相与空间哈希
 
 | 函数 | 返回 | 说明 |
 |---|---|---|
-| `World.getBoundary(worldID)` | `minX?, minY, maxX, maxY` | 未启用时返回 `nil, 0, 0, 0`；否则返回四个边界数值。 |
-| `World.setBoundary(worldID, minX?, minY?, maxX?, maxY?)` | — | 设置矩形边界（`minX < maxX`、`minY < maxY`、全部有限）并唤醒所有 Dynamic 刚体。不传参数或四个参数全为 `nil` 会移除边界并唤醒所有 Dynamic 刚体。部分参数或非法参数报错。边界是有形状 Dynamic 刚体的无摩擦位置约束：按 AABB 在 X、Y 方向依次钳制到边界内，并清零被修正的速度分量；在每次速度求解迭代中，碰到的边界平面还会作为无摩擦平动约束投影，使静止堆叠获得支撑并可以休眠。需要摩擦、反弹、旋转或接触力时请使用 Static 刚体。 |
-| `World.getGridSize(worldID)` | number | 空间哈希单元大小（世界单位）。 |
-| `World.setGridSize(worldID, size)` | — | 设置正有限单元大小并重建所有放置。非法大小（或已有元素占用超过最大单元数上限）会报错且不改变世界。 |
-| `World.getSpatialHashMapMaximumCells(worldID)` | integer | 当前单元素空间哈希单元占用上限。 |
-| `World.setSpatialHashMapMaximumCells(worldID, maximumCells)` | — | 设置上限（正整数）。会先按新上限校验所有已放置元素的占用；出错时不改变上限与放置。 |
-| `World.getBroadphase(worldID)` | string | 当前宽相模式：`'hybrid'`、`'hash'` 或 `'tree'`。 |
-| `World.setBroadphase(worldID, mode)` | — | 切换宽相模式（默认 `'hybrid'`，也可 `'hash'`、`'tree'`）。把现有有形状刚体的放置迁移到新的结构，不改变刚体位置、接触或休眠状态。非法模式报错 `bad argument #2 'mode': 'hybrid', 'hash' or 'tree' expected got ...`。 |
+| `World.getBoundary(worldID)` | `minX?, minY, maxX, maxY` | 禁用时 `nil, 0, 0, 0`，否则四个数值 |
+| `World.setBoundary(worldID, minX?, minY?, maxX?, maxY?)` | — | 设置矩形边界（`minX < maxX`、`minY < maxY`、有限）并唤醒全部 Dynamic 刚体；无参数/全 nil 清除。部分或无效参数抛错。边界是作用于已绑定有形状 Dynamic 碰撞体的无摩擦位置约束：按 AABB 先 X 后 Y 夹紧并清零被修正轴速度，每个速度迭代都投影被触及的边界平面。需要摩擦、反弹或旋转时请使用 Static 刚体 |
+| `World.getGridSize` / `setGridSize` | number / — | 空间哈希单元大小（正有限数）；重建前校验所有占用，保证原子 |
+| `World.getSpatialHashMapMaximumCells` / `setSpatialHashMapMaximumCells` | integer / — | 单元素单元数上限（正整数）；原子校验 |
+| `World.getBroadphase(worldID)` | string | `'hybrid'`（默认）、`'hash'` 或 `'tree'` |
+| `World.setBroadphase(worldID, mode)` | — | 切换宽相模式并迁移现有碰撞体放置，不改变位姿、接触、特征 ID、累计冲量或休眠状态。Hybrid 将 Static 刚体碰撞体放入 `SpatialHashMap`，Dynamic/Kinematic 刚体碰撞体放入 `DynAABBTree` |
 
 ### 步进
 
 | 函数 | 返回 | 说明 |
 |---|---|---|
-| `World.tick(worldID, deltaTime)` | integer | 固定时间步入口。校验 `deltaTime` 为有限数字（否则报错）。非正数不推进并返回 0。启用固定步（默认）时，把 `deltaTime` 加入累加器，最多执行 `maxSubSteps` 个固定步（每个固定步再拆成 `subSteps` 个物理步）。若达到上限后仍有完整步积压，会丢弃积压（只保留小数余量）。返回实际执行的固定步数。若之前用 `setFixedStep(worldID, nil)` 禁用了固定步，则直接按 `deltaTime` 经 `subSteps` 推进并返回 1。 |
-| `World.step(worldID, deltaTime)` | — | 直接步进入口。校验 `deltaTime` 为有限数字（非正数不做任何事且无返回值），绕过固定步累加器，把 `deltaTime` 按 `subSteps` 等分为多个物理步推进。具有确定性，适合测试或自建固定步循环。 |
+| `World.tick(worldID, deltaTime)` | integer | 固定时间步入口（用于帧循环）。校验 `deltaTime` 有限；`<= 0` 不推进并返回 0。启用固定步进（默认）时把 `deltaTime` 加入累加器，最多执行 `maxSubSteps` 个固定步（每步再分成 `subSteps` 个物理子步）；超出上限的整步被丢弃，保留小数余量。返回执行的固定步数。禁用固定步进时直接按 `deltaTime` 经 `subSteps` 推进并返回 1 |
+| `World.step(worldID, deltaTime)` | — | 直接步进入口：校验有限 `deltaTime`；`<= 0` 不做事；绕过累加器，把 `deltaTime` 分成 `subSteps` 个等分物理子步。确定性，适合测试或自定义循环 |
 
-使用建议：
+每个物理子步依次执行：步序号递增 → 唤醒刚体的重力、阻力与积分 → CCD 精确扫掠（启用 CCD 的刚体） → 边界约束 → 宽相同步与查询 → 窄相、持久流形更新与特征 ID 刷新 → 接触清理 → 并查集岛与唤醒 → 材质组合/摩擦/恢复准备、按特征锚点的暖启动 → 速度求解迭代（含边界投影） → 位置求解迭代（slop + 角度修正） → 休眠更新 → `TLP2D.Event` 分发。
 
-- 实时游戏每帧调用一次 `World.tick(worldID, frameDeltaTime)`；累加器吸收可变帧时间并按 1/60 秒固定步运行。若慢帧导致追赶尖峰，可降低 `maxSubSteps` 或增大 `fixedDeltaTime`。
-- 自己掌控计时循环或需要精确确定性步进时，使用 `World.step(worldID, dt)`（或禁用固定步后调用 `tick`）。
-- 求解器 `iterations`（默认 8，堆叠通常 8–12）是每个物理步内对缓存接触的迭代次数。`subSteps` 把一次推进拆成更多更小的物理步（比增加迭代更昂贵，适用于速度极大或交互非常刚硬的情况）。性能调优时优先提高迭代次数/位置修正质量，再考虑增加子步。
+建议：实时游戏每帧调用一次 `World.tick(worldID, frameDeltaTime)`；确定性循环调用 `World.step`。`velocityIterations`（默认 8，堆叠推荐 8–12）在单个物理子步内对缓存接触迭代；`subSteps` 把一次推进分成多个完整物理子步（更昂贵，适合极端速度）。
 
-### 接触调试接口
+### 接触调试访问
 
 | 函数 | 返回 | 说明 |
 |---|---|---|
-| `World.getContactCount(worldID)` | integer | 活跃缓存接触数量（包含休眠接触）。 |
-| `World.getContacts(worldID)` | `ContactSnapshot[]` | 活跃接触的全新独立调试快照。字段包括 `bodyID1 < bodyID2`、`normalX, normalY`（从 body 1 指向 body 2 的单位法线）、`depth`、`pointCount`、`solve`（休眠/不参与求解的接触为 false）和 `points`。每个点包含 `x, y`（世界空间接触位置）、`depth`、稳定 `featureID` 以及累计 `normalImpulse` / `tangentImpulse`。每次调用都新分配表。 |
+| `World.getContactCount(worldID)` | integer | 活跃缓存接触数（含休眠接触） |
+| `World.getContacts(worldID)` | `ContactSnapshot[]` | 新分配的独立快照。`colliderID1 < colliderID2`；`bodyID1`/`bodyID2` 为所属刚体 ID。`normalX, normalY` 是从碰撞体1指向碰撞体2的单位法线；`depth` 为流形参考深度；休眠/禁用接触的 `solve` 为 false。每个点含世界坐标 `x, y`、`depth`、稳定 `featureID` 及累计 `normalImpulse`/`tangentImpulse` |
 
 ```lua
 for _, contact in ipairs(TLP2D.World.getContacts(worldID)) do
-	print(contact.bodyID1, contact.bodyID2, contact.normalX, contact.normalY, contact.depth, contact.pointCount)
+	print(contact.colliderID1, contact.colliderID2, contact.normalX, contact.normalY, contact.depth, contact.pointCount)
 end
 ```
 
@@ -544,168 +487,129 @@ end
 
 | 函数 | 返回 | 说明 |
 |---|---|---|
-| `World.serialize(worldID)` | string | 把世界全部刚体序列化为快照字符串；材质按名称保存，使用当前 `Serializer` 后端。刚体状态非法时报错。 |
-| `World.deserialize(worldID, bodiesBuffer)` | — | 完整解码并校验快照后，原子替换世界的刚体。非法输入报错且不修改世界。保留设置（重力、时间步/求解器/休眠、边界、宽相模式、网格大小、最大单元数）；接触从头重建；成功后旧的刚体 ID 与 OO 包装器失效；恢复的刚体从清醒状态开始，不保存清醒/休眠状态。 |
+| `World.serialize(worldID, flags?)` | string | 用当前后端编码选中区段（默认全部位 15；见 `Serializer.WorldFlags`）。格式见第 13 节。碰撞体材质名称必须有效；有形状但无材质的碰撞体会抛错 |
+| `World.deserialize(worldID, buffer, flags?)` | — | 完整解码、校验后原子恢复选中区段；任何错误都不修改世界。`flags` 必须是快照已保存位的子集，否则抛错 `cannot deserialize world: snapshot was not saved with requested flags <missing> (saved flags <n>)`。省略 `flags` 使用快照标志 |
+
+部分恢复规则：
+
+- **包含 World 位：** 从快照恢复全部世界设置（求解器、固定步长/累加器、重力、休眠、边界、网格大小/上限、宽相）。**不包含 World 位：** 保留目标世界设置。
+- **包含区段位：** 快照列表替换目标该类别列表，恢复记录、标志（`serializable`、层掩码、CCD、休眠状态）以及快照该类别最大 ID。
+- **不包含区段位：** 保留目标该类别实体并用新缓存重建；若保留的碰撞体/触发器引用了选中刚体恢复后不存在的刚体 ID，整个反序列化原子失败。
+- 最大 ID 计数器：对应区段位或 World 位存在时取自快照（必要时提升到恢复实体的最大 ID）；未触碰区段保留目标计数器。
+- 成功后，缓存接触、宽相放置/哈希、接触事件配对状态与步序号会重建/重置；休眠 Dynamic 刚体保留恢复的 awake/sleepTime 状态；Static/Kinematic 为唤醒。被恢复区段的旧 OO 包装失效。
+- 注册表（`Material`、`Shape`、`Layer`）**不属于**世界快照，`deserialize` 从不修改它们；请在恢复前用各自 `serialize`/`deserialize` 或注册函数准备。
 
 ```lua
+local registry = {
+	materials = TLP2D.Material.serialize(),
+	shapes = TLP2D.Shape.serialize(),
+	layers = TLP2D.Layer.serialize(),
+}
 local snapshot = TLP2D.World.serialize(worldID)
-TLP2D.Material.register("Clay", 1.8, 0.05, 0.6, 0.5, TLP2D.Material.FrictionCombine.Average, 0.2, 0.1)
-TLP2D.World.deserialize(worldID, snapshot) -- 自定义 "Clay" 材质必须先注册
+-- 之后在已加载/合并相同注册表的新 Lua 状态中：
+TLP2D.World.deserialize(worldID, snapshot)
+-- 或只恢复选中区段：
+local bodiesOnly = TLP2D.World.serialize(worldID, TLP2D.Serializer.WorldFlags.Bodies)
+TLP2D.World.deserialize(worldID, bodiesOnly)
 ```
-## 13. 面向对象 API
 
-当 `TLP2D.Object` 为 true（所有支持的运行时，包括 WOS 与 Luau）时，`TLP2D.WorldObject` 与 `TLP2D.BodyObject` 提供围绕函数式 API 的轻量表封装。它们保存世界/刚体 ID，并把每个操作委托给 `TLP2D.World`；行为与报错与函数式函数一致。
+## 15. 面向对象 API
+
+所有支持的运行时上 `TLP2D.Object` 均为 true。`WorldObject`、`BodyObject`、`ColliderObject`、`TriggerObject` 是保存 ID 并委托给 `TLP2D.World` 的轻量表包装；行为与错误和函数式 API 完全相同。使用 `:method(...)` 语法。
 
 ```lua
-local w = TLP2D.WorldObject.new()
-local floor = w:newStaticBody()
+local world = TLP2D.WorldObject.new({ gridSize = 2 })
+local ground = world:newStaticBody()
+local floor = world:newCollider(ground)
 floor:setShapeRectangle(40, 2)
-floor:setPosition(0, -1)
-
-local ball = w:newDynamicBody()
-ball:setShapeCircle(1)
-ball:setMaterial("Rubber")
-ball:setPosition(0, 5)
-
-w:setGravity(0, -9.8)
-w:tick(1 / 60)
-
-for _, body in w:iterateBodies() do
-	print(body:getID(), body:exists())
-end
-w:delete()
+local box = world:newDynamicBody()
+local collider = box:createCollider()
+collider:setShapeRectangle(2, 2)
+box:setPosition(0, 4)
+world:setGravity(0, -10)
+for _ = 1, 240 do world:step(1 / 60) end
+print(box:isAwake(), box:getMass())
+world:delete()
 ```
 
-### 包装器生命周期与所有权
+### 包装生命周期
 
-- `WorldObject.new(options?)` 创建使用可选 `{gridSize, maximumCells}`（与 `World.create` 相同）的新世界并返回其包装器。包装器字段：`_worldID`（删除后为 0）与 `_bodies`（其拥有的刚体包装器）。刚体包装器字段：`_world`（所属 WorldObject）与 `_bodyID`（删除后为 0）。
-- 世界强引用其全部刚体包装器。刚体包装器在其被删除、调用 `world:clearBodies()`、`world:deserialize()` 成功、刚体通过函数式 API 销毁、或世界被删除/销毁时不再指向存活刚体。通过 OO API 删除或被 clear/delete/deserialize 失效的包装器报告 `getID() == 0`；通过函数式 API 直接销毁刚体的包装器保留旧 ID、`exists() == false`，其他方法会抛错。失效包装器的 `delete()` 是安全空操作并返回 `false`（`WorldObject:delete` 无返回值）；其他方法委托给 World API 因此会报错。
-- 终结器支持自动清理：被回收的存活 WorldObject 会删除其世界，被回收的存活 BodyObject 会删除其刚体。由于世界强引用其刚体包装器，通常世界与刚体包装器会一起被回收，终结器在它们不可达时运行。Lua 5.1/LuaJIT 与 Luau（若 `newproxy` 可用）使用存放在包装器中的小型 newproxy 哨兵；Lua 5.2+（以及没有 `newproxy` 的 Luau）使用表 `__gc`；WOS 使用 `system.utils.Proxy.setMetatable`。部分嵌入运行时（包括 `luau-web` WASM 测试运行时）不会运行终结器；不要把终结器时机用于玩法逻辑——不再使用时请显式调用 `delete()`。
+- `WorldObject.new(options?)` 创建新世界并返回包装。`world:getID()` 返回世界 ID；`world:exists()`；`world:delete()` 销毁世界并使其失效。
+- `WorldObject` 持有其 `BodyObject`、`ColliderObject`、`TriggerObject` 包装列表。`world:newStaticBody()`、`newKinematicBody()`、`newDynamicBody()`、`newCollider(bodyObject?)`、`newTrigger(bodyObject?)` 返回包装。传入 `bodyObject` 会把新碰撞体/触发器绑定到它（必须是同世界的存活 `BodyObject`）。`body:createCollider()` / `body:createTrigger()` 一步创建并绑定。
+- `world:deserialize(buffer, flags?)` 使现有包装失效（从快照恢复原始计数/ID）；用 `iterateBodies`/`iterateColliders`/`iterateTriggers` 重新获取包装。
+- 被销毁的包装 `:exists() == false`，后续操作经由底层 API 抛错。`iterateColliders`/`iterateTriggers` 清理失效包装。Lua 5.2+ 与 Lua 5.1/LuaJIT/WOS 上未使用包装在运行时支持终结器时会安全终结；Luau 不执行终结器，请确定性调用 `:delete()`/`world:delete()`。
+
+### WorldObject 公共方法
+
+显式转发到函数式 API（隐式 `self` 后传相同参数）：`tick`、`step`、`getID`、`exists`、`delete`、`clearBodies`、`getVelocityIterations`、`setVelocityIterations`、`getSubSteps`、`setSubSteps`、`getPositionIterations`、`setPositionIterations`、`getPositionCorrection`、`setPositionCorrection`、`getPenetrationSlop`、`setPenetrationSlop`、`getRestitutionThreshold`、`setRestitutionThreshold`、`setFixedStep`、`getFixedStep`、`getGravity`、`setGravity`、`getSleepingEnabled`、`setSleepingEnabled`、`getSleepSettings`、`setSleepSettings`、`getBoundary`、`setBoundary`、`getGridSize`、`setGridSize`、`getSpatialHashMapMaximumCells`、`setSpatialHashMapMaximumCells`、`getBroadphase`、`setBroadphase`、`getContactCount`、`getContacts`、`serialize`、`deserialize`、`getBodyCount`、`iterateBodies`、`getColliderCount`、`iterateColliders`、`getTriggerCount`、`iterateTriggers`、`newStaticBody`、`newKinematicBody`、`newDynamicBody`、`newCollider`、`newTrigger`。
 
 ### BodyObject 方法
 
-| 方法 | 返回 | 说明 |
-|---|---|---|
-| `body:delete()` | boolean | 销毁世界中的存活刚体并将此包装器移出世界的包装器列表。可重复调用；仅实际删除存活刚体时返回 true。 |
-| `body:getID()` | `BodyID` | 刚体 ID，删除后为 0。 |
-| `body:getWorld()` | `WorldObject` | 所属世界包装器。 |
-| `body:exists()` | boolean | 底层刚体是否在存活世界中存在。 |
-| `body:getType()` | `BodyType` | Static、Kinematic 或 Dynamic。 |
-| `body:getPosition()` | `x, y` | 位置。 |
-| `body:setPosition(x, y)` | — | 传送（校验有限值并唤醒）。 |
-| `body:changePosition(dx, dy)` | — | 平移（校验有限增量并唤醒）。 |
-| `body:getVelocity()` | `vx, vy` | 线速度。 |
-| `body:setVelocity(vx, vy)` | — | 设置线速度（唤醒）。 |
-| `body:changeVelocity(dvx, dvy)` | — | 增加速度增量（唤醒）。 |
-| `body:getRotation()` | number | 旋转弧度。 |
-| `body:setRotation(rotation)` | — | 设置旋转（唤醒并刷新几何）。 |
-| `body:changeRotation(deltaRotation)` | — | 增加旋转增量（唤醒）。 |
-| `body:getAngularVelocity()` | number | 角速度（弧度/秒）。 |
-| `body:setAngularVelocity(angularVelocity)` | — | 设置角速度（唤醒）。 |
-| `body:changeAngularVelocity(deltaAngularVelocity)` | — | 增加角速度增量（唤醒）。 |
-| `body:getMaterial()` | `MaterialID` | 当前材质 ID。 |
-| `body:setMaterial(material)` | — | 按 ID、名称或记录设置材质（唤醒并刷新质量/接触）。 |
-| `body:getShape()` | `BodyShape` | 形状枚举值。 |
-| `body:getShapeData()` | `ShapeData` | 形状负载的独立副本。 |
-| `body:getRadius()` | number | 圆形半径，其他形状为 0。 |
-| `body:getVertices()` | `Vertex[]` | 世界空间顶点的独立副本。 |
-| `body:getRadiusOrVertices()` | number 或 `Vertex[]` | 圆形返回半径，否则返回世界空间顶点。 |
-| `body:getAABB()` | `minX, minY, maxX, maxY` | 世界空间 AABB。 |
-| `body:getMass()` | `mass, inverseMass` | 质量与逆质量（非 Dynamic 返回 0, 0）。 |
-| `body:getAngularMass()` | `angularMass, inverseAngularMass` | 绕原点的转动惯量及其倒数。 |
-| `body:isAwake()` | boolean | 是否清醒（非 Dynamic 始终 true）。 |
-| `body:wake()` | — | 唤醒动态刚体并重置休眠计时器；对非 Dynamic 调用会唤醒全部动态刚体。 |
-| `body:sleep()` | — | 立即让动态刚体休眠并清零速度；对非 Dynamic 无效。 |
-| `body:setShapeCircle(radius)` | — | 将形状替换为圆形（半径 > 0 且有限）。 |
-| `body:setShapePolygon(vertices)` | — | 将形状替换为局部空间凸多边形（校验并归一化为逆时针）。 |
-| `body:setShapeRectangle(width, height)` | — | 将形状替换为居中矩形（完整宽高 > 0 且有限）。 |
+`getID`、`getWorld`、`exists`、`delete`、`getType`、`getPosition`、`setPosition`、`changePosition`、`getVelocity`、`setVelocity`、`changeVelocity`、`getRotation`、`setRotation`、`changeRotation`、`getAngularVelocity`、`setAngularVelocity`、`changeAngularVelocity`、`getAABB`、`getMass`、`getAngularMass`、`isAwake`、`wake`、`sleep`、`getCCD`、`setCCD`、`isSerializable`、`setSerializable`、`createCollider`、`createTrigger`。
 
-### WorldObject 方法
+`getWorld()` 返回所属 `WorldObject`；`createCollider`/`createTrigger` 返回已绑定到该刚体的碰撞体/触发器包装。
 
-| 方法 | 返回 | 说明 |
-|---|---|---|
-| `TLP2D.WorldObject.new(options?)` | `WorldObject` | 创建包装新世界的包装器；`options` 与 `World.create` 一样接受 `{gridSize, maximumCells}`（用点号调用，不是冒号）。 |
-| `world:delete()` | — | 销毁底层世界并使所有拥有的刚体包装器失效。可重复调用（后续为空操作）。 |
-| `world:getID()` | `WorldID` | 底层世界 ID，删除后为 0。 |
-| `world:exists()` | boolean | 底层世界是否存活。 |
-| `world:newStaticBody()` | `BodyObject` | 创建并包装 Static 刚体。 |
-| `world:newKinematicBody()` | `BodyObject` | 创建并包装 Kinematic 刚体。 |
-| `world:newDynamicBody()` | `BodyObject` | 创建并包装 Dynamic 刚体。 |
-| `world:getBodyCount()` | integer | 世界包装器列表中当前的刚体包装器数量。通常等于通过包装器创建且存活的刚体数；通过函数式 API 直接销毁的刚体，其包装器会留在列表中直到被删除。 |
-| `world:iterateBodies()` | iterator, list, index | 按创建顺序遍历世界刚体包装器的泛型 for 三元组（类似 `ipairs`）。若可能通过函数式 API 销毁过刚体，请用 `body:exists()` 检查。 |
-| `world:clearBodies()` | — | 移除世界所有刚体/接触并使所有拥有的包装器失效。 |
-| `world:getBoundary()` | `minX?, minY, maxX, maxY` | 边界数值，未启用时为 `nil, 0, 0, 0`。 |
-| `world:setBoundary(minX?, minY?, maxX?, maxY?)` | — | 设置边界，或不传参数/全 nil 清除。 |
-| `world:getSolverIterations()` | integer | 速度求解迭代次数。 |
-| `world:setSolverIterations(iterations)` | — | 设置速度求解迭代次数（`<= 0` 重置为默认）。 |
-| `world:getSubSteps()` | integer | 每次推进的物理子步数。 |
-| `world:setSubSteps(subSteps)` | — | 设置物理子步数（`<= 0` 重置为默认）。 |
-| `world:getPositionIterations()` | integer | 位置修正迭代次数。 |
-| `world:setPositionIterations(iterations)` | — | 设置位置修正迭代次数（`<= 0` 重置为默认）。 |
-| `world:getPositionCorrection()` | number | [0, 1] 内的位置修正比例。 |
-| `world:setPositionCorrection(correction)` | — | 设置 [0, 1] 内的位置修正比例。 |
-| `world:getPenetrationSlop()` | number | 穿透容差。 |
-| `world:setPenetrationSlop(slop)` | — | 设置非负穿透容差。 |
-| `world:getRestitutionThreshold()` | number | 恢复系数速度阈值。 |
-| `world:setRestitutionThreshold(threshold)` | — | 设置非负恢复系数速度阈值。 |
-| `world:setFixedStep(fixedDeltaTime, maxSubSteps?)` | — | 配置固定步；`fixedDeltaTime = nil` 禁用并重置累加器。 |
-| `world:getFixedStep()` | `fixedDeltaTime?, maxSubSteps, accumulator` | 固定步配置与累加器。 |
-| `world:setGravity(gx, gy)` | — | 设置重力加速度。 |
-| `world:getGravity()` | `gx, gy` | 当前重力加速度。 |
-| `world:setSleepingEnabled(enabled)` | — | 启用/禁用自动休眠。 |
-| `world:getSleepingEnabled()` | boolean | 是否启用休眠。 |
-| `world:setSleepSettings(linearThreshold, angularThreshold, timeThreshold)` | — | 设置休眠阈值（唤醒全部动态刚体）。 |
-| `world:getSleepSettings()` | `linearThreshold, angularThreshold, timeThreshold` | 当前休眠阈值。 |
-| `world:getContactCount()` | integer | 活跃缓存接触数量。 |
-| `world:getContacts()` | `ContactSnapshot[]` | 全新独立的接触调试快照。 |
-| `world:serialize()` | string | 序列化全部刚体（材质按名称保存）。 |
-| `world:deserialize(bodiesBuffer)` | — | 校验并原子替换全部刚体；拥有的刚体包装器仅在成功后失效。 |
-| `world:getGridSize()` | number | 空间哈希单元大小。 |
-| `world:setGridSize(size)` | — | 修改单元大小并重建放置。 |
-| `world:getSpatialHashMapMaximumCells()` | integer | 单元素空间哈希单元占用上限。 |
-| `world:setSpatialHashMapMaximumCells(maximumCells)` | — | 设置上限（按现有占用原子校验）。 |
-| `world:getBroadphase()` | string | 当前宽相模式。 |
-| `world:setBroadphase(mode)` | — | 设置宽相模式（`'hybrid'`、`'hash'`、`'tree'`）。 |
-| `world:tick(deltaTime)` | integer | 固定时间步推进；返回执行的固定步数（见 `World.tick`）。 |
-| `world:step(deltaTime)` | — | 经子步直接推进（见 `World.step`）。 |
+### ColliderObject 与 TriggerObject 方法
 
-## 14. 调参、运行时说明与限制
+ColliderObject：`getID`、`getWorld`、`exists`、`delete`、`getBody`、`setBody(bodyObject?, localX?, localY?, localRotation?)`、`getLocalPosition`、`setLocalPosition`、`getLocalRotation`、`setLocalRotation`、`getShape`、`setShape`、`getShapeData`、`setShapeCircle`、`setShapeRectangle`、`setShapePolygon`、`getRadius`、`getVertices`、`getRadiusOrVertices`、`getAABB`、`getMaterial`、`setMaterial`、`getLayer`、`setLayer`、`getLayerMask`、`setLayerMask`、`isSerializable`、`setSerializable`。
 
-### 性能与稳定性调参
+TriggerObject：除材质方法外与 ColliderObject 相同：`getID`、`getWorld`、`exists`、`delete`、`getBody`、`setBody`、`getLocalPosition`、`setLocalPosition`、`getLocalRotation`、`setLocalRotation`、`getShape`、`setShape`、`getShapeData`、`setShapeCircle`、`setShapeRectangle`、`setShapePolygon`、`getRadius`、`getVertices`、`getRadiusOrVertices`、`getAABB`、`getLayer`、`setLayer`、`getLayerMask`、`setLayerMask`、`isSerializable`、`setSerializable`。
 
-| 参数 | 默认值 | 实用建议 |
-|---|---:|---|
-| `iterations` / `setSolverIterations` | 8 | 堆叠和刚性堆积使用 8–12；更高迭代能让接触更好收敛。优先提高它，再考虑增加 `subSteps`。 |
-| `subSteps` | 1 | 将一次推进拆成多个更小的物理步，适用于速度很快的运动或外部计时循环；CPU 开销大致线性增长。 |
-| `positionIterations` | 4 | 通常 3–6 足够；每次迭代修正超出 slop 的穿透。 |
-| `positionCorrection` | 0.8 | 每次位置迭代修正的剩余穿透比例；常用 0.5–0.8，设为 0 禁用位置修正。 |
-| `penetrationSlop` | 0.005 | 允许的小幅重叠，用于防止抖动；更小的值让堆叠更紧，但需要更多修正工作。 |
-| `restitutionThreshold` | 0.5 | 新建/重新激活的接触接近速度高于该值才反弹，低于该值按非弹性处理；持续静止的接触不会获得恢复系数。 |
-| `fixedStep` / `maxSubSteps` | 1/60 秒 / 8 | 调整 `maxSubSteps` 限制慢帧时追赶计算的开销；过多积压会被丢弃，只保留小数余量。 |
-| `gridSize` | 50 | 空间哈希单元大小（默认来自 `TLP2D.SpatialHashMap.DefaultGridSize`）。接近典型刚体尺寸：太小会让单个刚体占很多单元，太大则候选变多。 |
-| `maximumCells` | 100000 | 单元素单元占用安全上限（默认来自 `TLP2D.SpatialHashMap.DefaultMaximumCells`）。合法巨型刚体占用更多单元时可调高；调低可尽早发现错误的网格设置。 |
-| `broadphase` | `'hybrid'` | `'hybrid'` 将 Static 刚体放在空间哈希、Dynamic/Kinematic 刚体放在动态 AABB 树；`'hash'` 与 `'tree'` 强制只使用单一结构。 |
-| 休眠设置 | 0.05 / 0.05 / 0.25 秒 | 调高阈值/时间可更积极休眠；降低它们可让堆叠保持更灵敏、保持清醒。 |
-| 材质 | 见第 8 节 | 恢复系数取两者较小值；摩擦采用优先级最高的组合规则。阻尼每步以指数形式作用于动态刚体，有助于沉降。 |
+`getBody()` 返回所属 `BodyObject` 或 nil；`setBody` 接受同世界的 `BodyObject` 或 nil（解绑）；类型/世界无效抛错 `bad argument #1 'bodyObject': BodyObject of the same world or nil expected`。`ColliderObject:setBody` 可同时转发可选局部变换值。`WorldObject:newCollider(bodyObject?)` 与 `WorldObject:newTrigger(bodyObject?)` 在创建前校验 body 参数，且这是世界级仅有的碰撞体/触发器工厂方法（不存在 `WorldObject.createCollider` 与 `WorldObject.createTrigger`）。
 
-### 确定性步进
+## 16. 调优、运行时说明与限制
 
-- 需要可复现模拟时，使用 `World.step(worldID, fixedDt)`（或在 `World.setFixedStep(worldID, nil)` 后调用 `World.tick`），避免依赖真实帧时间。刚体 ID 单调分配、接触缓存与 feature ID 是确定性的，材质遍历按注册顺序进行。
-- 对于相同的 `deltaTime` 输入序列，默认固定步模式下的 `World.tick` 也是确定性的。
-- `Serializer.type == "Default"` 的快照缓冲是确定性文本；`LJBuffer` 缓冲是与运行时相关的二进制数据。
+### 求解器与时间步调优
 
-### 运行时与沙箱说明
+- `velocityIterations`：默认 8；更高堆叠推荐 8–12。过低（1–4）可能使堆叠发软或抖动。
+- `positionIterations` / `positionCorrection` / `penetrationSlop`：速度求解后修正残余重叠。默认 `correction = 0.8`、`slop = 0.005` 会留下少量静止穿透。`positionCorrection = 0` 关闭位置修正。
+- `restitutionThreshold`：仅当新建或重新激活接触的接近速度超过阈值时施加恢复系数；持续静止接触不会反复注入恢复能量。
+- 固定步进：`World.tick` 累加真实时间并执行 `fixedStep`（默认 1/60）固定步，每次最多 `maxSubSteps`（默认 8）步；多余整步丢弃，保留小数余量。用 `setFixedStep(worldID, nil)` 禁用后 `tick` 直接推进，或直接调用 `World.step`。
+- `subSteps`：把一次 `step`/固定刻度分成 N 个更小的完整物理步（每步都做积分+求解+事件）。刚度优先靠迭代次数；极端速度或需要更细事件时序时使用子步。
 
-- 环境检测先检查显式环境参数（如果提供），再通过 `pcall` 探测 WOS 脚本标记、LuaJIT，最后使用 `_VERSION`（Lua 各版本与 `Luau`）。引擎顶层不需要写入全局变量，也不需要读取特权库，因此可以在受限沙箱中干净加载；编译后的引擎已通过验证：零全局写入，全局读取全部位于沙箱白名单内。
-- WOS/NecroDancer：把 `dist/TinyLuaPhysics2D.lua`（UTF-8、LF、无 BOM，可在 Lua 5.1–5.5 与 LuaJIT 上用 `require` 加载）直接作为 `TinyLuaPhysics2D.lua` 模组脚本使用。WOS 上序列化在可用时使用 `system.utils.serial.LJBuffer`；对象终结器使用 `system.utils.Proxy`。
-- LuaJIT 2.1 在可用时使用 `string.buffer` 作为 `LJBuffer` 序列化后端；其他运行时全部使用可移植的 `Default` 后端。
-- Luau：库源码保持在 Lua 5.1 兼容子集内，可在 Luau（使用 `luau-web` WASM 运行时测试）中运行。Luau 没有 `load`、`require`、`collectgarbage` 或 `bit`；库在运行时完全不使用它们（字节码审计同时覆盖标准版与压缩版），`Serializer.type` 为 `"Default"`。`TLP2D.Object` 为 true；有 `newproxy` 时用作包装器终结器哨兵，否则安装表 `__gc`（注意 `luau-web` 不会运行终结器，请显式调用 `delete()`）。
-- LuaLS（sumneko.lua）可通过 `dist/TinyLuaPhysics2D.lua` 中的类型标注理解所有公开类型、字段与方法；`TLP2D.WorldID`、`TLP2D.BodyID`、`TLP2D.MaterialRef`、`TLP2D.ShapeData`、`TLP2D.ContactSnapshot` 等别名均已在文件中定义。
+### CCD
+
+- 按刚体开启：`World.setBodyCCD(worldID, bodyID, true)`（默认 false）。对 Dynamic 与 Kinematic 及其全部附属有形状碰撞体生效；Static 永不扫掠。
+- 精确保守推进，分段处理：扫掠 AABB 剪枝，带符号距离/SAT 距离函数求最早碰撞时间，旋转用弧长细分处理（每个子扫掠最多 0.5 弧度，每阶段最多 128 次子扫掠）。遵守层掩码。涉及 Dynamic 的 TOI 对会停在极小重叠（skin），由常规离散求解器处理接触；不含 Dynamic 的对（Kinematic 撞 Static）停在正间隙。
+- CCD 可防止高速穿墙/穿杆，但不是所有旋转角落情形的完整解；极端角速度仍受子扫掠预算限制。关闭 CCD 只有一次标志检查的开销；启用 CCD 的刚体承担扫掠成本。
+
+### 运行时与沙箱兼容
+
+- 已在 Lua 5.1、5.2、5.3、5.4、5.5、LuaJIT 2.0/2.1、Luau 以及严格 LuaJIT-WOS（NecroDancer）模组沙箱上测试，覆盖标准版与压缩版。
+- 环境检测支持显式传入可识别环境名 vararg，也支持自动检测（`_G.script`/log 探测 → `LuaJIT-WOS`，`_G.jit` → `LuaJIT`，`_G._VERSION` → Lua 版本，回退 Lua 5.1）。所有特权探测均带 pcall 保护。
+- WOS 模组兼容：默认权限不提供 `newproxy`、`getmetatable`、`rawget`、`collectgarbage`、`os`、`debug`、`jit`、`string.buffer`、`load`；引擎无需这些即可加载，可用时通过 `require("system.utils.serial.LJBuffer")` 与 `require("system.utils.Proxy")` 接入，从不写未声明全局变量，并通过字节码审计（零全局写入、仅白名单全局读取）。
+- 序列化后端：支持缓冲区的 LuaJIT 2.1/WOS 使用 `LJBuffer`，否则安全字面量 `Default`；`Serializer.type` 报告当前后端。
+- Luau：无 `load`、`require`、`collectgarbage`、`bit`；OO 包装在可用时使用哨兵/`newproxy`，回退到表 `__gc`；Luau 不执行 `__gc`，请显式 delete。
 
 ### 已知限制
 
-- 没有接触之外的关节/约束（仅有接触、无摩擦世界边界与重力）；没有连续碰撞检测（高速/小尺寸物体请使用更小的固定步或子步）；没有碰撞层/掩码、传感器或碰撞回调/事件。
-- 位置修正通过接触点有效质量同时进行线性和角修正；极端质量比和初始深穿透可能需要更多位置/速度迭代或更小步长。
-- 世界边界是无摩擦、仅平动的约束；需要摩擦、旋转或反弹的地面/墙壁请使用 Static 刚体。
-- 序列化只保存刚体及其状态/形状/材质名称；不保存世界设置、清醒/休眠状态、接触缓存、冲量、关节或自定义应用数据。恢复的刚体从清醒状态开始；恢复前需按名称重新注册自定义材质。
-- 世界设置、材质与预定义形状是全局注册表/模块表；`Material.reset()` / `Shape.reset()` 不会迁移已有刚体/世界。
+- 仅二维；仅凸多边形（不做凹多边形分解）；碰撞体/触发器形状为圆、矩形与凸多边形。
+- 无关节/约束（距离、旋转关节等）；除触发器外无传感器（触发器只产生事件，不产生力）；无逐碰撞体休眠/CCD 覆盖；无软体；世界边界无摩擦。
+- 事件为全局六个回调（不是逐世界/逐对订阅）；触发重叠使用严格形状检测和碰撞体/触发器层掩码，触发器之间不触发。
+- 两个刚体之间除非至少一方启用 CCD，否则不做连续碰撞检测；CCD 扫掠依据上次积分得到的刚体运动，每个子步在首次撞击处停止。
+- 世界快照按名称保存材质，不内嵌材质/形状/层注册表；恢复前需确保这些注册表已有引用项。
+- `Serializer.Default` 仅支持有限数、布尔、字符串与表；任意 userdata/函数不能序列化。
+
+## 17. 迁移说明（0.6.x → 0.10.1）
+
+- 刚体不再携带形状或材质。创建碰撞体（`World.createCollider(worldID)`），设置形状/材质/层，再用 `World.setColliderBody(worldID, colliderID, bodyID, ...)` 绑定。刚体工厂只接收 `worldID` 并在 `(0, 0)` 创建；用 `setBodyPosition`/`setBodyRotation` 设置位姿。旧 `setBodyShape*`、`getBodyShape*`、`setBodyMaterial`、`getBodyMaterial`、`getBodyData`、`getBodyRadius`、`getBodyVertices`、`getBodyShapeRadiusOrVertices` 已移除。
+- `TLP2D.Body.DefaultMaterial` → `TLP2D.Collider.DefaultMaterial`。`Material.reset(true)` 移除内置材质并令默认材质为 nil（推进有形状 Dynamic 碰撞体前需先创建/注册材质）。
+- `World.getSolverIterations` / `setSolverIterations` → `World.getVelocityIterations` / `setVelocityIterations`；`World.DefaultSolverIterations` 移除（使用 `World.DefaultVelocityIterations` / `World.setVelocityIterations`）。
+- `World.serialize(worldID)` / `deserialize(worldID, buffer)` 现使用带 flags 的版本 2 信封，包含刚体、碰撞体、触发器、设置、CCD、休眠状态与层掩码。`TLP2D.Serializer.serialize` / `deserialize` 公开函数已移除；使用 `Serializer.type` / `Serializer.WorldFlags` 及注册表各自的 `serialize`/`deserialize`。
+- 移除 `World.getBodyShapeData`；改用 `World.getColliderShapeData(worldID, colliderID)`。`getBodyAABB` 现返回刚体附属有形状碰撞体的联合 AABB。
+- OO API：`BodyObject` 的形状/材质方法被 `ColliderObject` / `TriggerObject` 包装及刚体 `createCollider`/`createTrigger` 取代。`WorldObject:deserialize(buffer, flags)` 支持 flags。
+- 新增触发器与层 API、`TLP2D.Event` 回调、混合宽相（默认 `hybrid`）和逐刚体 CCD（`getCCD`/`setCCD`）。0.7.0–0.10.0 详情见 [CHANGELOG_ZhCn.md](CHANGELOG_ZhCn.md)。
+- 0.10.1 中移除了 `WorldObject:createCollider` / `createTrigger`，改用 `WorldObject:newCollider` / `newTrigger`（`BodyObject` 仍保留 `createCollider` / `createTrigger`）。OO 方法改为显式定义，不再在加载时生成；内部嵌套的 `physicsInternal.*` 辅助表已展平；标准版分发文件由 StyLua 格式化。
+
+### 当前 API 快速对照
+
+| 需求 | 用法 |
+|---|---|
+| 创建碰撞方块 | `body = World.createDynamicBody(w); c = World.createCollider(w); World.setColliderShapeRectangle(w, c, 2, 2); World.setColliderBody(w, c, body); World.setBodyPosition(w, body, 0, 4)` |
+| 创建后改形状 | `World.getColliderBody` → `World.setColliderShape*(worldID, colliderID, ...)` |
+| 读取质量/惯量 | `World.getBodyMass(worldID, bodyID)` / `getBodyAngularMass` |
+| 监听碰撞 | `TLP2D.Event.colliderBegin/collider/colliderEnd` |
+| 传感器区域 | `tr = World.createTrigger(w); setTriggerShape*; setTriggerBody; Event.trigger*` |
+| 层过滤 | `Layer.register`、`World.setColliderLayer/LayerMask`、`setTriggerLayer/LayerMask` |
+| CCD 子弹 | `World.setBodyCCD(worldID, bodyID, true)` |
+| 注册表迁移 | 先 `Material/Shape/Layer.serialize` + `.deserialize`，再 `World.deserialize` |

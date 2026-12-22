@@ -6,6 +6,79 @@ All notable versions of TinyLuaPhysics2D. The library is a single pure-Lua file 
 
 Maintenance: TinyLuaPhysics was originally created and maintained by JagYayu (v0.3). Since v0.4.0, TinyLuaPhysics2D has been directed and maintained by JagYayu, with AI assisting in implementation, testing, documentation, and benchmarking.
 
+## 0.10.1
+
+### Changed
+
+- **Flatter internal modules and helper reuse.** Nested `physicsInternal.*` helper tables (`serializer`, `bodyCore`, `ccd`, `event`, etc.) were flattened into single-level private functions, `worldState` was renamed to `worldInternal` to make its privacy explicit, and duplicate thin wrappers were removed in favor of the existing `shapeCloneVertices` / `cloneShapeData` / `utils` helpers. No public API changed from this cleanup.
+- **Explicit OO methods.** The runtime method-binding generators (`bindWorldMethods`, `bindObjectMethods`, `bindMappedMethods`) were removed; every `WorldObject`, `BodyObject`, `ColliderObject` and `TriggerObject` method is now an explicit function with LuaDoc annotations. `WorldObject:createCollider` / `createTrigger` were removed in favor of `WorldObject:newCollider` / `newTrigger` (BodyObject keeps `createCollider` / `createTrigger`).
+- **Standard distribution formatting.** `dist/TinyLuaPhysics2D.lua` is now formatted by StyLua (config in `stylua.toml`; the minified build is generated from the formatted standard file).
+- **Physics Playground moved to `love-playground/`.** The tracked LOVE 11.5 playground no longer bundles engine copies: `love-playground/engine.lua` loads `../dist/TinyLuaPhysics2D.lua` or `../dist/TinyLuaPhysics2DMinified.lua` relative to the project (with an optional `engine/<name>.lua` fallback), and both English and Chinese READMEs explain launching and playing.
+- Coding style guide updated with the 0.10.1 rules (flat internals, explicit OO methods, helper reuse, StyLua build, code-rule checks); API/reference docs and READMEs updated.
+
+### Fixed
+
+- Event trigger layer filtering no longer captures the fast integer mask-overlap function before hybrid string layers are registered; a regression test covers toggling between integer and hybrid masks.
+
+## 0.10.0
+
+### Added
+
+- **Continuous collision detection (CCD).** Per-body `World.getBodyCCD` / `World.setBodyCCD` (default `false`, effective for Dynamic and Kinematic bodies, applies to every attached shaped collider). Motion sweeps use swept-AABB pruning, exact conservative advancement with circle/SAT distance functions, rotational arc sub-sweeps (0.5 rad per sub-sweep, capped at 128 per phase) and layer-mask filtering. Dynamic-involved pairs stop with a small skin overlap for the discrete solver; kinematic-vs-static pairs stop at a positive gap. The non-CCD path only pays a single flag check and allocates no sweep state.
+- **CCD coverage and benchmarks.** `test_ccd.lua` covers high-speed circles and polygons against thin static walls, rotating kinematic rods, kinematic movers, multi-collider bodies, layer masks, dynamic–dynamic and moving-target impacts, bouncy CCD contacts, and CCD stacks remaining stable/sleeping. The benchmark suite adds a CCD sweep row plus Events and Layer-mask rows, generated across eight runtimes into [BENCHMARKS.md](BENCHMARKS.md).
+
+### Changed
+
+- Version 0.10.0; complete API reference rewritten for the collider/trigger architecture, event callbacks, layer masks, partial world snapshots, registry merges and CCD; README and changelog updated.
+- LuaRocks rockspec renamed to `tinyluaphysics2d-0.10.0-1.rockspec` (source tag `v0.10.0`).
+
+## 0.9.0
+
+### Added
+
+- **Partial world snapshots with flags.** `TLP2D.Serializer.WorldFlags = { World = 1, Bodies = 2, Colliders = 4, Triggers = 8 }`; `World.serialize(worldID, flags?)` encodes only selected sections and `World.deserialize(worldID, buffer, flags?)` restores selected sections atomically. Omitted `flags` uses all sections (serialize) or the snapshot's flags (deserialize); requesting sections not present in the snapshot raises. Omitted World settings and omitted entity sections are preserved from the target world; kept colliders/triggers are revalidated against restored bodies. Snapshot version 2 includes `flags`, latest IDs, world settings, CCD, sleep state and layer masks.
+- **Registry serialization and merges.** `Material.serialize`/`Material.deserialize`, `Shape.serialize`/`Shape.deserialize` and `Layer.serialize`/`Layer.deserialize` produce versioned literal snapshots and merge them with conflict/property validation. Existing entries must match exactly (or agree on ID/name); new entries keep their snapshot IDs/properties; failures are atomic. Material defaults are adopted only when the current state has no default. Registries are not embedded in world snapshots and must be loaded/merged before restoring a world.
+- **Interactive Physics Playground (development tool, not shipped in `dist/`).** A LÖVE 11.5 editor with standard/minified engine switching, body/collider/trigger inspectors, live simulation, layer masks, events counters, registry/save/load, debug overlays and scripted smoke/selftest runs. Verified on both builds: smoke 45 checks, selftest 723 checks.
+- **Serialization and registry test suites** (`test_serialize_v07.lua`, `test_registry_v07.lua`) covering all 16 flag combinations, tampering/atomicity, partial counters/entities, sleep/hybrid-mask round trips, registry conflicts and default rules.
+
+### Changed
+
+- Restored Dynamic bodies keep their snapshot awake/sleepTime state; Static/Kinematic bodies restore awake. Restored worlds clear cached contacts and event pair state, and re-point collider caches to the restored world.
+
+## 0.8.0
+
+### Added
+
+- **Collision and trigger events.** `TLP2D.Event` provides six global callbacks with no-op defaults: `colliderBegin`, `collider`, `colliderEnd`, `triggerBegin`, `trigger`, `triggerEnd`. Collider events pass `(worldID, bodyID1, colliderID1, bodyID2, colliderID2)` in canonical `colliderID1 < colliderID2` order; trigger events pass `(worldID, triggerBodyID, triggerID, otherBodyID, colliderID)`. Detection is persistent (begin once, stay per substep, end once), layer-aware, includes sleeping bodies, ignores trigger–trigger and same-body pairs, and dispatches after each physics substep.
+- **Safe callback dispatch.** Queued events are validated against live entities and recorded body bindings before calling; callbacks may destroy entities/worlds, clear bodies or deserialize. `World.clearBodies` and `World.deserialize` reset event pair state silently; errors raised by callbacks propagate to the caller of `step`/`tick`.
+- **Trigger test suite and OO integration** (`test_event.lua`): canonical ordering, trigger geometry/layer filtering, sleeping-body detection, substep cadence, callback mutation safety, reset/deserialize behavior and wrapper dispatch.
+
+## 0.7.0
+
+This release redesigns entities around separate bodies, colliders and triggers and removes the legacy body-shape/material API.
+
+### Added
+
+- **Colliders and triggers as first-class entities.** Bodies store only pose/motion/CCD and own lists of colliders/triggers. Colliders carry local offset/rotation, shape, material, layer mask and a serializable flag; triggers mirror them without material or physics response. IDs are monotonic and independent per entity kind. Body factories now take only `worldID`; bodies start at `(0, 0)` with no shape. Add/remove/bind APIs: `createCollider`, `containsCollider`, `destroyCollider`, `setColliderBody`, local position/rotation, shape setters, material, layer/mask, serialization flags, and symmetric trigger APIs. Destroying a body cascades to its colliders/triggers; same-body colliders/triggers never pair.
+- **Per-collider mass, inertia, drag and combined material properties.** Dynamic mass sums collider density × area; inertia is computed about the body origin from every collider; bodies with no shaped collider have zero mass. `getBodyAABB` returns the union of attached shaped colliders. Static/kinematic bodies remain infinite mass; drag is applied per Dynamic body from combined collider materials.
+- **Named layers and hybrid masks.** `TLP2D.Layer` provides `register`, `getCount`, `getNames`, `contains`, `getMask`, `reset`, `serialize` and `deserialize`. Layers 1–32 map to integer bits; layers 33+ use hybrid name tables. Integer-only masks use a fast integer overlap test; hybrid masks switch the whole filter to a slower but complete path. Mask setting validates/clones atomically; `getColliderLayer`/`getTriggerLayer` dynamically match masks back to registered layers. Bit operations support `bit32` (Luau), `bit` (LuaJIT/Lua 5.2) and pure-Lua fallback.
+- **Body CCD flag plumbing and serialization** (`getBodyCCD`/`setBodyCCD`, snapshots, OO) ahead of the 0.10.0 solver sweep.
+- **New test suites** for collider lifecycle/mass, trigger behavior, layers, OO wrappers and v2 serialization; legacy regression suites are adapted through a development-only shim.
+
+### Changed
+
+- `TLP2D.Collider.DefaultMaterial` replaces `TLP2D.Body.DefaultMaterial`; new shaped colliders copy the current default material. `Material.reset(true)` clears built-ins and leaves material ID 0; shaped Dynamic colliders without a registered material raise on mass queries, stepping/ticking and serialization.
+- Serializer now only exposes `type` and `WorldFlags`; indirect world encoding is done by `World.serialize`/`deserialize`. World snapshot version 2 stores bodies, colliders, triggers, settings, CCD and sleep state by material name.
+- World and OO wrappers expose per-entity counts/iterators and `World.setBodySerializable` / collider / trigger toggles; OO wrappers manage their owned bodies/colliders/triggers and prune dead child wrappers.
+
+### Removed
+
+- Legacy `TLP2D.Body` shape/material/default-shape APIs and `TLP2D.Body.DefaultMaterial`; legacy `World.setBodyShape*`, `getBodyShape*`, `setBodyMaterial`, `getBodyMaterial`, `getBodyData`, `getBodyRadius`, `getBodyVertices`, `getBodyShapeRadiusOrVertices`, `World.getIterations`/`setIterations` and the old `getSolverIterations`/`setSolverIterations` aliases (use `getVelocityIterations`/`setVelocityIterations` and the collider APIs).
+
+### Fixed
+
+- Serializer environment checks compare literal environment names (`"LuaJIT"`, `"LuaJIT-WOS"`) so `LJBuffer` is selected correctly.
+- Object wrappers for colliders/triggers report deleted entities safely and validate cross-world body arguments before creating entities.
 ## 0.6.1
 
 ### Fixed
