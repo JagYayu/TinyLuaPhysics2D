@@ -6,6 +6,28 @@ All notable versions of TinyLuaPhysics2D. The library is a single pure-Lua file 
 
 Maintenance: TinyLuaPhysics was originally created and maintained by JagYayu (v0.3). Since v0.4.0, TinyLuaPhysics2D has been directed and maintained by JagYayu, with AI assisting in implementation, testing, documentation, and benchmarking.
 
+## 0.10.3
+
+### Fixed
+
+- **Hybrid table masks no longer crash collision filtering.** With only integer layers registered (the playground default), enabling a table mask such as `{[0]=mask}` made `layerMaskOverlap` call the integer fast path and fail with `bad argument #2 to 'band' (number expected, got table)`. The dispatcher now uses the hybrid path whenever either mask is not a number. Engine regression `test_layer_hybrid_table.lua` (table masks before hybrid mode, trigger masks and round-trips) brings the engine suite to **4356 tests / 24 files / 18 runtime configurations**.
+- **Playground keyboard shortcuts and timer feedback.** `S`, `R` and `Delete` now respond reliably: paused frames keep the last physics time/step count instead of overwriting them with zeros (so `S`/Step visibly increments Steps), `Delete` edits the active field when one is focused and deletes the selection otherwise, and preset loads, selection changes and focus loss commit or clear the active field. Physics timing uses `love.timer.getTime()` with three decimal places of milliseconds.
+- **Playground icon/label overlap and UTF-8 truncation.** Vector icon stroke widths are now scaled correctly, arrow heads are geometrically consistent, button labels align after the icon, and `UI:fitText` / `UI:wrapText` are UTF-8 safe (no decoder crash with Chinese text and proper CJK wrapping).
+- **Save-slot names JSON.** Numeric object-name keys are converted to strings before encoding the `.names` sidecar, so multi-slot saves work.
+
+### Added
+
+- **Brand refresh.** New generated icon (`docs/Icon.png`, `love-playground/assets/icon.png`) and README banner (`docs/Banner.png`, embedded at the top of both READMEs); the original artwork is kept as `docs/Icon-legacy.png`. The window title is now **TinyLuaPhysics2D - Playground** with the new icon.
+- **Theme system.** Pure-Lua JSON codec (`json.lua`), `theme/light.json` and `theme/dark.json` (40 interface + 29 viewport colours), startup loading of bundled and save-directory themes, live in-place theme application, and a fifth right-panel **Theme** tab to browse themes, edit every colour, rename/change the ID, reset and export `theme/<id>.json` into the LOVE save directory. Light stays the default; dark is fully rendered.
+- **Localization.** Startup-loaded locale catalogs `locale/en.json` and `locale/zh_cn.json` (284 keys, bundled only, not user-editable), English default, top-bar language toggle, translated panels/HUD/empty states/log levels, and a bundled OFL-licensed Noto Sans SC font so Chinese renders with real glyphs.
+- **Playground workflow features.** Open save folder button (injectable opener for tests), body/collider/trigger renaming (48-character limit) with case-insensitive search/filter, `.names` sidecar saved with slots, multi-world sessions (new, duplicate, switch, close, run all, pause all, simultaneous stepping, event/log routing per world, warning when more than two sessions are open or running, engine build switch blocked while multiple worlds are open), debug **Materials** overlay that draws every collider's material name, and a vector icon set used across the toolbar, tabs, panels and empty states.
+- **Playground verification.** Selftest expanded from 763 to **1371 checks** per build (standard and minified), covering JSON, icons, fonts, themes and export, save-directory opener, renaming/search, saved names, sessions, localization and UTF-8 text fitting; smoke remains 45 checks.
+
+### Changed
+
+- LuaRocks rockspec renamed to `tinyluaphysics2d-0.10.3-1.rockspec` (source tag `v0.10.3`); engine public API is unchanged apart from the layer-mask fix.
+- Coding style, playground READMEs (EN/ZH) and `love-playground/DESIGN.md` document themes, JSON rules, locales, icons, sessions and naming.
+
 ## 0.10.2
 
 ### Fixed

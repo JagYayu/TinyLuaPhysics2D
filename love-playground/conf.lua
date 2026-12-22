@@ -32,7 +32,8 @@ function love.conf(t)
 	t.identity = "TinyLuaPhysicsPlayground"
 	t.version = "11.5"
 	t.console = false
-	t.window.title = "TinyLuaPhysics2D - Physics Playground"
+	t.window.title = "TinyLuaPhysics2D - Playground"
+	t.window.icon = "assets/icon.png"
 	t.window.width = math.floor(BASE_WIDTH * scale + 0.5)
 	t.window.height = math.floor(BASE_HEIGHT * scale + 0.5)
 	t.window.minwidth = math.floor(MIN_WIDTH * scale + 0.5)

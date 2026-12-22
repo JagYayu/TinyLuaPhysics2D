@@ -20,8 +20,35 @@ consistent without adding dependencies.
 - **State is never colour-only.** Selection, active tabs, toggles, sleeping
   bodies, triggers, contact states and log levels have shape, position, text or
   weight cues in addition to colour.
-- **No new dependencies.** Only LOVE 11.5 primitives and the built-in font are
-  used; DPI awareness uses LuaJIT FFI on Windows with a scale-1 fallback.
+- **No new dependencies.** Only LOVE 11.5 primitives and the bundled OFL
+  Noto Sans SC font (with a system-font fallback) are used; DPI awareness uses
+  LuaJIT FFI on Windows with a scale-1 fallback.
+
+## v0.10.3 themes, locales and workspace
+
+- **Themes are data.** `UI.theme` and `UI.theme.viewport` remain the only
+  colour roles widgets read. `theme/light.json` (default) and `theme/dark.json`
+  define 40 interface and 29 viewport colours as 6-digit hex; `Theme.lua`
+  validates every key and `UI.applyTheme(data)` updates the live tables in place
+  so module-level `local theme = UI.theme` caches stay valid. Users can edit
+  colours live in the **Theme** tab and export a validated theme to
+  `<save directory>/theme/<id>.json`; startup loads bundled and user themes.
+- **Localization is bundled and loaded at startup.** `i18n.lua` reads
+  `locale/en.json` and `locale/zh_cn.json` (284 keys each); English is the
+  default and the top-bar globe button switches languages. Translation keys are
+  the English source strings; dynamic strings are formatted through `I18n.t`.
+  Hit-test names stay stable English identifiers. `UI:fitText` and
+  `UI:wrapText` operate on UTF-8 sequences so Chinese text wraps and truncates
+  without splitting code points.
+- **Icons are vector painters.** `icons.lua` draws 24 icons in a 0..1 coordinate
+  space under `love.graphics.scale(size, size)`; buttons reserve icon space
+  before measuring and left-align the icon+label pair. Noto Sans SC supplies
+  Chinese glyphs without relying on OS fonts.
+- **Workspace density.** The left panel adds a **Worlds** session list and
+  object search; right-panel tabs are Inspector / World / Debug / Theme / Save.
+  Sessions show a visible warning above two open or running worlds, and the HUD
+  repeats the warning. Theme-tab fields are ordinary token-styled fields; the
+  layout scrolls at the 1100x680 minimum.
 
 ## Colour system
 
@@ -248,7 +275,10 @@ text in secondary colour. Empty logs show a one-line explanation.
 | `panels.lua` | Top bar, left scene/create/lists, right inspector/world/debug/save, event log |
 | `render.lua` | World drawing, overlays, selection handles, HUD/help strip |
 | `playground.lua` | Application state, input handling, presets, serialization slots |
-| `selftest.lua`, `smoke.lua` | Automated LOVE checks; selftest 763 checks across both engine builds |
+| `json.lua`, `theme.lua` | Pure-Lua JSON encode/decode and validated light/dark theme loading/export |
+| `i18n.lua`, `locale/*.json` | Bundled English and Simplified Chinese interface catalogs |
+| `icons.lua`, `assets/` | Vector icons, app icon, bundled Noto Sans SC font + OFL license |
+| `selftest.lua`, `smoke.lua` | Automated LOVE checks; selftest 1371 checks across both engine builds |
 
 ## Verification
 
@@ -265,3 +295,10 @@ live window: selecting colliders and bodies from the viewport/list, dragging
 a body to topple the stack, double-clicking `Position X` and committing a new
 value with Enter, clicking Reset and Pause, switching to the World tab, and
 checking screenshots at 1440x900 and 1100x680 on a 200% DPI display.
+
+In v0.10.3 the live window was additionally verified in English and Simplified
+Chinese (all panels, HUD, log prefixes and bundled CJK glyphs), the dark theme
+switched from the Theme tab, the real keyboard shortcuts S/R/Delete checked
+while paused, and the new top bar / five-tab layout inspected at 1440x900 and
+1100x680. Automated selftest covers the new theme, locale, icon, naming,
+session and debug-material behaviour on both builds.

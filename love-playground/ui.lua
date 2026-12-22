@@ -3,6 +3,12 @@
 -- the active DPI scale so text and vector shapes stay pixel-sharp at 100%-400%,
 -- while hit rectangles and LOVE input coordinates remain in physical pixels.
 local DPI = require("dpi")
+local Icons = require("icons")
+local I18n = require("i18n")
+local function tr(text)
+	if type(text) == "string" then return I18n.t(text) end
+	return tostring(text)
+end
 
 local UI = {}
 UI.__index = UI
@@ -82,6 +88,7 @@ local colors = {
 	warningBg = palette.warning[100],
 	warningBorder = palette.warning[300],
 	danger = palette.danger[600],
+	dangerPressed = palette.danger[700],
 	dangerText = palette.danger[700],
 	dangerBg = palette.danger[50],
 	dangerSoft = palette.danger[100],
@@ -152,6 +159,47 @@ local viewport = {
 colors.viewport = viewport
 UI.theme = colors
 
+function UI.applyTheme(data)
+	for _, key in ipairs({"canvas","surface","surfaceSubtle","surfaceSunken","surfaceHover","surfacePressed",
+		"border","borderStrong","text","textSecondary","textMuted","textDisabled","textInverse",
+		"action","actionHover","actionPressed","actionSubtle","actionSubtleHover","actionText",
+		"focusRing","borderFocus","success","successBg","successBorder","warning","warningBg","warningBorder",
+		"danger","dangerPressed","dangerText","dangerBg","dangerSoft","dangerBorder","violet","violetText","violetBg",
+		"disabledBg","disabledBorder","white","black"}) do
+		local value = data.colors[key]
+		if value then colors[key] = hex(value) end
+	end
+	for _, key in ipairs({"background","grid","axis","static","kinematic","dynamic","sleeping",
+		"trigger","triggerActive","selection","selectionHalo","selectionFill","overlap","boundary",
+		"contactActive","contactIdle","normal","aabb","triggerAabb","handleFill","handleBorder",
+		"hudSurface","hudBorder","hudText","hudSecondary","hudMuted","helpSurface","helpText","shadow"}) do
+		local value = data.viewport[key]
+		if value then viewport[key] = hex(value) end
+	end
+	colors.bg = colors.canvas
+	colors.panel = colors.surface
+	colors.panelAlt = colors.surfaceSunken
+	colors.toolbar = colors.surface
+	colors.borderBright = colors.borderStrong
+	colors.button = colors.surface
+	colors.buttonHover = colors.surfaceHover
+	colors.buttonActive = colors.action
+	colors.buttonDanger = colors.danger
+	colors.buttonGreen = colors.action
+	colors.buttonOrange = colors.warning
+	colors.muted = colors.textMuted
+	colors.dim = colors.textMuted
+	colors.accent = colors.actionText
+	colors.green = colors.success
+	colors.yellow = colors.warning
+	colors.red = colors.danger
+	colors.magenta = colors.violet
+	colors.field = colors.surfaceSubtle
+	colors.fieldActive = colors.surface
+	colors.logBackground = colors.surfaceSubtle
+	colors.viewport = viewport
+end
+
 local space = {
 	none = 0,
 	xxs = px(2),
@@ -219,13 +267,19 @@ function UI.new()
 	self.clipStack = {}
 	self.mouseX = 0
 	self.mouseY = 0
+	local fontAsset = "assets/fonts/NotoSansSC-Regular.ttf"
+	local function loadFont(size)
+		local ok, font = pcall(love.graphics.newFont, fontAsset, size)
+		if ok and font then return font end
+		return love.graphics.newFont(size)
+	end
 	self.fonts = {
-		small = love.graphics.newFont(fontPx.small),
-		normal = love.graphics.newFont(fontPx.normal),
-		subtitle = love.graphics.newFont(fontPx.subtitle),
-		title = love.graphics.newFont(fontPx.title),
-		heading = love.graphics.newFont(fontPx.heading),
-		mono = love.graphics.newFont(fontPx.mono),
+		small = loadFont(fontPx.small),
+		normal = loadFont(fontPx.normal),
+		subtitle = loadFont(fontPx.subtitle),
+		title = loadFont(fontPx.title),
+		heading = loadFont(fontPx.heading),
+		mono = loadFont(fontPx.mono),
 	}
 	self.cursors = {}
 	self.cursorName = nil
@@ -350,64 +404,85 @@ function UI:shadow(x, y, w, h, radiusValue, level)
 	end
 end
 
-function UI:print(text, x, y, color, fontName)
+function UI:print(text, x, y, color, fontName, raw)
 	local font = self.fonts[fontName or "normal"]
 	love.graphics.setFont(font)
 	self:setColor(color or colors.text)
-	love.graphics.print(tostring(text), math.floor(x), math.floor(y))
+	love.graphics.print(raw and tostring(text) or tr(text), math.floor(x), math.floor(y))
 end
 
 function UI:printCentered(text, x, y, w, h, color, fontName)
-	local value = tostring(text)
+	local value = tr(text)
 	local font = self.fonts[fontName or "normal"]
 	local textWidth = font:getWidth(value)
 	local fontHeight = font:getHeight()
-	self:print(value, x + math.floor((w - textWidth) * 0.5), y + math.floor((h - fontHeight) * 0.5), color, fontName)
+	self:print(value, x + math.floor((w - textWidth) * 0.5), y + math.floor((h - fontHeight) * 0.5), color, fontName, true)
 end
 
 function UI:printRight(text, rightX, y, color, fontName)
-	local value = tostring(text)
+	local value = tr(text)
 	local font = self.fonts[fontName or "normal"]
-	self:print(value, rightX - font:getWidth(value), y, color, fontName)
+	self:print(value, rightX - font:getWidth(value), y, color, fontName, true)
 end
 
-function UI:fitText(text, fontName, maxWidth)
-	text = tostring(text)
+function UI:fitText(text, fontName, maxWidth, raw)
+ 	text = raw and tostring(text) or tr(text)
 	local font = self.fonts[fontName or "normal"]
 	if font:getWidth(text) <= maxWidth then return text end
 	if maxWidth <= 0 then return "" end
 	local suffix = "..."
 	local limit = math.max(0, maxWidth - font:getWidth(suffix))
-	local count = #text
-	while count > 0 and font:getWidth(text:sub(1, count)) > limit do count = count - 1 end
-	return text:sub(1, count) .. suffix
+	local result = {}
+	local length = 0
+	for char in text:gmatch("[%z\1-\127\194-\244][\128-\191]*") do
+		local nextText = table.concat(result, "", 1, length) .. char
+		if font:getWidth(nextText) > limit then break end
+		length = length + 1
+		result[length] = char
+	end
+	return table.concat(result, "", 1, length) .. suffix
 end
 
 function UI:wrapText(text, x, y, width, color, fontName, lineHeight)
 	local font = self.fonts[fontName or "normal"]
 	local step = lineHeight or (font:getHeight() + px(3))
 	local currentY = y
-	for paragraph in (tostring(text) .. "\n"):gmatch("(.-)\n") do
+	local value = tr(text)
+	local function emit(line)
+		if line == nil or line == "" then return end
+		self:print(self:fitText(line, fontName, width, true), x, currentY, color, fontName, true)
+		currentY = currentY + step
+	end
+	local function emitLong(word)
 		local line = ""
-		for word in paragraph:gmatch("%S+") do
-			local candidate = line == "" and word or (line .. " " .. word)
+		for char in word:gmatch("[%z\1-\127\194-\244][\128-\191]*") do
+			local candidate = line .. char
 			if line ~= "" and font:getWidth(candidate) > width then
-				self:print(line, x, currentY, color, fontName)
-				currentY = currentY + step
-				line = word
+				emit(line)
+				line = char
 			else
 				line = candidate
 			end
-			if line ~= "" and font:getWidth(line) > width then
-				self:print(self:fitText(line, fontName, width), x, currentY, color, fontName)
-				currentY = currentY + step
-				line = ""
+		end
+		return line
+	end
+	for paragraph in (value .. "\n"):gmatch("(.-)\n") do
+		local line = ""
+		for word in paragraph:gmatch("%S+") do
+			if font:getWidth(word) > width then
+				emit(line)
+				line = emitLong(word)
+			else
+				local candidate = line == "" and word or (line .. " " .. word)
+				if line ~= "" and font:getWidth(candidate) > width then
+					emit(line)
+					line = word
+				else
+					line = candidate
+				end
 			end
 		end
-		if line ~= "" then
-			self:print(line, x, currentY, color, fontName)
-			currentY = currentY + step
-		end
+		emit(line)
 	end
 	return currentY
 end
@@ -416,7 +491,10 @@ function UI:buttonWidth(label, opts)
 	opts = opts or {}
 	local fontName = opts.small and "small" or "normal"
 	local pad = opts.padX and UI.px(opts.padX) or (opts.small and size.buttonPadXSmall or size.buttonPadX)
-	return self.fonts[fontName]:getWidth(tostring(label)) + pad * 2
+ 	local displayLabel = opts.rawLabel and tostring(label) or tr(label)
+ 	local width = self.fonts[fontName]:getWidth(displayLabel) + pad * 2
+	if opts.icon then width = width + (opts.iconSize and UI.px(opts.iconSize) or px(14)) + px(6) end
+	return width
 end
 
 function UI:button(label, x, y, w, h, onClick, opts)
@@ -439,7 +517,7 @@ function UI:button(label, x, y, w, h, onClick, opts)
 		bg = pressed and colors.actionPressed or (hovered and colors.actionHover or colors.action)
 		border, borderW, textColor = bg, tokens.borderWidth, colors.textInverse
 	elseif variant == "danger" then
-		if hovered then bg, border, textColor = pressed and palette.danger[700] or colors.danger, colors.danger, colors.textInverse
+		if hovered then bg, border, textColor = pressed and colors.dangerPressed or colors.danger, colors.danger, colors.textInverse
 		else bg, border, textColor = colors.dangerBg, colors.dangerBorder, colors.dangerText end
 		borderW = tokens.borderWidth
 	elseif variant == "ghost" then
@@ -482,17 +560,20 @@ function UI:button(label, x, y, w, h, onClick, opts)
 	end
 	local fontName = opts.small and "small" or "normal"
 	local padX = opts.padX and UI.px(opts.padX) or (opts.small and size.buttonPadXSmall or size.buttonPadX)
-	local fitWidth = w - padX * 2
-	local labelText = self:fitText(label, fontName, fitWidth)
+	local iconSize = opts.icon and (opts.iconSize and UI.px(opts.iconSize) or px(14)) or 0
+	local iconGap = opts.icon and px(6) or 0
+	local fitWidth = w - padX * 2 - iconSize - iconGap
+	local labelText = self:fitText(label, fontName, fitWidth, opts.rawLabel)
 	local aligned = variant == "list"
-	local textX = x + padX
+	local totalW = self.fonts[fontName]:getWidth(labelText) + iconSize + iconGap
+	local textX = aligned and (x + padX) or (x + math.floor((w - totalW) * 0.5))
 	if active and variant == "list" then textX = textX + px(4) end
-	if aligned then
-		local font = self.fonts[fontName]
-		self:print(labelText, textX, y + math.floor((h - font:getHeight()) * 0.5), textColor, fontName)
-	else
-		self:printCentered(labelText, x, y, w, h, textColor, fontName)
+	if opts.icon then
+		Icons.draw(opts.icon, textX, y + math.floor((h - iconSize) * 0.5), iconSize, textColor)
+		textX = textX + iconSize + iconGap
 	end
+	local font = self.fonts[fontName]
+	self:print(labelText, textX, y + math.floor((h - font:getHeight()) * 0.5), textColor, fontName, true)
 	if not opts.disabled and onClick then
 		self:addHit(x, y, w, h, onClick, opts.name and opts or { name = label, cursor = "hand" })
 	end
@@ -508,7 +589,7 @@ function UI:toggle(label, x, y, w, checked, onToggle, opts)
 	local trackColor
 	if opts.disabled then trackColor = colors.disabledBorder
 	elseif checked then trackColor = hovered and colors.actionHover or colors.action
-	else trackColor = hovered and colors.borderStrong or palette.neutral[400] end
+	else trackColor = hovered and colors.borderStrong or colors.borderStrong end
 	self:rect(trackX, trackY, switchW, switchH, switchH * 0.5, trackColor)
 	if checked then self:strokeRect(trackX, trackY, switchW, switchH, switchH * 0.5, colors.actionHover, tokens.borderWidth) end
 	local knob = size.toggleKnob
@@ -519,8 +600,8 @@ function UI:toggle(label, x, y, w, checked, onToggle, opts)
 	local labelX = x + switchW + space.sm
 	local fontName = opts.small and "small" or "normal"
 	local textColor = opts.disabled and colors.textDisabled or colors.text
-	local labelText = self:fitText(label, fontName, w - switchW - space.sm)
-	self:print(labelText, labelX, y + math.floor((h - self.fonts[fontName]:getHeight()) * 0.5), textColor, fontName)
+ 	local labelText = self:fitText(label, fontName, w - switchW - space.sm, opts.rawLabel)
+ 	self:print(labelText, labelX, y + math.floor((h - self.fonts[fontName]:getHeight()) * 0.5), textColor, fontName, true)
 	if not opts.disabled and onToggle then
 		self:addHit(x, y, w, h, onToggle, { name = opts.name or label, cursor = "hand" })
 	end
@@ -556,7 +637,7 @@ local function drawFieldBox(self, id, text, boxX, boxY, boxW, boxH, onCommit, op
 	end
 	local textY = boxY + math.floor((boxH - font:getHeight()) * 0.5)
 	local textColor = opts.disabled and colors.textDisabled or colors.text
-	self:print(display, boxX + padX, textY, textColor, fontName)
+	self:print(display, boxX + padX, textY, textColor, fontName, true)
 	if active and (math.floor(love.timer.getTime() * 2) % 2 == 0) then
 		local cursorX = boxX + padX + font:getWidth(display) + px(1)
 		if cursorX < boxX + boxW - px(3) then
@@ -583,7 +664,7 @@ function UI:fieldRow(label, id, text, x, y, w, labelW, onCommit, opts)
 	local labelFont = "small"
 	local labelY = y + math.floor((h - self.fonts[labelFont]:getHeight()) * 0.5)
 	local labelColor = opts.disabled and colors.textDisabled or colors.textMuted
-	self:print(self:fitText(label, labelFont, labelW - space.xs), x, labelY, labelColor, labelFont)
+	self:print(self:fitText(label, labelFont, labelW - space.xs), x, labelY, labelColor, labelFont, true)
 	drawFieldBox(self, id, text, boxX, y, boxW, h, onCommit, opts)
 	return y + h
 end
@@ -592,7 +673,7 @@ function UI:field(label, id, text, x, y, w, onCommit, opts)
 	opts = opts or {}
 	local labelFont = "small"
 	local labelColor = opts.disabled and colors.textDisabled or colors.textMuted
-	self:print(self:fitText(label, labelFont, w), x, y, labelColor, labelFont)
+	self:print(self:fitText(label, labelFont, w), x, y, labelColor, labelFont, true)
 	local boxY = y + self.fonts[labelFont]:getHeight() + px(3)
 	local h = opts.height or size.field
 	drawFieldBox(self, id, text, x, boxY, w, h, onCommit, opts)
@@ -607,7 +688,7 @@ function UI:emptyState(title, description, x, y, w, opts)
 		self:rect(x, y, w, h, radius.md, colors.surfaceSunken)
 		self:strokeRect(x, y, w, h, radius.md, colors.border, tokens.borderWidth)
 		local font = self.fonts.small
-		self:print(self:fitText(title, "small", w - pad * 2), x + pad, y + math.floor((h - font:getHeight()) * 0.5), colors.textMuted, "small")
+ 		self:print(self:fitText(title, "small", w - pad * 2), x + pad, y + math.floor((h - font:getHeight()) * 0.5), colors.textMuted, "small", true)
 		return y + h
 	end
 	local iconSize = px(40)
@@ -618,7 +699,7 @@ function UI:emptyState(title, description, x, y, w, opts)
 	local smallFont = self.fonts.small
 	local lineStep = smallFont:getHeight() + px(3)
 	local lineCount = 0
-	local textValue = description or ""
+ 	local textValue = tr(description or "")
 	for paragraph in (textValue .. "\n"):gmatch("(.-)\n") do
 		local line = ""
 		for word in paragraph:gmatch("%S+") do
@@ -640,11 +721,9 @@ function UI:emptyState(title, description, x, y, w, opts)
 	local bottom = math.max(iconY + iconSize, afterTitle + lineCount * lineStep) + pad
 	self:rect(x, y, w, bottom - y, radius.lg, colors.surfaceSubtle)
 	self:rect(iconX, iconY, iconSize, iconSize, radius.md, colors.actionSubtle)
-	self:strokeRect(iconX + px(10), iconY + px(11), px(14), px(12), px(2), colors.action, tokens.borderWidth + px(0.5))
-	self:hline(iconX + px(13), iconY + px(16), px(8), colors.action, tokens.borderWidth)
-	self:hline(iconX + px(13), iconY + px(19), px(5), colors.action, tokens.borderWidth)
-	self:print(self:fitText(title, "subtitle", x + w - pad - textX), textX, textY, colors.text, "subtitle")
-	local descY = self:wrapText(textValue, textX, afterTitle, textW, colors.textMuted, "small")
+	Icons.draw("inbox", iconX + px(9), iconY + px(9), px(22), colors.action)
+ 	self:print(self:fitText(title, "subtitle", x + w - pad - textX), textX, textY, colors.text, "subtitle", true)
+ 	local descY = self:wrapText(textValue, textX, afterTitle, textW, colors.textMuted, "small")
 	self:strokeRect(x, y, w, bottom - y, radius.lg, colors.border, tokens.borderWidth)
 	return bottom
 end
@@ -669,6 +748,9 @@ end
 function UI:keypressed(key)
 	if not self.activeField then return false end
 	if key == "backspace" then
+		local text = self.activeField.text
+		if #text > 0 then self.activeField.text = text:sub(1, #text - 1) end
+	elseif key == "delete" then
 		local text = self.activeField.text
 		if #text > 0 then self.activeField.text = text:sub(1, #text - 1) end
 	elseif key == "escape" then

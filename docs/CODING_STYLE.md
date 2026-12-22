@@ -393,8 +393,8 @@ over recomputing values in hot loops.
   `.tools/love/lovec.exe love-playground --smoke --engine=standard|minified` and
   `--selftest --engine=standard|minified` (set `APPDATA` to a writable workspace
   directory under the sandbox). The playground reads `dist/` directly, so no
-  copy/sync step is needed after building. Keep smoke at 45 checks and selftest
-  at 763 checks. When adding public World/Body/Collider/Trigger APIs, expose OO
+ copy/sync step is needed after building. Keep smoke at 45 checks and selftest
+  at 1371 checks. When adding public World/Body/Collider/Trigger APIs, expose OO
   wrappers and playground controls if applicable.
 - New API changes require updating `.tools/dev/tests/` suites (`test_collider.lua`,
   `test_trigger.lua`, `test_layer.lua`, `test_event.lua`, `test_serialize_v07.lua`,
@@ -445,6 +445,39 @@ over recomputing values in hot loops.
   buttons, tabs, toggles and viewport drag with real input when desktop
   automation is available. Do not leave `crash.log`, `selftest.log` or
   `smoke.log` in `love-playground/` after testing.
+- **Themes are data; roles are the API.** Theme JSON files live in
+  `love-playground/theme/` (version 1, id, name, all 40 `colors` and 29
+  `viewport` keys as `#rrggbb`). `UI.applyTheme` must mutate `UI.theme` and
+  `UI.theme.viewport` in place so cached module locals stay valid. Widgets read
+  semantic roles only; never hardcode hex values or palette shades in panels.
+  Theme exports go to `<save directory>/theme/<id>.json` through validated
+  serialization; sanitize ids and keep light as the default.
+- **Localization keys are the English source strings.** All visible text goes
+  through `t` / `I18n.t` and must exist in both `locale/en.json` and
+  `locale/zh_cn.json` (bundled at startup; users cannot add locales). Keep hit
+  names stable English identifiers even when the visible label is translated.
+  Pass preformatted strings with `raw=true`, use `%s`/`%d` placeholders for
+  dynamic values, and never slice UTF-8 by bytes — use `UI:fitText` /
+  `UI:wrapText`; CJK glyphs rely on the bundled Noto Sans SC font and its OFL
+  license.
+- **Icons are vector painters.** Register new icons in `icons.lua` in a 0..1
+  coordinate space rendered under `love.graphics.scale(size, size)`; pass
+  `Icons.draw(name, x, y, size, color)` from widgets and keep strokes/arrow
+  heads proportional to the local unit space (never clamp sub-pixel stroke
+  widths to 1 in local units).
+- **JSON and sidecar files.** `json.lua` rejects non-finite numbers, cycles and
+  non-string object keys; convert numeric keys (for example object ids in
+  `.names`) to strings before encoding. Theme and save metadata are validated
+  on load; shell/opener actions must be injectable (`saveDirOpener`/`dryRun`)
+  so selftests never launch external processes.
+- **Multi-world sessions and names.** `App.sessions` owns the engine worlds;
+  active-session fields on `App` are kept in sync by `storeActiveSession`/
+  `activateSession`. Route engine event callbacks through
+  `App.sessionByWorldID[worldID]` so logs/counters stay per session. Custom
+  object names live in `session.names` (trimmed, max 48 UTF-8 characters), are
+  saved in the `.names` sidecar, and default labels are localized. Use
+  `app.SESSION_WARNING_THRESHOLD` for the >2 sessions warning and block engine
+  switching while more than one world is open.
 
 ## 8. Quick checklist for a change
 

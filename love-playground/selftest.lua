@@ -544,7 +544,7 @@ function SelfTest:run()
 
 	-- Save tab, registries and snapshot save/load.
 	local slot = 1
-	local extensions = { ".world", ".material", ".shape", ".layer", ".meta" }
+	local extensions = { ".world", ".material", ".shape", ".layer", ".meta", ".names" }
 	for _, ext in ipairs(extensions) do love.filesystem.remove(app:slotFile(slot, ext)) end
 	T.Material.register("TestMat", 3.1, 0.2, 0.5, 0.4, T.Material.FrictionCombine.Average, 0.15, 0.05)
 	T.Material.setDefaultMaterial("TestMat")
@@ -657,6 +657,330 @@ function SelfTest:run()
 	check(#app.bodyList > 0, "original engine reloads preset")
 	yieldFrame()
 	check(T.version == versionBefore, "original engine version matches")
+
+	-- v0.10.3: JSON, themes, icons, localization, save-dir opener, names/search, sessions.
+	do
+		local UI = require("ui")
+		local Theme = require("theme")
+		local I18n = require("i18n")
+		local Json = require("json")
+		local Icons = require("icons")
+		local function lastLogText()
+			local entry = app.eventLog[#app.eventLog]
+			return entry and entry.text or ""
+		end
+		-- JSON roundtrip and strictness.
+		local encoded = Json.encode({ b = 2, a = { 1, 2, 3 }, text = "line\n\"quoted\" 中文" })
+		local decoded, decodeErr = Json.decode(encoded)
+		check(decoded ~= nil and decodeErr == nil, "JSON roundtrip decodes")
+		check(decoded.a[2] == 2 and decoded.b == 2 and decoded.text:find("中文", 1, true) ~= nil, "JSON roundtrip values")
+		local badJson, badErr = Json.decode("{bad")
+		check(badJson == nil and badErr ~= nil, "JSON decoder rejects malformed input")
+		local nanOk, nanResult = pcall(Json.encode, { value = 0 / 0 })
+		check(nanOk == false or nanResult == nil, "JSON encoder rejects non-finite numbers")
+
+		-- Fonts and icons.
+		check(app.ui.fonts.small:hasGlyphs("TinyLuaPhysics2D 中文") == true, "bundled font supports Latin and CJK glyphs")
+		local iconNames = Icons.names()
+		check(#iconNames >= 20, "icon set is populated")
+		local iconCanvas = love.graphics.newCanvas(64, 64)
+		for _, iconName in ipairs(iconNames) do
+			love.graphics.setCanvas(iconCanvas)
+			love.graphics.clear(0, 0, 0, 0)
+			Icons.draw(iconName, 8, 8, 48, { 1, 1, 1, 1 })
+			love.graphics.setCanvas()
+			local pixels = iconCanvas:newImageData()
+			local painted = 0
+			for py = 0, 63 do
+				for px = 0, 63 do
+					local _, _, _, alpha = pixels:getPixel(px, py)
+					if alpha > 0 then painted = painted + 1 end
+				end
+			end
+			check(painted > 10, "icon draws visible pixels: " .. iconName)
+		end
+		iconCanvas:release()
+
+		-- Theme registry, live editing and export.
+		app:loadPreset("Stack")
+		syncWorld()
+		app.running = false
+		app:storeActiveSession()
+		yieldFrame()
+		check(Theme.get("light") ~= nil and Theme.get("dark") ~= nil, "bundled light and dark themes loaded")
+		check(Theme.activeId == "light", "default theme is light")
+		check(Theme.validate({}) == false, "theme validator rejects empty data")
+		check(Theme.sanitizeId("Hello World! 1") == "hello-world-1", "theme id sanitizer")
+		local themeRef, viewportRef = UI.theme, UI.theme.viewport
+		clickHit("tab_theme")
+		yieldFrame()
+		check(app.rightTab == "theme", "Theme tab button")
+		check(findHit("theme_light") ~= nil and findHit("theme_dark") ~= nil, "theme list buttons exist")
+		clickHit("theme_dark")
+		yieldFrame()
+		local dark = Theme.get("dark")
+		check(Theme.activeId == "dark" and UI.theme == themeRef and UI.theme.viewport == viewportRef, "dark theme applies in place")
+		check(Theme.colorToHex(UI.theme.canvas) == dark.colors.canvas and Theme.colorToHex(UI.theme.viewport.background) == dark.viewport.background, "dark theme colors reach UI and viewport")
+		clickHit("theme_light")
+		yieldFrame()
+		check(Theme.activeId == "light" and Theme.colorToHex(UI.theme.canvas) == Theme.get("light").colors.canvas, "light theme restores")
+		setFieldViaUI("theme_color_action", "#123456")
+		check(app.themeDraft.colors.action == "#123456" and Theme.colorToHex(UI.theme.action) == "#123456", "theme color field updates live draft")
+		setFieldViaUI("theme_color_action", "not-a-color")
+		check(app.themeDraft.colors.action == "#123456" and lastLogText():find("Invalid color", 1, true) ~= nil, "invalid theme color rejected")
+		setFieldViaUI("theme_viewport_background", "#010203")
+		check(app.themeDraft.viewport.background == "#010203" and Theme.colorToHex(UI.theme.viewport.background) == "#010203", "viewport color field updates live")
+		clickHit("theme_reset")
+		yieldFrame()
+		check(app.themeDraft.colors.action == Theme.get("light").colors.action and app.themeDraft.viewport.background == Theme.get("light").viewport.background, "theme reset restores active theme")
+		setFieldViaUI("theme_id", "Selftest Theme!")
+		setFieldViaUI("theme_name", "Selftest Theme")
+		check(app.themeDraft.id == "selftest-theme", "theme id field sanitizes")
+		setFieldViaUI("theme_color_action", "#336699")
+		clickHit("theme_export")
+		yieldFrame()
+		check(love.filesystem.getInfo("theme/selftest-theme.json") ~= nil, "theme export writes save-directory theme file")
+		check(Theme.byId["selftest-theme"] ~= nil and Theme.activeId == "selftest-theme", "exported theme is reloaded and applied")
+		local exportedText = love.filesystem.read("theme/selftest-theme.json")
+		local exported = exportedText and Json.decode(exportedText)
+		check(exported and exported.id == "selftest-theme" and exported.name == "Selftest Theme" and exported.colors.action == "#336699", "exported theme JSON contains draft values")
+		check(Theme.validate(exported) == true, "exported theme validates")
+		love.filesystem.remove("theme/selftest-theme.json")
+		Theme.loadAll()
+		Theme.apply("light")
+		app.themeDraft = Theme.copyData(Theme.get("light"))
+		yieldFrame()
+		check(Theme.activeId == "light" and Theme.get("selftest-theme") == nil, "theme test file cleaned up")
+
+		-- Save directory opener (dry-run, injectable opener and failure path).
+		clickHit("tab_save")
+		yieldFrame()
+		local dryOk, expectedCommand, saveDir = app:openSaveDirectory({ dryRun = true })
+		check(dryOk == true and type(expectedCommand) == "string" and #expectedCommand > 0 and saveDir == love.filesystem.getSaveDirectory(), "save dir dry-run command")
+		check(expectedCommand:find("explorer.exe", 1, true) ~= nil or expectedCommand:find("open", 1, true) ~= nil or expectedCommand:find("xdg-open", 1, true) ~= nil, "save dir command uses platform opener")
+		local capturedCommand
+		app.saveDirOpener = function(command) capturedCommand = command end
+		clickHit("open_save_dir")
+		yieldFrame()
+		check(capturedCommand == expectedCommand and lastLogText():find("Opened save directory", 1, true) ~= nil, "Open save folder button invokes opener and logs")
+		app.saveDirOpener = nil
+		local failed, failedCommand = app:openSaveDirectory({ opener = function() error("opener-failed") end })
+		check(failed == false and failedCommand == expectedCommand and lastLogText():find("Could not open save directory", 1, true) ~= nil, "save dir opener failure is logged")
+
+		-- Object renaming, search and .names persistence.
+		app:loadPreset("Stack")
+		syncWorld()
+		app.running = false
+		app:storeActiveSession()
+		yieldFrame()
+		clickHit("create_dynamic")
+		yieldFrame()
+		clickHit("tab_inspector")
+		yieldFrame()
+		local namedBody = app.selection.id
+		local namedCollider = app.colliderList[#app.colliderList]
+		setFieldViaUI("body_name", "Hero")
+		check(app:getObjectName("body", namedBody) == "Hero", "body name field sets custom name")
+		check(app:objectDisplayName("body", namedBody):find("Hero", 1, true) ~= nil, "display name includes custom name")
+		yieldFrame()
+		setFieldViaUI("body_name", string.rep("x", 80))
+		check(#app:getObjectName("body", namedBody) == 48, "object name is capped at 48 characters")
+		yieldFrame()
+		setFieldViaUI("body_name", "Hero")
+		app:refreshLists()
+		yieldFrame()
+		setFieldViaUI("object_search", "Hero")
+		yieldFrame()
+		check(app.searchText == "Hero", "search field updates query")
+		check(findHit("object_body_" .. namedBody) ~= nil and findHit("object_body_1") == nil, "search filters body list")
+		check(findHit("object_collider_" .. namedCollider) == nil, "search filters collider list too")
+		setFieldViaUI("object_search", "")
+		yieldFrame()
+		check(findHit("object_body_1") ~= nil and findHit("object_collider_" .. namedCollider) ~= nil, "clearing search restores lists")
+		app:select("collider", namedCollider)
+		yieldFrame()
+		setFieldViaUI("collider_name", "Shield")
+		check(app:getObjectName("collider", namedCollider) == "Shield", "collider name field sets custom name")
+		yieldFrame()
+		clickHit("create_trigger")
+		yieldFrame()
+		local namedTrigger = app.selection.id
+		setFieldViaUI("trigger_name", "Zone")
+		check(app:getObjectName("trigger", namedTrigger) == "Zone", "trigger name field sets custom name")
+		yieldFrame()
+		for _, flag in ipairs({ "world", "bodies", "colliders", "triggers" }) do app.saveFlags[flag] = true end
+		clickHit("tab_save")
+		yieldFrame()
+		clickHit("save_slot_2")
+		yieldFrame()
+		check(app:hasSlot(2) and love.filesystem.getInfo(app:slotFile(2, ".names")) ~= nil, "save slot writes names file")
+		app:loadPreset("Pile")
+		syncWorld()
+		yieldFrame()
+		clickHit("load_slot_2")
+		yieldFrame()
+		syncWorld()
+		check(app:getObjectName("body", namedBody) == "Hero" and app:getObjectName("collider", namedCollider) == "Shield" and app:getObjectName("trigger", namedTrigger) == "Zone", "load slot restores object names")
+		for _, ext in ipairs({ ".world", ".material", ".shape", ".layer", ".meta", ".names" }) do
+			love.filesystem.remove(app:slotFile(2, ext))
+		end
+		app:loadPreset("Stack")
+		syncWorld()
+		app.running = false
+		app:storeActiveSession()
+		yieldFrame()
+
+		-- Multi-world sessions: create, isolation, events, all-run, duplicate, warning, close.
+		while #app.sessions > 1 do app:closeSession(#app.sessions) end
+		app:switchSession(1)
+		yieldFrame()
+		syncWorld()
+		app:loadPreset("Stack")
+		syncWorld()
+		app.running = false
+		app:storeActiveSession()
+		yieldFrame()
+		local session1 = app.session
+		local world1 = app.worldID
+		local sessionCountBefore = #app.sessions
+		clickHit("session_new")
+		yieldFrame()
+		syncWorld()
+		check(#app.sessions == sessionCountBefore + 1 and app.sessionIndex == #app.sessions, "New world button creates and activates a session")
+		local session2 = app.session
+		local world2 = app.worldID
+		check(world2 ~= world1 and W.exists(world1) and W.exists(world2), "both worlds coexist in the engine registry")
+		local c1Begin, c2Begin = session1.eventCounts.colliderBegin, session2.eventCounts.colliderBegin
+		local c1End, c2End = session1.eventCounts.colliderEnd, session2.eventCounts.colliderEnd
+		local log1Before, log2Before = #session1.eventLog, #session2.eventLog
+		T.Event.colliderBegin(world1, 1, 901, 2, 902)
+		T.Event.colliderEnd(world1, 1, 901, 2, 902)
+		check(session1.eventCounts.colliderBegin == c1Begin + 1 and session1.eventCounts.colliderEnd == c1End + 1, "events update the owning session counters")
+		check(#session1.eventLog == log1Before + 2 and #session2.eventLog == log2Before, "events route logs only to the owning session")
+		check(session2.eventCounts.colliderBegin == c2Begin and session2.eventCounts.colliderEnd == c2End, "other session counters untouched")
+		clickHit("preset_Pile")
+		yieldFrame()
+		syncWorld()
+		world2 = app.worldID
+		check(W.exists(world1) and W.exists(world2) and world2 ~= world1, "preset change keeps both worlds alive")
+		check(app.currentPreset == "Pile" and session1.currentPreset == "Stack", "preset change is isolated per session")
+		clickHit("session_1")
+		yieldFrame()
+		syncWorld()
+		check(app.worldID == world1 and app.currentPreset == "Stack" and #app.bodyList == 6, "session list switches active world")
+		setFieldViaUI("session_name", "Lab A")
+		check(app.sessions[1].name == "Lab A", "world name field renames active session")
+		check(app:renameSession(nil, "   ") == false and app.sessions[1].name == "Lab A", "blank world name rejected")
+		app:pauseAllSessions()
+		check(app:runningSessionCount() == 0, "Pause all stops every world")
+		for _, world in ipairs({ world1, world2 }) do
+			W.setGravity(world, 0, 0)
+			W.setBodyPosition(world, 4, 6, 12)
+			W.setBodyVelocity(world, 4, 1, 0)
+			W.wakeBody(world, 4)
+		end
+		local px1 = W.getBodyPosition(world1, 4)
+		local px2 = W.getBodyPosition(world2, 4)
+		app:runAllSessions()
+		check(app:runningSessionCount() == 2, "Run all runs every world")
+		app:update(1 / 60)
+		app:update(1 / 60)
+		local nx1 = W.getBodyPosition(world1, 4)
+		local nx2 = W.getBodyPosition(world2, 4)
+		check(nx1 > px1 and nx2 > px2, "update simulates both worlds simultaneously")
+		check((session1.stats.lastSteps or 0) > 0 and (session2.stats.lastSteps or 0) > 0, "each session records its own step count")
+		app:pauseAllSessions()
+		check(app:runningSessionCount() == 0, "Pause all after multi-world update")
+		app:switchSession(1)
+		yieldFrame()
+		syncWorld()
+		local countBeforeDuplicate = #app.sessions
+		local bodyCountBefore = #app.bodyList
+		local dupPos = W.getBodyPosition(world1, 2)
+		check(app:duplicateSession() == true, "duplicate session succeeds")
+		yieldFrame()
+		syncWorld()
+		check(#app.sessions == countBeforeDuplicate + 1 and app.worldID ~= world1 and #app.bodyList == bodyCountBefore, "duplicated session has independent world and same body count")
+		local dupPos2 = W.getBodyPosition(app.worldID, 2)
+		check(math.abs(dupPos2 - dupPos) < 1e-6, "duplicated session copies body state")
+		check(app.sessions[app.sessionIndex].name:find("copy", 1, true) ~= nil, "duplicated session name marks it as a copy")
+		local engineBefore = app.engineName
+		check(app:setEngine(otherEngine) == false and app.engineName == engineBefore, "engine switch blocked while multiple worlds are open")
+		local created = app:createSession("Stack", "Third")
+		yieldFrame()
+		syncWorld()
+		check(created ~= nil and #app.sessions > app.SESSION_WARNING_THRESHOLD, "third world opens")
+		local warnedOpen = false
+		for _, entry in ipairs(app.session.eventLog) do
+			if entry.text:find("Warning: many worlds are open", 1, true) then warnedOpen = true end
+		end
+		check(warnedOpen, "open-world warning logged above threshold")
+		app:runAllSessions()
+		local warnedRun = false
+		for _, entry in ipairs(app.session.eventLog) do
+			if entry.text:find("Warning: many worlds are running at once", 1, true) then warnedRun = true end
+		end
+		check(warnedRun, "running-world warning logged above threshold")
+		yieldFrame()
+		local closedWorld = app.worldID
+		check(app:closeSession() == true and not W.exists(closedWorld) and app.sessionByWorldID[closedWorld] == nil, "Close world destroys engine world and mapping")
+		yieldFrame()
+		while #app.sessions > 1 do
+			clickHit("session_close")
+			yieldFrame()
+			syncWorld()
+		end
+		check(#app.sessions == 1 and W.exists(app.worldID), "only active valid world remains")
+		check(app:closeSession() == false and #app.sessions == 1, "cannot close the last world")
+
+		-- Debug material labels overlay.
+		clickHit("tab_debug")
+		yieldFrame()
+		local materialsBefore = app.debug.materials
+		clickHit("Materials")
+		check(app.debug.materials == not materialsBefore, "Materials debug toggle")
+		yieldFrame()
+		check(findHit("Materials") ~= nil, "Materials toggle redrawn")
+		clickHit("Materials")
+		check(app.debug.materials == materialsBefore, "Materials debug toggle restored")
+		yieldFrame()
+
+		-- Localization catalogs, live language switch, CJK wrapping and unchanged hit names.
+		clickHit("tab_inspector")
+		yieldFrame()
+		local enKeys = 0
+		for key, value in pairs(I18n.strings.en) do
+			enKeys = enKeys + 1
+			local zhValue = I18n.strings.zh_cn[key]
+			check(type(value) == "string" and type(zhValue) == "string" and #zhValue > 0, "Chinese catalog covers: " .. tostring(key))
+		end
+		check(enKeys >= 250, "localization catalogs are comprehensive")
+		check(I18n.t("No such localization key") == "No such localization key", "missing key falls back to source text")
+		clickHit("language_toggle")
+		yieldFrame()
+		check(I18n.code() == "zh_cn" and app.language == "zh_cn", "language toggle switches to Simplified Chinese")
+		check(I18n.t("Scene & Objects") == "场景与对象", "Chinese translation lookup")
+		local fitted = app.ui:fitText("这是一个很长的中文对象名称需要被安全截断", "small", 60, true)
+		check(fitted:sub(-3) == "...", "fitText truncates UTF-8 safely")
+		local wrappedY = app.ui:wrapText("这是一段较长的中文提示文字用来验证自动换行不会截断多字节字符。", 0, 0, 120, UI.theme.text, "small")
+		check(wrappedY > app.ui.fonts.small:getHeight(), "wrapText wraps long CJK text onto multiple lines")
+		clickHit("tab_theme")
+		yieldFrame()
+		check(findHit("theme_light") ~= nil and findHit("run") ~= nil, "hit names stay stable after language switch")
+		for _, tab in ipairs({ "world", "debug", "theme", "save", "inspector" }) do
+			clickHit("tab_" .. tab)
+			yieldFrame()
+		end
+		clickHit("language_toggle")
+		yieldFrame()
+		check(I18n.code() == "en" and app.language == "en", "language toggle returns to English")
+		check(app:setLanguage("xx") == false, "unknown language rejected")
+		app:loadPreset("Stack")
+		syncWorld()
+		app.running = false
+		app:storeActiveSession()
+		yieldFrame()
+	end
 	return true
 end
 

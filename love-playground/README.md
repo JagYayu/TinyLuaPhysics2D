@@ -4,6 +4,10 @@ A small, self-contained [LOVE 11.5](https://love2d.org/) desktop playground for
 TinyLuaPhysics2D. Inspect, edit, build live demo scenes, drag bodies, toggle
 sleeping/CCD/broadphase modes, watch contacts, triggers and events, and save or
 load snapshots without writing a line of Lua.
+It also includes light and dark JSON themes with an in-app theme designer and
+export, bundled English and Simplified Chinese localization, a vector icon set,
+multi-world sessions, object renaming and search, a save-directory shortcut and
+debug material labels.
 
 The playground contains **no copy of the engine**. At startup `engine.lua`
 resolves `../dist/TinyLuaPhysics2D.lua` (standard build) or
@@ -37,8 +41,8 @@ to the sibling `../dist/` automatically. If you only have the source files and
 not the repository layout, place a self-contained copy at
 `love-playground/engine/standard.lua` (or `minified.lua`) as a fallback.
 
-The window title shows the engine version and current build (standard/minified)
-in the top bar. The **Build: standard/minified** button reloads the same scene
+The window title is **TinyLuaPhysics2D - Playground**. The top bar shows the
+engine version and current build, and the **Build: standard/minified** button reloads the same scene
 with the other distribution so you can compare speed and behavior.
 
 ## Design and high-DPI rendering
@@ -54,27 +58,49 @@ text and vector shapes stay pixel-sharp instead of being bitmap upscaled.
 See [`DESIGN.md`](DESIGN.md) for the full token table, component recipes and
 contrast measurements.
 
+**Themes, locales, icons and fonts (v0.10.3).** The interface ships with
+`theme/light.json` (default) and `theme/dark.json`; every colour is a semantic
+token loaded at startup, and themes placed in the LOVE save directory under
+`theme/` are loaded too. The **Theme** tab edits all 69 colours live, renames
+the theme, and exports a validated JSON theme back to the save directory.
+Visible text is translated through `I18n.t` using the bundled `locale/en.json`
+and `locale/zh_cn.json` catalogs (English is the default; the top-bar globe
+button switches to Simplified Chinese). Chinese glyphs come from the bundled
+OFL-licensed Noto Sans SC font in `assets/fonts/`. Toolbar, tabs, panels and
+empty states use the vector icon set in `icons.lua`.
+
 ## What is in the window?
 
 - **Top bar** — Run/Pause, Step, Reset scene, Move/Rotate tools, time scale,
-  engine build switch, Fit view.
+  engine build switch, Fit view and the language toggle (EN / 中文).
 - **Left panel** — scene presets (`Stack`, `Pyramid`, `Pile`, `Bounce`,
-  `Sensors`, `CCD`), creation buttons, and the body/collider/trigger list.
+  `Sensors`, `CCD`), creation buttons, and the body/collider/trigger list. The
+  **Worlds** section creates, duplicates, switches, renames, runs/pauses or
+  closes sessions; a warning appears when more than two sessions are open or
+  running. The **Search objects** field filters the lists by custom or default
+  name.
 - **Viewport** — live scene with optional overlays (grid, AABBs, contacts and
   normals, feature IDs, triggers, sleep markers, CCD sweeps, velocity arrows).
   Drag objects directly when the Move or Rotate tool is active.
-- **Right panel** — four tabs:
+- **Right panel** — five tabs:
   - **Inspector** — edit the selected body, collider or trigger: type, transform,
     velocity, CCD and serializable flags, sleep state, shape, material, layer or
-    hybrid layer mask, and local transform.
+    hybrid layer mask, local transform, and a custom **Name** (up to 48 UTF-8
+    characters).
   - **World** — solver and timestep tuning (gravity, velocity/position
     iterations, substeps, position correction, penetration slop, restitution
     threshold, fixed timestep, sleeping thresholds, boundary, broadphase mode,
     grid size, maximum hash cells, Wake all / Sleep all).
-  - **Debug** — overlay toggles, performance numbers (FPS, physics ms/step,
-    bodies/colliders/triggers/contacts/awake count), event counters and reset.
+  - **Debug** — overlay toggles (including **Materials**, which labels every
+    collider with its material name), performance numbers (FPS, high-resolution
+    physics ms/step, bodies/colliders/triggers/contacts/awake count), event
+    counters and reset.
+  - **Theme** — browse loaded themes, edit the theme name/ID and all interface
+    and viewport colour tokens with live preview, reset, or export the theme to
+    `<save directory>/theme/<id>.json`.
   - **Save** — choose `WorldFlags` sections, save/load three local snapshot slots
-    (world plus material/shape/layer registries), and see the LOVE save directory.
+    (world, registries and a `.names` sidecar), open the save folder in the
+    system file manager, and see the LOVE save directory.
 
 ### Controls
 
@@ -107,12 +133,19 @@ kinematic overlap (Sensors), and CCD swept collisions through a thin wall (CCD).
 | `engine.lua` | Resolves and loads the engine from `../dist/` (fallback `engine/<build>.lua`) |
 | `playground.lua` | App state, presets, editing actions, save slots |
 | `panels.lua`, `layout.lua`, `ui.lua` | Panels, layout and immediate-mode widgets |
+| `json.lua`, `theme.lua`, `theme/*.json` | Pure-Lua JSON codec and the validated light/dark theme files |
+| `i18n.lua`, `locale/*.json` | Startup-loaded interface catalogs (English, Simplified Chinese) |
+| `icons.lua`, `assets/` | Vector icon painters, app icon, bundled Noto Sans SC font and OFL license |
 | `render.lua` | World drawing, picking helpers and debug overlays |
 | `smoke.lua`, `selftest.lua` | Headless smoke and UI self-test drivers |
 
 ## Automated checks
 
-Both builds pass 45 smoke checks and 763 selftest checks (including active-field
+Both builds pass 45 smoke checks and **1371 selftest checks** (including JSON and
+theme round-trips/export, every icon painting pixels, Latin and CJK glyph coverage,
+live theme switching, language switching and UTF-8 text fitting, the
+save-directory opener, object renaming/search, saved names, multi-world sessions
+and simultaneous stepping, session warnings, debug material labels, active-field
 double-click regression, DPI-aware hit visibility and all panel/tab interactions).
 
 Headless runs from the repository root (Windows commands shown):

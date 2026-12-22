@@ -109,3 +109,7 @@ end
 function love.textinput(text)
 	if game and not runner then game:textinput(text) end
 end
+
+function love.focus(focused)
+	if game and not runner and game.focus then game:focus(focused) end
+end

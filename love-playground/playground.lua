@@ -4,9 +4,14 @@ local Render = require("render")
 local UI = require("ui")
 local Engine = require("engine")
 local Panels = require("panels")
+local Theme = require("theme")
+local I18n = require("i18n")
+local Json = require("json")
 
 local App = {}
 App.__index = App
+App.SESSION_WARNING_THRESHOLD = 2
+App.MAX_OBJECT_NAME = 48
 
 local function clamp(v, lo, hi)
 	if v < lo then return lo end
@@ -75,16 +80,16 @@ local function formatVectorTable(mask)
 end
 
 local function shapeLabel(T, shape)
-	if shape == T.Shape.Type.Circle then return "Circle" end
-	if shape == T.Shape.Type.Rectangle then return "Rectangle" end
-	if shape == T.Shape.Type.Polygon then return "Polygon" end
-	return "None"
+	if shape == T.Shape.Type.Circle then return I18n.t("Circle") end
+	if shape == T.Shape.Type.Rectangle then return I18n.t("Rectangle") end
+	if shape == T.Shape.Type.Polygon then return I18n.t("Polygon") end
+	return I18n.t("None")
 end
 
 local function bodyTypeLabel(T, bodyType)
-	if bodyType == T.Body.Type.Static then return "Static" end
-	if bodyType == T.Body.Type.Kinematic then return "Kinematic" end
-	return "Dynamic"
+	if bodyType == T.Body.Type.Static then return I18n.t("Static") end
+	if bodyType == T.Body.Type.Kinematic then return I18n.t("Kinematic") end
+	return I18n.t("Dynamic")
 end
 
 function App.new(options)
@@ -93,40 +98,248 @@ function App.new(options)
 	self.engineName = options.engine or "standard"
 	if self.engineName ~= "minified" then self.engineName = "standard" end
 	self.T = Engine.load(self.engineName)
-	self.ui = UI.new()
-	self.camera = { x = 0, y = 4, zoom = 42 }
 	self.debug = {
 		grid = true, aabb = false, contacts = true, normals = false,
-		featureIDs = false, triggers = true, sleep = true, ccd = false, velocities = false,
+		featureIDs = false, triggers = true, sleep = true, ccd = false, velocities = false, materials = false,
 	}
-	self.selection = { kind = nil, id = nil }
 	self.tool = "move"
-	self.running = true
-	self.timeScale = 1
-	self.eventLog = {}
-	self.eventCounts = { colliderBegin = 0, collider = 0, colliderEnd = 0, triggerBegin = 0, trigger = 0, triggerEnd = 0 }
-	self.overlaps = { collider = {}, trigger = {} }
-	self.stats = { fps = 0, physicsMs = 0, lastSteps = 0, bodyCount = 0, colliderCount = 0, triggerCount = 0, contactCount = 0, awakeCount = 0 }
 	self.rightTab = "inspector"
+	self.saveFlags = { world = true, bodies = true, colliders = true, triggers = true }
+	self.drag = nil
+	self.pan = nil
+
+	-- Bundled themes and locale catalogs load once at startup.
+	I18n.loadAll()
+	Theme.loadAll()
+	Theme.apply(Theme.activeId or "light")
+	local activeTheme = Theme.get()
+	self.themeDraft = activeTheme and Theme.copyData(activeTheme) or nil
+	self.ui = UI.new()
+	self.ui:beginFrame()
+
+	-- Sessions: the App fields below mirror the active session.
+	self.sessions = {}
+	self.sessionByWorldID = {}
+	self.sessionSerial = 0
+	self.sessionIndex = 0
+	self.session = nil
 	self.leftScroll = 0
 	self.rightScroll = 0
 	self.leftScrollMax = 0
 	self.rightScrollMax = 0
-	self.saveFlags = { world = true, bodies = true, colliders = true, triggers = true }
-	self.spawnCounter = 0
-	self.currentPreset = "Stack"
-	self.bodyList = {}
-	self.colliderList = {}
-	self.triggerList = {}
-	self.boundaryInputs = { minX = "", minY = "", maxX = "", maxY = "" }
-	self.drag = nil
-	self.pan = nil
-	self.worldID = nil
+	self.searchText = ""
 	self.lastPhysicsMs = 0
 	self:setupRegistries()
-	self:loadPreset("Stack")
-	self:addLog("Playground ready. Space run/pause, S step, R reset, F frame view.", UI.theme.muted)
+	self:installEvents()
+	self:createSession("Stack", nil, true)
+	self:addLog(I18n.t("Playground ready. Space run/pause, S step, R reset, F frame view."), UI.theme.muted)
 	return self
+end
+
+local function newEventCounts()
+	return { colliderBegin = 0, collider = 0, colliderEnd = 0, triggerBegin = 0, trigger = 0, triggerEnd = 0 }
+end
+
+function App:newSessionState(presetName)
+	self.sessionSerial = self.sessionSerial + 1
+	local id = self.sessionSerial
+	if not self.presets[presetName] then presetName = self.presetOrder[1] end
+	local preset = self.presets[presetName]
+	local cam = preset and preset.camera or { x = 0, y = 4, zoom = 42 }
+	return {
+		id = id,
+		name = I18n.t("World %d", id),
+		currentPreset = presetName,
+		worldID = nil,
+		running = true,
+		timeScale = 1,
+		lastPhysicsMs = 0,
+		spawnCounter = 0,
+		leftScroll = 0, rightScroll = 0, leftScrollMax = 0, rightScrollMax = 0,
+		searchText = "",
+		camera = { x = cam.x, y = cam.y, zoom = cam.zoom },
+		selection = { kind = nil, id = nil },
+		eventLog = {},
+		eventCounts = newEventCounts(),
+		overlaps = { collider = {}, trigger = {} },
+		stats = { fps = 0, physicsMs = 0, lastSteps = 0, bodyCount = 0, colliderCount = 0, triggerCount = 0, contactCount = 0, awakeCount = 0 },
+		bodyList = {}, colliderList = {}, triggerList = {},
+		boundaryInputs = { minX = "", minY = "", maxX = "", maxY = "" },
+		names = { body = {}, collider = {}, trigger = {} },
+	}
+end
+
+function App:storeActiveSession()
+	local s = self.session
+	if not s then return end
+	s.worldID = self.worldID
+	s.currentPreset = self.currentPreset
+	s.running = self.running
+	s.timeScale = self.timeScale
+	s.lastPhysicsMs = self.lastPhysicsMs or 0
+	s.spawnCounter = self.spawnCounter or 0
+	s.leftScroll = self.leftScroll or 0
+	s.rightScroll = self.rightScroll or 0
+	s.leftScrollMax = self.leftScrollMax or 0
+	s.rightScrollMax = self.rightScrollMax or 0
+	s.searchText = self.searchText or ""
+	s.camera = self.camera
+	s.selection = self.selection
+	s.eventLog = self.eventLog
+	s.eventCounts = self.eventCounts
+	s.overlaps = self.overlaps
+	s.stats = self.stats
+	s.bodyList = self.bodyList
+	s.colliderList = self.colliderList
+	s.triggerList = self.triggerList
+	s.boundaryInputs = self.boundaryInputs
+	s.names = self.names
+	if s.worldID then self.sessionByWorldID[s.worldID] = s end
+end
+
+function App:activateSession(index)
+	index = index or self.sessionIndex
+	local s = self.sessions[index]
+	if not s then return false end
+	if self.session and self.session ~= s then self:storeActiveSession() end
+	self.sessionIndex = index
+	self.session = s
+	self.worldID = s.worldID
+	self.currentPreset = s.currentPreset
+	self.running = s.running
+	self.timeScale = s.timeScale
+	self.lastPhysicsMs = s.lastPhysicsMs or 0
+	self.spawnCounter = s.spawnCounter or 0
+	self.leftScroll = s.leftScroll or 0
+	self.rightScroll = s.rightScroll or 0
+	self.leftScrollMax = s.leftScrollMax or 0
+	self.rightScrollMax = s.rightScrollMax or 0
+	self.searchText = s.searchText or ""
+	self.camera = s.camera
+	self.selection = s.selection
+	self.eventLog = s.eventLog
+	self.eventCounts = s.eventCounts
+	self.overlaps = s.overlaps
+	self.stats = s.stats
+	self.bodyList = s.bodyList
+	self.colliderList = s.colliderList
+	self.triggerList = s.triggerList
+	self.boundaryInputs = s.boundaryInputs
+	self.names = s.names
+	if s.worldID then self.sessionByWorldID[s.worldID] = s end
+	self.drag, self.pan = nil, nil
+	self:refreshLists()
+	self:refreshStats()
+	if self.ui then self.ui:beginFrame() end
+	return true
+end
+
+function App:createSession(presetName, displayName, silent)
+	if self.session then self:storeActiveSession() end
+	local s = self:newSessionState(presetName or "Stack")
+	if displayName and trim(displayName) ~= "" then s.name = trim(displayName):sub(1, 48) end
+	self.sessions[#self.sessions + 1] = s
+	self:activateSession(#self.sessions)
+	self:loadPreset(s.currentPreset)
+	if not silent then self:addLog(I18n.t("Created world '%s'.", s.name), UI.theme.accent) end
+	if #self.sessions > App.SESSION_WARNING_THRESHOLD then
+		self:addLog(I18n.t("Warning: many worlds are open. Running several worlds at once can cause severe lag."), UI.theme.warning)
+	end
+	return s
+end
+
+function App:switchSession(index)
+	if not self.sessions[index] or index == self.sessionIndex then return false end
+	if self.ui and self.ui.activeField then self.ui:commitField() end
+	self:activateSession(index)
+	self:addLog(I18n.t("Switched to world '%s'.", self.session.name), UI.theme.muted)
+	return true
+end
+
+function App:closeSession(index)
+	index = index or self.sessionIndex
+	if #self.sessions <= 1 then
+		self:addLog(I18n.t("Cannot close the last world."), UI.theme.yellow)
+		return false
+	end
+	local s = self.sessions[index]
+	if not s then return false end
+	if self.ui and self.ui.activeField then self.ui:commitField() end
+	if s == self.session then self:storeActiveSession() end
+	local W = self.T.World
+	if s.worldID then
+		pcall(W.destroy, s.worldID)
+		self.sessionByWorldID[s.worldID] = nil
+	end
+	table.remove(self.sessions, index)
+	local nextIndex = self.sessionIndex
+	if index < self.sessionIndex then nextIndex = self.sessionIndex - 1
+	elseif index == self.sessionIndex then nextIndex = math.min(index, #self.sessions) end
+	self.session = nil
+	self:activateSession(nextIndex)
+	self:addLog(I18n.t("Closed world '%s'.", s.name), UI.theme.muted)
+	return true
+end
+
+function App:duplicateSession()
+	local srcWorld = self.worldID
+	local srcSession = self.session
+	local ok, buffer = pcall(self.T.World.serialize, srcWorld, 15)
+	if not ok then self:addLog(I18n.t("Duplicate failed: %s", tostring(buffer)), UI.theme.red); return false end
+	local copies = { body = {}, collider = {}, trigger = {} }
+	for kind, map in pairs(srcSession.names) do
+		for id, name in pairs(map) do copies[kind][id] = name end
+	end
+	local presetName = self.currentPreset
+	local baseName = srcSession.name
+	local newSession = self:createSession(presetName, baseName .. " " .. I18n.t("copy"))
+	local okLoad, err = pcall(self.T.World.deserialize, self.worldID, buffer, 15)
+	if not okLoad then
+		self:addLog(I18n.t("Duplicate load failed: %s", tostring(err)), UI.theme.red)
+	else
+		self.names = copies
+		self:storeActiveSession()
+		self:refreshLists()
+		self:refreshStats()
+		self:syncBoundaryInputs()
+		self:addLog(I18n.t("Duplicated world as '%s'.", newSession.name), UI.theme.accent)
+	end
+	return true
+end
+
+function App:renameSession(index, name)
+	index = index or self.sessionIndex
+	local s = self.sessions[index]
+	if not s then return false end
+	name = trim(name or ""):sub(1, 48)
+	if name == "" then self:addLog(I18n.t("World name cannot be empty"), UI.theme.yellow); return false end
+	s.name = name
+	if s == self.session then self.session.name = name end
+	self:addLog(I18n.t("Renamed world to '%s'.", name), UI.theme.muted)
+	return true
+end
+
+function App:runningSessionCount()
+	local count = 0
+	for _, s in ipairs(self.sessions) do if s.running then count = count + 1 end end
+	return count
+end
+
+function App:runAllSessions()
+	self:storeActiveSession()
+	for _, s in ipairs(self.sessions) do s.running = true end
+	self.running = self.session and self.session.running or self.running
+	self:addLog(I18n.t("Running all worlds (%d).", #self.sessions), UI.theme.muted)
+	if #self.sessions > App.SESSION_WARNING_THRESHOLD then
+		self:addLog(I18n.t("Warning: many worlds are running at once. This can cause severe lag."), UI.theme.warning)
+	end
+end
+
+function App:pauseAllSessions()
+	self:storeActiveSession()
+	for _, s in ipairs(self.sessions) do s.running = false end
+	self.running = false
+	self:addLog(I18n.t("Paused all worlds."), UI.theme.muted)
 end
 
 function App:setupRegistries()
@@ -150,49 +363,64 @@ function App:setupRegistries()
 	self.predefinedShapeNames = { "Triangle", "Diamond", "Hexagon" }
 end
 
+function App:addSessionLog(session, text, color)
+	local log = session and session.eventLog or self.eventLog
+	log[#log + 1] = { text = I18n.t(tostring(text)), color = color or UI.theme.text }
+	if #log > 300 then table.remove(log, 1) end
+end
+
 function App:addLog(text, color)
-	self.eventLog[#self.eventLog + 1] = { text = tostring(text), color = color or UI.theme.text }
-	if #self.eventLog > 300 then table.remove(self.eventLog, 1) end
+	self:addSessionLog(self.session, text, color)
+end
+
+function App:clearLog()
+	local log = self.eventLog
+	for i = #log, 1, -1 do log[i] = nil end
 end
 
 function App:installEvents()
 	local T = self.T
 	local app = self
+	local function sessionFor(worldID)
+		return app.sessionByWorldID[worldID]
+	end
 	T.Event.colliderBegin = function(worldID, bodyID1, colliderID1, bodyID2, colliderID2)
-		if worldID ~= app.worldID then return end
-		app.eventCounts.colliderBegin = app.eventCounts.colliderBegin + 1
-		app.overlaps.collider[tostring(colliderID1) .. ":" .. tostring(colliderID2)] = true
-		app:addLog(string.format("colliderBegin C%d(B%d) <-> C%d(B%d)", colliderID1, bodyID1, colliderID2, bodyID2), UI.theme.green)
+		local s = sessionFor(worldID); if not s then return end
+		s.eventCounts.colliderBegin = s.eventCounts.colliderBegin + 1
+		s.overlaps.collider[tostring(colliderID1) .. ":" .. tostring(colliderID2)] = true
+		app:addSessionLog(s, string.format("colliderBegin C%d(B%d) <-> C%d(B%d)", colliderID1, bodyID1, colliderID2, bodyID2), UI.theme.green)
 	end
 	T.Event.collider = function(worldID)
-		if worldID == app.worldID then app.eventCounts.collider = app.eventCounts.collider + 1 end
+		local s = sessionFor(worldID)
+		if s then s.eventCounts.collider = s.eventCounts.collider + 1 end
 	end
 	T.Event.colliderEnd = function(worldID, bodyID1, colliderID1, bodyID2, colliderID2)
-		if worldID ~= app.worldID then return end
-		app.eventCounts.colliderEnd = app.eventCounts.colliderEnd + 1
-		app.overlaps.collider[tostring(colliderID1) .. ":" .. tostring(colliderID2)] = nil
-		app:addLog(string.format("colliderEnd   C%d(B%d) <-> C%d(B%d)", colliderID1, bodyID1, colliderID2, bodyID2), UI.theme.muted)
+		local s = sessionFor(worldID); if not s then return end
+		s.eventCounts.colliderEnd = s.eventCounts.colliderEnd + 1
+		s.overlaps.collider[tostring(colliderID1) .. ":" .. tostring(colliderID2)] = nil
+		app:addSessionLog(s, string.format("colliderEnd   C%d(B%d) <-> C%d(B%d)", colliderID1, bodyID1, colliderID2, bodyID2), UI.theme.muted)
 	end
 	T.Event.triggerBegin = function(worldID, triggerBodyID, triggerID, otherBodyID, colliderID)
-		if worldID ~= app.worldID then return end
-		app.eventCounts.triggerBegin = app.eventCounts.triggerBegin + 1
-		app.overlaps.trigger[tostring(triggerID) .. ":" .. tostring(colliderID)] = { triggerID = triggerID, colliderID = colliderID, otherBodyID = otherBodyID }
-		app:addLog(string.format("triggerBegin  T%d(B%d) <-> C%d(B%d)", triggerID, triggerBodyID, colliderID, otherBodyID), UI.theme.yellow)
+		local s = sessionFor(worldID); if not s then return end
+		s.eventCounts.triggerBegin = s.eventCounts.triggerBegin + 1
+		s.overlaps.trigger[tostring(triggerID) .. ":" .. tostring(colliderID)] = { triggerID = triggerID, colliderID = colliderID, otherBodyID = otherBodyID }
+		app:addSessionLog(s, string.format("triggerBegin  T%d(B%d) <-> C%d(B%d)", triggerID, triggerBodyID, colliderID, otherBodyID), UI.theme.yellow)
 	end
 	T.Event.trigger = function(worldID)
-		if worldID == app.worldID then app.eventCounts.trigger = app.eventCounts.trigger + 1 end
+		local s = sessionFor(worldID)
+		if s then s.eventCounts.trigger = s.eventCounts.trigger + 1 end
 	end
 	T.Event.triggerEnd = function(worldID, triggerBodyID, triggerID, otherBodyID, colliderID)
-		if worldID ~= app.worldID then return end
-		app.eventCounts.triggerEnd = app.eventCounts.triggerEnd + 1
-		app.overlaps.trigger[tostring(triggerID) .. ":" .. tostring(colliderID)] = nil
-		app:addLog(string.format("triggerEnd    T%d(B%d) <-> C%d(B%d)", triggerID, triggerBodyID, colliderID, otherBodyID), UI.theme.muted)
+		local s = sessionFor(worldID); if not s then return end
+		s.eventCounts.triggerEnd = s.eventCounts.triggerEnd + 1
+		s.overlaps.trigger[tostring(triggerID) .. ":" .. tostring(colliderID)] = nil
+		app:addSessionLog(s, string.format("triggerEnd    T%d(B%d) <-> C%d(B%d)", triggerID, triggerBodyID, colliderID, otherBodyID), UI.theme.muted)
 	end
 end
 
 function App:clearOverlaps()
-	self.overlaps.collider = {}
-	self.overlaps.trigger = {}
+	for k in pairs(self.overlaps.collider) do self.overlaps.collider[k] = nil end
+	for k in pairs(self.overlaps.trigger) do self.overlaps.trigger[k] = nil end
 end
 
 function App:purgeOverlaps()
@@ -263,37 +491,43 @@ function App:syncBoundaryInputs()
 	local W, w = self.T.World, self.worldID
 	if not w or not W.exists(w) then return end
 	local minX, minY, maxX, maxY = W.getBoundary(w)
+	local inputs = self.boundaryInputs
 	if minX then
-		self.boundaryInputs = { minX = tostring(minX), minY = tostring(minY), maxX = tostring(maxX), maxY = tostring(maxY) }
+		inputs.minX, inputs.minY, inputs.maxX, inputs.maxY = tostring(minX), tostring(minY), tostring(maxX), tostring(maxY)
 	else
-		self.boundaryInputs = { minX = "", minY = "", maxX = "", maxY = "" }
+		inputs.minX, inputs.minY, inputs.maxX, inputs.maxY = "", "", "", ""
 	end
 end
 
 function App:loadPreset(name)
 	local T = self.T
 	local W = T.World
+	if self.ui then self.ui.activeField = nil end
+	if self.worldID then self.sessionByWorldID[self.worldID] = nil end
 	if self.worldID and W.exists(self.worldID) then W.destroy(self.worldID) end
 	self.worldID = W.create()
 	self.drag, self.pan = nil, nil
 	self:clearOverlaps()
 	for k in pairs(self.eventCounts) do self.eventCounts[k] = 0 end
-	self:installEvents()
+	for _, map in pairs(self.names) do for id in pairs(map) do map[id] = nil end end
 	local preset = self.presets[name] or self.presets[self.presetOrder[1]]
 	self.currentPreset = preset.name
 	self.selection.kind, self.selection.id = nil, nil
 	self.spawnCounter = 0
 	self.leftScroll, self.rightScroll = 0, 0
+	self.leftScrollMax, self.rightScrollMax = 0, 0
+	self.searchText = ""
 	self:applySettings(preset.settings or {})
 	preset.build(self)
-	self.camera = { x = preset.camera.x, y = preset.camera.y, zoom = preset.camera.zoom }
+	self.camera.x, self.camera.y, self.camera.zoom = preset.camera.x, preset.camera.y, preset.camera.zoom
 	if preset.debug then
 		for key, value in pairs(preset.debug) do self.debug[key] = value end
 	end
 	self:syncBoundaryInputs()
 	self:refreshLists()
 	self:refreshStats()
-	self:addLog("Loaded preset '" .. preset.name .. "': " .. preset.description, UI.theme.accent)
+	self:storeActiveSession()
+	self:addLog(I18n.t("Loaded preset '%s': %s", I18n.t(preset.name), I18n.t(preset.description)), UI.theme.accent)
 end
 
 function App:setEngine(name)
@@ -302,6 +536,10 @@ function App:setEngine(name)
 		return false
 	end
 	if name == self.engineName then return true end
+	if #self.sessions > 1 then
+		self:addLog(I18n.t("Close extra worlds before switching the engine build."), UI.theme.yellow)
+		return false
+	end
 	local ok, newT = pcall(Engine.load, name)
 	if not ok then
 		self:addLog("Failed to load engine: " .. tostring(newT), UI.theme.red)
@@ -311,8 +549,9 @@ function App:setEngine(name)
 	self.T = newT
 	self.engineName = name
 	self:setupRegistries()
+	self:installEvents()
 	self:loadPreset(self.presets[previousPreset] and previousPreset or "Stack")
-	self:addLog("Switched engine build to " .. name, UI.theme.accent)
+	self:addLog(I18n.t("Switched engine build to %s", name), UI.theme.accent)
 	return true
 end
 
@@ -376,18 +615,105 @@ end
 
 function App:refreshLists()
 	local W, w, T = self.T.World, self.worldID, self.T
-	local bodies, colliders, triggers = {}, {}, {}
+	local bodies, colliders, triggers = self.bodyList, self.colliderList, self.triggerList
+	for i = #bodies, 1, -1 do bodies[i] = nil end
+	for i = #colliders, 1, -1 do colliders[i] = nil end
+	for i = #triggers, 1, -1 do triggers[i] = nil end
 	if w and W.exists(w) then
 		for _, id in W.iterateBodyIDs(w) do bodies[#bodies + 1] = id end
 		for _, id in W.iterateColliderIDs(w) do colliders[#colliders + 1] = id end
 		for _, id in W.iterateTriggerIDs(w) do triggers[#triggers + 1] = id end
 	end
-	self.bodyList, self.colliderList, self.triggerList = bodies, colliders, triggers
 	local kind, id = self.selection.kind, self.selection.id
 	if kind == "body" and not W.hasBody(w, id) then self.selection.kind, self.selection.id = nil, nil end
 	if kind == "collider" and not W.containsCollider(w, id) then self.selection.kind, self.selection.id = nil, nil end
 	if kind == "trigger" and not W.containsTrigger(w, id) then self.selection.kind, self.selection.id = nil, nil end
+	for nameKind, map in pairs(self.names) do
+		for objectID in pairs(map) do
+			local exists = false
+			if w and W.exists(w) then
+				if nameKind == "body" then exists = W.hasBody(w, objectID)
+				elseif nameKind == "collider" then exists = W.containsCollider(w, objectID)
+				elseif nameKind == "trigger" then exists = W.containsTrigger(w, objectID) end
+			end
+			if not exists then map[objectID] = nil end
+		end
+	end
 	self:purgeOverlaps()
+end
+
+local MAX_OBJECT_NAME = 48
+
+function App:getObjectName(kind, id)
+	local map = self.names and self.names[kind]
+	return map and map[id] or nil
+end
+
+function App:defaultObjectLabel(kind, id)
+	local T, W, w = self.T, self.T.World, self.worldID
+	if not w or not W.exists(w) then return tostring(kind) .. " #" .. tostring(id) end
+	if kind == "body" then
+		if not W.hasBody(w, id) then return I18n.t("Body #%d", id) end
+		local bodyType = W.getBodyType(w, id)
+		local label = I18n.t("Body #%d  %s", id, bodyTypeLabel(T, bodyType))
+		if bodyType == T.Body.Type.Dynamic and not W.isBodyAwake(w, id) then label = label .. I18n.t("  [sleep]") end
+		return label
+	elseif kind == "collider" then
+		local bodyID = W.getColliderBody(w, id)
+		return I18n.t("Collider #%d  B%s  %s", id, bodyID and tostring(bodyID) or "-", shapeLabel(T, W.getColliderShape(w, id)))
+	else
+		local bodyID = W.getTriggerBody(w, id)
+		return I18n.t("Trigger #%d  B%s  %s", id, bodyID and tostring(bodyID) or "-", shapeLabel(T, W.getTriggerShape(w, id)))
+	end
+end
+
+function App:objectDisplayName(kind, id)
+	local custom = self:getObjectName(kind, id)
+	if custom then return custom .. "  #" .. tostring(id) end
+	return self:defaultObjectLabel(kind, id)
+end
+
+function App:objectMatchesSearch(kind, id)
+	local query = trim(self.searchText or ""):lower()
+	if query == "" then return true end
+	local custom = self:getObjectName(kind, id)
+	local haystack = (custom and (custom .. " " .. self:defaultObjectLabel(kind, id)) or self:defaultObjectLabel(kind, id)):lower()
+	return haystack:find(query, 1, true) ~= nil or tostring(id) == query
+end
+
+function App:setSearchText(text)
+	self.searchText = trim(text or "")
+	self.leftScroll = 0
+	if self.ui then self.ui:beginFrame() end
+end
+
+function App:setObjectName(kind, id, text)
+	local W, w = self.T.World, self.worldID
+	local exists = false
+	if w and W.exists(w) then
+		if kind == "body" then exists = W.hasBody(w, id)
+		elseif kind == "collider" then exists = W.containsCollider(w, id)
+		elseif kind == "trigger" then exists = W.containsTrigger(w, id) end
+	end
+	if not exists then self:addLog(I18n.t("Rename failed: object no longer exists"), UI.theme.red); return false end
+	local clean = trim(text or "")
+	if clean == "" then
+		self.names[kind][id] = nil
+	else
+		if utf8 and utf8.len then
+			local length = utf8.len(clean)
+			if length and length > MAX_OBJECT_NAME then
+				local cut = utf8.offset(clean, MAX_OBJECT_NAME + 1)
+				clean = clean:sub(1, cut - 1)
+			end
+		elseif #clean > MAX_OBJECT_NAME then clean = clean:sub(1, MAX_OBJECT_NAME) end
+		self.names[kind][id] = clean
+	end
+	local kindTitle = I18n.t(kind == "body" and "Body" or (kind == "collider" and "Collider" or "Trigger"))
+	if clean == "" then self:addLog(I18n.t("Reset name for %s #%d", kindTitle, id), UI.theme.muted)
+	else self:addLog(I18n.t("Renamed %s #%d to '%s'", kindTitle, id, clean), UI.theme.accent) end
+	if self.ui then self.ui:beginFrame() end
+	return true
 end
 
 function App:refreshStats()
@@ -411,21 +737,30 @@ function App:refreshStats()
 	end
 end
 
+function App:now()
+	if love and love.timer and love.timer.getTime then
+		local ok, value = pcall(love.timer.getTime)
+		if ok and type(value) == "number" then return value end
+	end
+	return os.clock()
+end
+
 function App:update(dt)
 	dt = dt or 0
 	if dt < 0 then dt = 0 end
 	if dt > 0.1 then dt = 0.1 end
-	local W, w = self.T.World, self.worldID
-	if not w or not W.exists(w) then return end
-	local steps = 0
-	if self.running and dt > 0 then
-		local t0 = os.clock()
-		steps = W.tick(w, dt * self.timeScale) or 0
-		self.lastPhysicsMs = (os.clock() - t0) * 1000
-	else
-		self.lastPhysicsMs = 0
+	local W = self.T.World
+	self:storeActiveSession()
+	for _, session in ipairs(self.sessions) do
+		local w = session.worldID
+		if w and W.exists(w) and session.running and dt > 0 then
+			local t0 = self:now()
+			local steps = W.tick(w, dt * session.timeScale) or 0
+			session.lastPhysicsMs = (self:now() - t0) * 1000
+			session.stats.lastSteps = steps
+		end
 	end
-	self.stats.lastSteps = steps
+	if self.session then self.lastPhysicsMs = self.session.lastPhysicsMs or self.lastPhysicsMs end
 	self:refreshLists()
 	self:refreshStats()
 end
@@ -435,14 +770,15 @@ function App:stepOnce()
 	if not w or not W.exists(w) then return 0 end
 	local fixed = W.getFixedStep(w)
 	local dt = fixed or (1 / 60)
-	local t0 = os.clock()
+	local t0 = self:now()
 	local ok, err = pcall(W.step, w, dt)
-	self.lastPhysicsMs = (os.clock() - t0) * 1000
+	self.lastPhysicsMs = (self:now() - t0) * 1000
 	if not ok then
 		self:addLog("Step failed: " .. tostring(err), UI.theme.red)
 		return 0
 	end
 	self.stats.lastSteps = 1
+	self:storeActiveSession()
 	self:refreshLists()
 	if self.ui then self.ui:beginFrame() end -- keep hits valid if called between frames
 	self:refreshStats()
@@ -503,6 +839,7 @@ end
 
 function App:toggleRunning()
 	self.running = not self.running
+	self:storeActiveSession()
 	self:addLog(self.running and "Simulation running" or "Simulation paused", UI.theme.muted)
 end
 
@@ -521,6 +858,72 @@ end
 
 function App:toggleDebug(key)
 	self.debug[key] = not self.debug[key]
+end
+
+function App:selectTheme(id)
+	local ok, err = Theme.apply(id)
+	if not ok then self:addLog(I18n.t("Theme change failed: %s", tostring(err)), UI.theme.red); return false end
+	local data = Theme.get(id)
+	self.themeDraft = data and Theme.copyData(data) or nil
+	self:addLog(I18n.t("Applied theme '%s'.", data and data.name or tostring(id)), UI.theme.accent)
+	return true
+end
+
+function App:setThemeColor(scope, key, value)
+	if not self.themeDraft or not self.themeDraft[scope] or self.themeDraft[scope][key] == nil then return false end
+	local clean = trim(value or ""):lower()
+	if clean:sub(1, 1) ~= "#" then clean = "#" .. clean end
+	if not Theme.isHex(clean) then
+		self:addLog(I18n.t("Invalid color '%s' (use #rrggbb)", tostring(value)), UI.theme.red)
+		return false
+	end
+	self.themeDraft[scope][key] = clean
+	UI.applyTheme(self.themeDraft)
+	return true
+end
+
+function App:setThemeText(field, text)
+	if not self.themeDraft then return false end
+	if field == "name" then
+		local clean = trim(text or ""):sub(1, 64)
+		if clean == "" then self:addLog(I18n.t("Theme name cannot be empty"), UI.theme.yellow); return false end
+		self.themeDraft.name = clean
+	elseif field == "id" then
+		self.themeDraft.id = Theme.sanitizeId(text or "")
+	else return false end
+	return true
+end
+
+function App:resetThemeDraft()
+	local data = Theme.get()
+	if not data then return false end
+	self.themeDraft = Theme.copyData(data)
+	UI.applyTheme(self.themeDraft)
+	return true
+end
+
+function App:exportTheme()
+	if not self.themeDraft then return false end
+	local ok, result = Theme.export(self.themeDraft.id, self.themeDraft.name, self.themeDraft.colors, self.themeDraft.viewport)
+	if not ok then self:addLog(I18n.t("Theme export failed: %s", tostring(result)), UI.theme.red); return false end
+	local saved = Theme.get(self.themeDraft.id)
+	if saved then self.themeDraft = Theme.copyData(saved) end
+	self:addLog(I18n.t("Exported theme '%s' to %s", self.themeDraft.name, tostring(result)), UI.theme.green)
+	return true
+end
+
+function App:setLanguage(code)
+	if not I18n.setLanguage(code) then return false end
+	self.language = code
+	self:addLog(I18n.t("Language: %s", I18n.label(code)), UI.theme.muted)
+	return true
+end
+
+function App:toggleLanguage()
+	local code = I18n.next()
+	self.language = code
+	self:addLog(I18n.t("Language: %s", I18n.label(code)), UI.theme.muted)
+	return code
 end
 
 function App:pickAt(worldX, worldY)
@@ -1029,9 +1432,16 @@ function App:saveSlot(slot)
 		local shapeBuffer = T.Shape.serialize()
 		local layerBuffer = T.Layer.serialize()
 		local metaBuffer = "version=1\nengine=" .. self.engineName .. "\nscene=" .. tostring(self.currentPreset) .. "\nflags=" .. tostring(flags) .. "\n"
+		local namesData = {}
+		for _, kind in ipairs({ "body", "collider", "trigger" }) do
+			local out = {}
+			for id, customName in pairs(self.names[kind] or {}) do out[tostring(id)] = customName end
+			namesData[kind] = out
+		end
+		local namesBuffer = Json.encode(namesData, { indent = 2 }) .. "\n"
 		local files = {
 			{ ".world", worldBuffer }, { ".material", materialBuffer }, { ".shape", shapeBuffer },
-			{ ".layer", layerBuffer }, { ".meta", metaBuffer },
+			{ ".layer", layerBuffer }, { ".meta", metaBuffer }, { ".names", namesBuffer },
 		}
 		for i = 1, #files do
 			local name = self:slotFile(slot, files[i][1])
@@ -1067,6 +1477,26 @@ function App:loadSlot(slot)
 		W.deserialize(w, worldBuffer, flags)
 	end)
 	if not ok then self:addLog("Load slot " .. slot .. " failed: " .. tostring(err), UI.theme.red); return false end
+	local namesBuffer = love.filesystem.read(self:slotFile(slot, ".names"))
+	if namesBuffer then
+		local decoded = Json.decode(namesBuffer)
+		if type(decoded) == "table" then
+			for _, kind in ipairs({ "body", "collider", "trigger" }) do
+				local map = self.names[kind]
+				for key in pairs(map) do map[key] = nil end
+				if type(decoded[kind]) == "table" then
+					for key, value in pairs(decoded[kind]) do
+						local id = tonumber(key)
+						if id and type(value) == "string" then map[id] = value:sub(1, 48) end
+					end
+				end
+			end
+		end
+	else
+		for _, kind in ipairs({ "body", "collider", "trigger" }) do
+			for key in pairs(self.names[kind]) do self.names[kind][key] = nil end
+		end
+	end
 	self:clearOverlaps()
 	for k in pairs(self.eventCounts) do self.eventCounts[k] = 0 end
 	self.selection.kind, self.selection.id = nil, nil
@@ -1075,8 +1505,32 @@ function App:loadSlot(slot)
 	self:refreshLists()
 	if self.ui then self.ui:beginFrame() end
 	self:refreshStats()
+	self:storeActiveSession()
 	self:addLog("Loaded slot " .. slot .. " (flags=" .. flags .. ")", UI.theme.green)
 	return true
+end
+
+function App:openSaveDirectory(opts)
+	opts = opts or {}
+	local directory = love.filesystem.getSaveDirectory()
+	local osName = love.system and love.system.getOS and love.system.getOS() or "Windows"
+	local command
+	if osName == "Windows" then
+		command = string.format('explorer.exe "%s"', directory:gsub("/", "\\"))
+	elseif osName == "OS X" then
+		command = string.format('open "%s"', directory)
+	else
+		command = string.format('xdg-open "%s"', directory)
+	end
+	if opts.dryRun then return true, command, directory end
+	local opener = opts.opener or self.saveDirOpener or os.execute
+	local ok, result = pcall(opener, command)
+	if not ok then
+		self:addLog(I18n.t("Could not open save directory: %s", tostring(result)), UI.theme.red)
+		return false, command, directory
+	end
+	self:addLog(I18n.t("Opened save directory: %s", directory), UI.theme.muted)
+	return true, command, directory
 end
 
 function App:mousepressed(x, y, button)
@@ -1194,6 +1648,12 @@ end
 
 function App:textinput(text)
 	if self.ui then self.ui:textinput(text) end
+end
+
+function App:focus(focus)
+	if not focus and self.ui and self.ui.activeField then
+		self.ui:commitField()
+	end
 end
 
 function App:draw()

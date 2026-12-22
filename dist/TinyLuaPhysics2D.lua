@@ -1,4 +1,4 @@
--- TinyLuaPhysics2D v0.10.2
+-- TinyLuaPhysics2D v0.10.3
 -- A tiny 2D physics engine written in pure Lua, licensed under WTFPL.
 -- Original v0.3 by JagYayu; hardening and completion of unfinished modules.
 --
@@ -19,7 +19,7 @@ local physicsInternal = {}
 
 --- Semantic version of the library.
 ---@type string
-TLP2D.version = "0.10.2"
+TLP2D.version = "0.10.3"
 
 --#region Public type definitions
 
@@ -3818,6 +3818,9 @@ do
 		return false
 	end
 	local function maskOverlap(a, b)
+		if type(a) ~= "number" or type(b) ~= "number" then
+			return hybridOverlap(a, b)
+		end
 		if hybridMode then
 			return hybridOverlap(a, b)
 		end

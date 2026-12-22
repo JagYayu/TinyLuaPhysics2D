@@ -1,6 +1,8 @@
 -- Viewport renderer: shapes, grid, selection, debug overlays and HUD.
 local Layout = require("layout")
 local UI = require("ui")
+local I18n = require("i18n")
+local t = I18n.t
 
 local Render = {}
 local theme = UI.theme
@@ -450,6 +452,34 @@ local function drawBoundary(app)
 	app.ui:print("World boundary", x1 + px(6), y1 + px(4), V.boundary, "small")
 end
 
+local function drawMaterialLabels(app, v)
+	if not app.debug.materials then return end
+	local T, W, wid = app.T, app.T.World, app.worldID
+	local ui = app.ui
+	local font = ui.fonts.small
+	local padX, padY = px(6), px(2)
+	for _, colliderID in W.iterateColliderIDs(wid) do
+		local shape = W.getColliderShape(wid, colliderID)
+		if shape ~= T.Shape.Type.None then
+			local materialID = W.getColliderMaterial(wid, colliderID)
+			local ok, materialName = pcall(T.Material.getName, materialID)
+			if ok and type(materialName) == "string" and materialName ~= "" then
+				local minX, minY, maxX, maxY = W.getColliderAABB(wid, colliderID)
+				if maxX > minX and maxY > minY then
+					local sx, sy = Render.worldToScreen(app, (minX + maxX) * 0.5, (minY + maxY) * 0.5)
+					local textW = font:getWidth(materialName)
+					local h = font:getHeight() + padY * 2
+					local w = textW + padX * 2
+					local bx, by = math.floor(sx - w * 0.5), math.floor(sy - h * 0.5)
+					ui:rect(bx, by, w, h, radius.sm, V.hudSurface, 0.92)
+					ui:strokeRect(bx, by, w, h, radius.sm, V.hudBorder, tokens.borderWidth)
+					ui:print(materialName, bx + padX, by + padY, V.hudText, "small", true)
+				end
+			end
+		end
+	end
+end
+
 local function drawHUD(app, v)
 	local T, W, wid = app.T, app.T.World, app.worldID
 	local ui = app.ui
@@ -457,35 +487,40 @@ local function drawHUD(app, v)
 	local pad = space.md
 	local panelX = v.x + space.md
 	local panelY = v.y + space.md
-	local panelW = math.min(px(470), v.w - space.xl)
+	local panelW = math.min(px(520), v.w - space.xl)
 	local pillH = px(24)
 	local smallH = ui.fonts.small:getHeight()
-	local panelH = pad * 2 + pillH + px(4) + smallH + px(2) + smallH
+	local showWarning = app.sessions and #app.sessions > (app.SESSION_WARNING_THRESHOLD or 2)
+	local panelH = pad * 2 + pillH + px(4) + smallH + px(2) + smallH + (showWarning and (smallH + px(3)) or 0)
 	ui:shadow(panelX, panelY, panelW, panelH, radius.lg, "sm")
 	ui:rect(panelX, panelY, panelW, panelH, radius.lg, V.hudSurface, 0.96)
 	ui:strokeRect(panelX, panelY, panelW, panelH, radius.lg, V.hudBorder, tokens.borderWidth)
 	local contentX = panelX + pad
 	local contentY = panelY + pad
 	local running = app.running == true
-	local statusLabel = running and "Running" or "Paused"
+	local statusLabel = t(running and "Running" or "Paused")
 	local statusColor = running and theme.success or theme.warning
 	local statusBg = running and theme.successBg or theme.warningBg
 	local statusBorder = running and theme.successBorder or theme.warningBorder
 	local pillW = ui.fonts.normal:getWidth(statusLabel) + px(20)
 	ui:rect(contentX, contentY, pillW, pillH, radius.pill, statusBg)
 	ui:strokeRect(contentX, contentY, pillW, pillH, radius.pill, statusBorder, tokens.borderWidth)
-	ui:printCentered(statusLabel, contentX, contentY, pillW, pillH, statusColor, "normal")
-	local statsText = string.format("FPS %d  |  Physics %.3f ms  |  Steps %d", stats.fps or 0, stats.physicsMs or 0, stats.lastSteps or 0)
+	ui:print(statusLabel, contentX + math.floor((pillW - ui.fonts.normal:getWidth(statusLabel)) * 0.5), contentY + math.floor((pillH - ui.fonts.normal:getHeight()) * 0.5), statusColor, "normal", true)
+	local statsText = t("FPS %d  |  Physics %.3f ms  |  Steps %d", stats.fps or 0, stats.physicsMs or 0, stats.lastSteps or 0)
 	local statsX = contentX + pillW + px(10)
 	local statsMaxW = panelX + panelW - pad - statsX
-	ui:print(ui:fitText(statsText, "small", statsMaxW), statsX, contentY + math.floor((pillH - smallH) * 0.5), V.hudSecondary, "small")
+	ui:print(ui:fitText(statsText, "small", statsMaxW, true), statsX, contentY + math.floor((pillH - smallH) * 0.5), V.hudSecondary, "small", true)
 	local row2Y = contentY + pillH + px(4)
-	local row2 = string.format("Bodies %d   Colliders %d   Triggers %d   Contacts %d   Awake %d", stats.bodyCount or 0, stats.colliderCount or 0, stats.triggerCount or 0, stats.contactCount or 0, stats.awakeCount or 0)
-	ui:print(ui:fitText(row2, "small", panelW - pad * 2), contentX, row2Y, V.hudMuted, "small")
+	local row2 = t("Bodies %d   Colliders %d   Triggers %d   Contacts %d   Awake %d", stats.bodyCount or 0, stats.colliderCount or 0, stats.triggerCount or 0, stats.contactCount or 0, stats.awakeCount or 0)
+	ui:print(ui:fitText(row2, "small", panelW - pad * 2, true), contentX, row2Y, V.hudMuted, "small", true)
 	local row3Y = row2Y + smallH + px(2)
-	local row3 = string.format("Tool %s  |  Camera (%.2f, %.2f)  |  Zoom %.1f  |  %.2fx", app.tool == "rotate" and "Rotate" or "Move", app.camera.x, app.camera.y, app.camera.zoom, app.timeScale)
-	ui:print(ui:fitText(row3, "small", panelW - pad * 2), contentX, row3Y, V.hudMuted, "small")
-	local help = "LMB select/drag  |  RMB/MMB pan  |  Wheel zoom  |  Space run/pause  |  S step  |  R reset  |  Del delete"
+	local row3 = t("Tool %s  |  World %s  |  Camera (%.2f, %.2f)  |  Zoom %.1f  |  %.2fx", app.tool == "rotate" and t("Rotate") or t("Move"), app.session and app.session.name or "-", app.camera.x, app.camera.y, app.camera.zoom, app.timeScale)
+	ui:print(ui:fitText(row3, "small", panelW - pad * 2, true), contentX, row3Y, V.hudMuted, "small", true)
+	if showWarning then
+		local warnText = t("Warning: many worlds are open. Simulation may lag.")
+		ui:print(ui:fitText(warnText, "small", panelW - pad * 2, true), contentX, row3Y + smallH + px(3), theme.warning, "small", true)
+	end
+	local help = t("LMB select/drag  |  RMB/MMB pan  |  Wheel zoom  |  Space run/pause  |  S step  |  R reset  |  Del delete")
 	local helpPadX = px(8)
 	local helpH = smallH + px(8)
 	local helpW = math.min(v.w - space.xl, ui.fonts.small:getWidth(help) + helpPadX * 2)
@@ -493,8 +528,8 @@ local function drawHUD(app, v)
 	local helpY = v.y + v.h - space.md - helpH
 	ui:rect(helpX, helpY, helpW, helpH, radius.md, V.helpSurface, 0.92)
 	ui:strokeRect(helpX, helpY, helpW, helpH, radius.md, V.hudBorder, tokens.borderWidth)
-	local helpText = ui:fitText(help, "small", helpW - helpPadX * 2)
-	ui:print(helpText, helpX + helpPadX, helpY + math.floor((helpH - smallH) * 0.5), V.helpText, "small")
+	local helpText = ui:fitText(help, "small", helpW - helpPadX * 2, true)
+	ui:print(helpText, helpX + helpPadX, helpY + math.floor((helpH - smallH) * 0.5), V.helpText, "small", true)
 end
 
 function Render.drawViewport(app)
@@ -554,6 +589,7 @@ function Render.drawViewport(app)
 	drawBodyMarkers(app)
 	drawDebugAABBs(app)
 	drawContacts(app)
+	drawMaterialLabels(app, v)
 	drawHUD(app, v)
 	love.graphics.setScissor()
 end
