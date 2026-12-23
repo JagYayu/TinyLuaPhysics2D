@@ -11,6 +11,7 @@ local Savedir = require("savedir")
 local Fonts = require("fonts")
 local Layers = require("layers")
 local Scripts = require("scripts")
+local Platform = require("platform")
 
 local App = {}
 App.__index = App
@@ -94,6 +95,16 @@ local function bodyTypeLabel(T, bodyType)
 	if bodyType == T.Body.Type.Static then return I18n.t("Static") end
 	if bodyType == T.Body.Type.Kinematic then return I18n.t("Kinematic") end
 	return I18n.t("Dynamic")
+end
+
+local function jointTypeLabel(T, jointType)
+	local types = T and T.Joint and T.Joint.Type
+	if not types then return tostring(jointType) end
+	if jointType == types.Distance then return I18n.t("Distance") end
+	if jointType == types.Revolute then return I18n.t("Revolute") end
+	if jointType == types.Weld then return I18n.t("Weld") end
+	if jointType == types.Prismatic then return I18n.t("Prismatic") end
+	return tostring(jointType)
 end
 
 function App.new(options)
@@ -187,10 +198,10 @@ function App:newSessionState(presetName)
 		eventLog = {},
 		eventCounts = newEventCounts(),
 		overlaps = { collider = {}, trigger = {} },
-		stats = { fps = 0, physicsMs = 0, lastSteps = 0, bodyCount = 0, colliderCount = 0, triggerCount = 0, contactCount = 0, awakeCount = 0 },
-		bodyList = {}, colliderList = {}, triggerList = {},
+		stats = { fps = 0, physicsMs = 0, lastSteps = 0, bodyCount = 0, colliderCount = 0, triggerCount = 0, jointCount = 0, contactCount = 0, awakeCount = 0 },
+		bodyList = {}, colliderList = {}, triggerList = {}, jointList = {},
 		boundaryInputs = { minX = "", minY = "", maxX = "", maxY = "" },
-		names = { body = {}, collider = {}, trigger = {} },
+		names = { body = {}, collider = {}, trigger = {}, joint = {} },
 		objectLayers = { collider = {}, trigger = {} },
 		scriptMounts = {},
 		scriptRuntimes = {},
@@ -220,6 +231,7 @@ function App:storeActiveSession()
 	s.bodyList = self.bodyList
 	s.colliderList = self.colliderList
 	s.triggerList = self.triggerList
+	s.jointList = self.jointList or {}
 	s.boundaryInputs = self.boundaryInputs
 	s.names = self.names
 	s.objectLayers = self.objectLayers
@@ -255,8 +267,10 @@ function App:activateSession(index)
 	self.bodyList = s.bodyList
 	self.colliderList = s.colliderList
 	self.triggerList = s.triggerList
+	self.jointList = s.jointList or {}
 	self.boundaryInputs = s.boundaryInputs
 	self.names = s.names
+	self.names.joint = self.names.joint or {}
 	self.objectLayers = s.objectLayers or { collider = {}, trigger = {} }
 	self.scriptMounts = s.scriptMounts or {}
 	self.scriptRuntimes = s.scriptRuntimes or {}
@@ -320,8 +334,9 @@ function App:duplicateSession()
 	local srcSession = self.session
 	local ok, buffer = pcall(self.T.World.serialize, srcWorld, 31)
 	if not ok then self:addLog(I18n.t("Duplicate failed: %s", tostring(buffer)), UI.theme.red); return false end
-	local copies = { body = {}, collider = {}, trigger = {} }
+	local copies = { body = {}, collider = {}, trigger = {}, joint = {} }
 	for kind, map in pairs(srcSession.names) do
+		copies[kind] = copies[kind] or {}
 		for id, name in pairs(map) do copies[kind][id] = name end
 	end
 	local presetName = self.currentPreset
@@ -661,24 +676,28 @@ end
 
 function App:refreshLists()
 	local W, w, T = self.T.World, self.worldID, self.T
-	local bodies, colliders, triggers = self.bodyList, self.colliderList, self.triggerList
+	local bodies, colliders, triggers, joints = self.bodyList, self.colliderList, self.triggerList, self.jointList
 	for i = #bodies, 1, -1 do bodies[i] = nil end
 	for i = #colliders, 1, -1 do colliders[i] = nil end
 	for i = #triggers, 1, -1 do triggers[i] = nil end
+	for i = #joints, 1, -1 do joints[i] = nil end
 	if w and W.exists(w) then
 		for _, id in W.iterateBodyIDs(w) do bodies[#bodies + 1] = id end
 		for _, id in W.iterateColliderIDs(w) do colliders[#colliders + 1] = id end
 		for _, id in W.iterateTriggerIDs(w) do triggers[#triggers + 1] = id end
+		for _, id in W.iterateJointIDs(w) do joints[#joints + 1] = id end
 	end
 	local kind, id = self.selection.kind, self.selection.id
 	if kind == "body" and not W.hasBody(w, id) then self.selection.kind, self.selection.id = nil, nil end
 	if kind == "collider" and not W.containsCollider(w, id) then self.selection.kind, self.selection.id = nil, nil end
 	if kind == "trigger" and not W.containsTrigger(w, id) then self.selection.kind, self.selection.id = nil, nil end
+	if kind == "joint" and not W.hasJoint(w, id) then self.selection.kind, self.selection.id = nil, nil end
 	local function exists(kindName, objectID)
 		if not (w and W.exists(w)) then return false end
 		if kindName == "body" then return W.hasBody(w, objectID) end
 		if kindName == "collider" then return W.containsCollider(w, objectID) end
 		if kindName == "trigger" then return W.containsTrigger(w, objectID) end
+		if kindName == "joint" then return W.hasJoint(w, objectID) end
 		return true
 	end
 	for nameKind, map in pairs(self.names) do
@@ -715,6 +734,10 @@ function App:defaultObjectLabel(kind, id)
 	elseif kind == "collider" then
 		local bodyID = W.getColliderBody(w, id)
 		return I18n.t("Collider #%d  B%s  %s", id, bodyID and tostring(bodyID) or "-", shapeLabel(T, W.getColliderShape(w, id)))
+	elseif kind == "joint" then
+		if not W.hasJoint(w, id) then return I18n.t("Joint #%d", id) end
+		local bodyID1, bodyID2 = W.getJointBodies(w, id)
+		return I18n.t("Joint #%d  %s  B%s↔B%s", id, jointTypeLabel(T, W.getJointType(w, id)), bodyID1 and tostring(bodyID1) or "0", bodyID2 and tostring(bodyID2) or "0")
 	else
 		local bodyID = W.getTriggerBody(w, id)
 		return I18n.t("Trigger #%d  B%s  %s", id, bodyID and tostring(bodyID) or "-", shapeLabel(T, W.getTriggerShape(w, id)))
@@ -736,7 +759,7 @@ function App:objectMatchesSearch(kind, id)
 end
 
 function App:setObjectFilter(filter)
-	if filter ~= "all" and filter ~= "body" and filter ~= "collider" and filter ~= "trigger" then filter = "all" end
+	if filter ~= "all" and filter ~= "body" and filter ~= "collider" and filter ~= "trigger" and filter ~= "joint" then filter = "all" end
 	self.objectFilter = filter
 	self.leftScroll = 0
 	self:refreshLists()
@@ -754,7 +777,8 @@ function App:setObjectName(kind, id, text)
 	if w and W.exists(w) then
 		if kind == "body" then exists = W.hasBody(w, id)
 		elseif kind == "collider" then exists = W.containsCollider(w, id)
-		elseif kind == "trigger" then exists = W.containsTrigger(w, id) end
+		elseif kind == "trigger" then exists = W.containsTrigger(w, id)
+		elseif kind == "joint" then exists = W.hasJoint(w, id) end
 	end
 	if not exists then self:addLog(I18n.t("Rename failed: object no longer exists"), UI.theme.red); return false end
 	local clean = trim(text or "")
@@ -770,7 +794,7 @@ function App:setObjectName(kind, id, text)
 		elseif #clean > MAX_OBJECT_NAME then clean = clean:sub(1, MAX_OBJECT_NAME) end
 		self.names[kind][id] = clean
 	end
-	local kindTitle = I18n.t(kind == "body" and "Body" or (kind == "collider" and "Collider" or "Trigger"))
+	local kindTitle = I18n.t(kind == "body" and "Body" or (kind == "collider" and "Collider" or (kind == "joint" and "Joint" or "Trigger")))
 	if clean == "" then self:addLog(I18n.t("Reset name for %s #%d", kindTitle, id), UI.theme.muted)
 	else self:addLog(I18n.t("Renamed %s #%d to '%s'", kindTitle, id, clean), UI.theme.accent) end
 	if self.ui then self.ui:beginFrame() end
@@ -783,11 +807,7 @@ function App:refreshStats()
 	stats.bodyCount = #self.bodyList
 	stats.colliderCount = #self.colliderList
 	stats.triggerCount = #self.triggerList
-	local jointCount = 0
-	if w and W.exists(w) then
-		for _ in W.iterateJointIDs(w) do jointCount = jointCount + 1 end
-	end
-	stats.jointCount = jointCount
+	stats.jointCount = #self.jointList
 	stats.fps = love.timer.getFPS()
 	stats.physicsMs = self.lastPhysicsMs or 0
 	if w and W.exists(w) then
@@ -1209,6 +1229,24 @@ function App:pickAt(worldX, worldY)
 		end
 		return false
 	end
+	local function jointHit(id)
+		local ax, ay = W.getJointAnchor1(w, id)
+		local bx, by = W.getJointAnchor2(w, id)
+		local tolerance = UI.px(10) / (self.camera.zoom * UI.scale)
+		local dx, dy = bx - ax, by - ay
+		local len2 = dx * dx + dy * dy
+		local t = 0
+		if len2 > 0 then t = clamp(((worldX - ax) * dx + (worldY - ay) * dy) / len2, 0, 1) end
+		local cx, cy = ax + dx * t, ay + dy * t
+		local d2 = (worldX - cx) ^ 2 + (worldY - cy) ^ 2
+		local mx, my = (ax + bx) * 0.5, (ay + by) * 0.5
+		local dm2 = (worldX - mx) ^ 2 + (worldY - my) ^ 2
+		return d2 <= tolerance * tolerance or dm2 <= (tolerance * 1.4) ^ 2
+	end
+	for i = #self.jointList, 1, -1 do
+		local id = self.jointList[i]
+		if W.hasJoint(w, id) and jointHit(id) then return "joint", id end
+	end
 	for i = #self.colliderList, 1, -1 do
 		local id = self.colliderList[i]
 		local bodyID = W.getColliderBody(w, id)
@@ -1597,9 +1635,14 @@ function App:deleteSelection()
 	elseif kind == "collider" then
 		colliderSet[id] = true
 		ok, err = pcall(W.destroyCollider, w, id)
-	else
+	elseif kind == "trigger" then
 		triggerSet[id] = true
 		ok, err = pcall(W.destroyTrigger, w, id)
+	elseif kind == "joint" then
+		if not W.hasJoint(w, id) then self:select(nil, nil); return false end
+		ok, err = pcall(W.destroyJoint, w, id)
+	else
+		ok, err = false, "unknown object kind"
 	end
 	if not ok then self:addLog("Delete failed: " .. tostring(err), UI.theme.red); return false end
 	self:purgeOverlapIDs(colliderSet, triggerSet)
@@ -1761,6 +1804,48 @@ function App:setFieldValue(kind, id, field, text)
 			ok, err = pcall(W.setSleepSettings, w, lin, ang, time)
 		elseif field == "gridSize" then ok, err = pcall(W.setGridSize, w, needNumber())
 		elseif field == "maximumCells" then ok, err = pcall(W.setSpatialHashMapMaximumCells, w, needNumber()) end
+	elseif kind == "joint" then
+		local JointType = T.Joint.Type
+		local enabled = trim(text):lower() == "true" or trim(text) == "1"
+		if field == "collide" then
+			ok, err = pcall(W.setJointCollideConnected, w, id, enabled)
+		else
+			local jointType = W.getJointType(w, id)
+			if field == "min_length" or field == "max_length" then
+				if jointType ~= JointType.Distance then ok, err = false, "distance joint expected"
+				else
+					local minLength, maxLength = W.getDistanceJointLimits(w, id)
+					if field == "min_length" then minLength = needNumber() else maxLength = needNumber() end
+					ok, err = pcall(W.setDistanceJointLimits, w, id, minLength, maxLength)
+				end
+			elseif field == "limit_enabled" or field == "lower_limit" or field == "upper_limit" or field == "motor_enabled" or field == "motor_speed" or field == "max_motor" then
+				if jointType == JointType.Revolute then
+					if field == "limit_enabled" then ok, err = pcall(W.setRevoluteJointLimitEnabled, w, id, enabled)
+					elseif field == "lower_limit" or field == "upper_limit" then
+						local lower, upper = W.getRevoluteJointLimits(w, id)
+						if field == "lower_limit" then lower = needNumber() else upper = needNumber() end
+						ok, err = pcall(W.setRevoluteJointLimits, w, id, lower, upper)
+					elseif field == "motor_enabled" then ok, err = pcall(W.setRevoluteJointMotorEnabled, w, id, enabled)
+					else
+						local speed, maxValue = W.getRevoluteJointMotor(w, id)
+						if field == "motor_speed" then speed = needNumber() else maxValue = needNumber() end
+						ok, err = pcall(W.setRevoluteJointMotor, w, id, speed, maxValue)
+					end
+				elseif jointType == JointType.Prismatic then
+					if field == "limit_enabled" then ok, err = pcall(W.setPrismaticJointLimitEnabled, w, id, enabled)
+					elseif field == "lower_limit" or field == "upper_limit" then
+						local lower, upper = W.getPrismaticJointLimits(w, id)
+						if field == "lower_limit" then lower = needNumber() else upper = needNumber() end
+						ok, err = pcall(W.setPrismaticJointLimits, w, id, lower, upper)
+					elseif field == "motor_enabled" then ok, err = pcall(W.setPrismaticJointMotorEnabled, w, id, enabled)
+					else
+						local speed, maxForce = W.getPrismaticJointMotor(w, id)
+						if field == "motor_speed" then speed = needNumber() else maxForce = needNumber() end
+						ok, err = pcall(W.setPrismaticJointMotor, w, id, speed, maxForce)
+					end
+				else ok, err = false, "limits and motors are not supported on this joint type" end
+			else ok, err = false, "unknown joint field" end
+		end
 	end
 	if not ok then
 		self:addLog(string.format("Invalid %s field '%s' on #%d: %s", kind, tostring(field), id, tostring(err)), UI.theme.red)
@@ -1965,7 +2050,7 @@ function App:saveSlot(slot)
 		local layerBuffer = T.Layer.serialize()
 		local metaBuffer = "version=1\nengine=" .. self.engineName .. "\nscene=" .. tostring(self.currentPreset) .. "\nflags=" .. tostring(flags) .. "\n"
 		local namesData = {}
-		for _, kind in ipairs({ "body", "collider", "trigger" }) do
+		for _, kind in ipairs({ "body", "collider", "trigger", "joint" }) do
 			local out = {}
 			for id, customName in pairs(self.names[kind] or {}) do out[tostring(id)] = customName end
 			namesData[kind] = out
@@ -1999,6 +2084,7 @@ function App:loadSlot(slot)
 	local root = Savedir.getRoot()
 	local layerMatrixBuffer = Savedir.read(root, self:slotFile(slot, ".layerMatrix"))
 	local scriptsBuffer = Savedir.read(root, self:slotFile(slot, ".scripts"))
+	for _, kind in ipairs({ "body", "collider", "trigger", "joint" }) do self.names[kind] = self.names[kind] or {} end
 	local ok, err = pcall(function()
 		local worldBuffer, er = Savedir.read(root, self:slotFile(slot, ".world"))
 		if not worldBuffer then error("cannot read world: " .. tostring(er), 0) end
@@ -2028,7 +2114,7 @@ function App:loadSlot(slot)
 	if namesBuffer then
 		local decoded = Json.decode(namesBuffer)
 		if type(decoded) == "table" then
-			for _, kind in ipairs({ "body", "collider", "trigger" }) do
+			for _, kind in ipairs({ "body", "collider", "trigger", "joint" }) do
 				local map = self.names[kind]
 				for key in pairs(map) do map[key] = nil end
 				if type(decoded[kind]) == "table" then
@@ -2040,7 +2126,7 @@ function App:loadSlot(slot)
 			end
 		end
 	else
-		for _, kind in ipairs({ "body", "collider", "trigger" }) do
+		for _, kind in ipairs({ "body", "collider", "trigger", "joint" }) do
 			for key in pairs(self.names[kind]) do self.names[kind][key] = nil end
 		end
 	end
@@ -2069,23 +2155,22 @@ end
 function App:openSaveDirectory(opts)
 	opts = opts or {}
 	local directory = Savedir.getRoot() or love.filesystem.getSaveDirectory()
-	local osName = love.system and love.system.getOS and love.system.getOS() or "Windows"
-	local command
-	if osName == "Windows" then
-		command = string.format('explorer.exe "%s"', directory:gsub("/", "\\"))
-	elseif osName == "OS X" then
-		command = string.format('open "%s"', directory)
-	else
-		command = string.format('xdg-open "%s"', directory)
+	local opener = opts.opener or self.saveDirOpener
+	if not opts.dryRun then
+		local ready, err = Savedir.ensureDirectory(directory)
+		if not ready then
+			self:addLog(I18n.t("Could not open save directory: %s", tostring(err)), UI.theme.red)
+			return false, Platform.commandFor(directory), directory
+		end
 	end
-	if opts.dryRun then return true, command, directory end
-	local opener = opts.opener or self.saveDirOpener or os.execute
-	local ok, result = pcall(opener, command)
+	local ok, command, result = Platform.openDirectory(directory, { dryRun = opts.dryRun, opener = opener })
 	if not ok then
-		self:addLog(I18n.t("Could not open save directory: %s", tostring(result)), UI.theme.red)
-		return false, command, directory
+		self:addLog(I18n.t("Could not open save directory: %s", tostring(command)), UI.theme.red)
+		return false, result or Platform.commandFor(directory), directory
 	end
-	self:addLog(I18n.t("Opened save directory: %s", directory), UI.theme.muted)
+	if not opts.dryRun then
+		self:addLog(I18n.t("Opened save directory: %s", directory), UI.theme.muted)
+	end
 	return true, command, directory
 end
 
@@ -2263,6 +2348,7 @@ function App:mousepressed(x, y, button)
 		local kind, id = self:pickAt(wx, wy)
 		if kind then
 			self:select(kind, id)
+			if kind == "joint" then return true end
 			local T, W, w = self.T, self.T.World, self.worldID
 			local bodyID = kind == "collider" and W.getColliderBody(w, id) or W.getTriggerBody(w, id)
 			if bodyID then

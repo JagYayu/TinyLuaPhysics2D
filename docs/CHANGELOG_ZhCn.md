@@ -6,6 +6,26 @@ TinyLuaPhysics2D 的重要版本记录。本库是单个纯 Lua 文件，无外�
 
 维护说明：TinyLuaPhysics 最初由 JagYayu 创建并维护（v0.3）。自 v0.4.0 起，TinyLuaPhysics2D 由 JagYayu 主导并维护，AI 协助完成实现、测试、文档与基准测试工作。
 
+## 0.11.2
+
+### 新增
+
+- **Physics Playground 关节编辑器**：关节现在显示在左侧对象列表中（支持筛选标签、搜索、自定义名称），可直接在视口拾取，并打开专用检查器编辑连接锚点、Distance 限长、Revolute/Prismatic 限制与马达、`collideConnected` 以及删除。关节名称与设置在存档槽位及复制世界时保持持久化。
+- **独立可执行文件内嵌应用图标**：打包的 `TinyLuaPhysics2D-Playground.exe` 现包含项目图标（16–256 px 共 7 种尺寸的 Windows PE 图标资源）。
+
+### 变更
+
+- 生成的独立文件夹 `dist/TinyLuaPhysics2D-Playground-win64/` 现已被 git 忽略；版本化发布压缩包仍随 git 跟踪。README 建议下载并解压 ZIP，或用 `python .tools/dev/tools/package_playground.py` 重新生成该文件夹。
+- 发布包内的快速开始说明默认存档目录为 `%APPDATA%\TinyLuaPhysicsPlayground`（内置字体/语言包/主题/示例脚本是可读的默认资源；你的文件保存在当前存档目录中）。
+
+### 修复
+
+- **打开存档/脚本文件夹按钮**：两个按钮现在会递归创建缺失目录（Windows 使用支持 Unicode 的 `CreateDirectoryW`），并通过 `ShellExecuteW` 打开资源管理器，不再依赖可能弹出失败提示的控制台 `explorer` 命令；打开脚本目录后也不再留下 `.keep` 文件。
+
+### 测试
+
+- LOVE smoke 45 项与 selftest 1946 项在 standard/minified 及打包的 `.love` 上通过；融合独立可执行文件通过带内嵌图标的 smoke/selftest 验证。引擎套件：18 种运行时/构建配置、27 个测试文件共 4788 项测试。
+
 ## 0.11.1
 
 ### 新增

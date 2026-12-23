@@ -4,6 +4,7 @@
 -- they interact through the copied functions on env.world and env.draw.
 
 local Savedir = require("savedir")
+local Platform = require("platform")
 
 local Scripts = {}
 
@@ -142,23 +143,11 @@ function Scripts.openDirectory(opts)
 	opts = opts or {}
 	local directory = Scripts.scriptsDirectory()
 	if not directory then return false, "no save directory" end
-	if not Savedir.exists(Savedir.getRoot(), "scripts") then
-		Savedir.write(Savedir.getRoot(), "scripts/.keep", "")
+	if not opts.dryRun then
+		local created, createErr = Savedir.ensureDirectory(directory)
+		if not created then return false, tostring(createErr or "cannot create scripts directory"), directory end
 	end
-	local osName = love.system and love.system.getOS and love.system.getOS() or "Windows"
-	local command
-	if osName == "Windows" then
-		command = string.format('explorer.exe "%s"', directory:gsub("/", "\\"))
-	elseif osName == "OS X" then
-		command = string.format('open "%s"', directory)
-	else
-		command = string.format('xdg-open "%s"', directory)
-	end
-	if opts.dryRun then return true, command, directory end
-	local opener = opts.opener or os.execute
-	local ok, result = pcall(opener, command)
-	if not ok then return false, tostring(result), command end
-	return true, command, directory
+	return Platform.openDirectory(directory, opts)
 end
 
 -- Runs a function with a per-call Lua instruction budget. Errors (including the

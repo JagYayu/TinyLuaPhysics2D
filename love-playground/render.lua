@@ -457,51 +457,58 @@ local function drawBoundary(app)
 end
 
 local function drawJoints(app)
-	if not app.debug.joints then return end
 	local T, W, wid = app.T, app.T.World, app.worldID
 	if not wid or not W.exists(wid) then return end
+	if not app.debug.joints and not (app.selection and app.selection.kind == "joint") then return end
 	local JointType = T.Joint.Type
 	local r = px(4)
-	local function drawAnchor(sx, sy)
-		setColor(V.hudSurface, 1)
-		love.graphics.circle("fill", sx, sy, r)
-		setColor(V.handleBorder, 1)
-		love.graphics.setLineWidth(lines.normal)
-		love.graphics.circle("line", sx, sy, r)
+	local function drawAnchor(sx, sy, selected)
+		setColor(selected and V.selection or V.hudSurface, 1)
+		love.graphics.circle("fill", sx, sy, selected and r * 1.35 or r)
+		setColor(selected and V.selectionHalo or V.handleBorder, 1)
+		love.graphics.setLineWidth(selected and lines.selected or lines.normal)
+		love.graphics.circle("line", sx, sy, selected and r * 1.35 or r)
 	end
 	for _, jointID in W.iterateJointIDs(wid) do
-		local ax, ay = W.getJointAnchor1(wid, jointID)
-		local bx, by = W.getJointAnchor2(wid, jointID)
-		local sx1, sy1 = Render.worldToScreen(app, ax, ay)
-		local sx2, sy2 = Render.worldToScreen(app, bx, by)
-		local jointType = W.getJointType(wid, jointID)
-		local color = V.selectionHalo
-		if jointType == JointType.Revolute then color = V.dynamic
-		elseif jointType == JointType.Prismatic then color = V.kinematic
-		elseif jointType == JointType.Weld then color = V.contactActive end
-		setColor(color, 0.95)
-		love.graphics.setLineWidth(lines.normal)
-		love.graphics.line(sx1, sy1, sx2, sy2)
-		local mx, my = (sx1 + sx2) * 0.5, (sy1 + sy2) * 0.5
-		if jointType == JointType.Weld then
-			setColor(color, 1)
-			love.graphics.rectangle("fill", mx - r, my - r, r * 2, r * 2)
-		elseif jointType == JointType.Revolute then
-			setColor(color, 1)
-			love.graphics.circle("fill", mx, my, r)
-		elseif jointType == JointType.Prismatic then
-			setColor(color, 1)
-			love.graphics.rectangle("fill", mx - r * 1.5, my - r * 0.6, r * 3, r * 1.2)
-		else
-			setColor(color, 1)
-			love.graphics.setLineWidth(lines.normal)
-			love.graphics.circle("line", mx, my, r)
+		local selected = app.selection and app.selection.kind == "joint" and app.selection.id == jointID
+		if app.debug.joints or selected then
+			local ax, ay = W.getJointAnchor1(wid, jointID)
+			local bx, by = W.getJointAnchor2(wid, jointID)
+			local sx1, sy1 = Render.worldToScreen(app, ax, ay)
+			local sx2, sy2 = Render.worldToScreen(app, bx, by)
+			local jointType = W.getJointType(wid, jointID)
+			local color = V.selectionHalo
+			if jointType == JointType.Revolute then color = V.dynamic
+			elseif jointType == JointType.Prismatic then color = V.kinematic
+			elseif jointType == JointType.Weld then color = V.contactActive end
+			if selected then
+				setColor(V.selectionHalo, 0.35)
+				love.graphics.setLineWidth(lines.halo)
+				love.graphics.line(sx1, sy1, sx2, sy2)
+				color = V.selection
+			end
+			setColor(color, 0.95)
+			love.graphics.setLineWidth(selected and lines.selected or lines.normal)
+			love.graphics.line(sx1, sy1, sx2, sy2)
+			local mx, my = (sx1 + sx2) * 0.5, (sy1 + sy2) * 0.5
+			if jointType == JointType.Weld then
+				setColor(color, 1)
+				love.graphics.rectangle("fill", mx - r, my - r, r * 2, r * 2)
+			elseif jointType == JointType.Revolute then
+				setColor(color, 1)
+				love.graphics.circle("fill", mx, my, r)
+			elseif jointType == JointType.Prismatic then
+				setColor(color, 1)
+				love.graphics.rectangle("fill", mx - r * 1.5, my - r * 0.6, r * 3, r * 1.2)
+			else
+				setColor(color, 1)
+				love.graphics.circle("line", mx, my, r)
+			end
+			drawAnchor(sx1, sy1, selected)
+			drawAnchor(sx2, sy2, selected)
 		end
-		drawAnchor(sx1, sy1)
-		drawAnchor(sx2, sy2)
 	end
 end
-
 local function drawMaterialLabels(app, v)
 	if not app.debug.materials then return end
 	local T, W, wid = app.T, app.T.World, app.worldID

@@ -6,6 +6,26 @@ All notable versions of TinyLuaPhysics2D. The library is a single pure-Lua file 
 
 Maintenance: TinyLuaPhysics was originally created and maintained by JagYayu (v0.3). Since v0.4.0, TinyLuaPhysics2D has been directed and maintained by JagYayu, with AI assisting in implementation, testing, documentation, and benchmarking.
 
+## 0.11.2
+
+### Added
+
+- **Joint editor in the Physics Playground.** Joints now appear in the left object list (filter chip, search, custom names), can be picked directly in the viewport, and open a dedicated inspector with connection anchors, distance limits, revolute/prismatic limit and motor controls, `collideConnected`, and Delete. Joint names and settings persist in save slots and when duplicating worlds.
+- **Application icon embedded in the standalone executable.** The packaged `TinyLuaPhysics2D-Playground.exe` now carries the project icon (seven sizes, 16–256 px) as Windows PE icon resources.
+
+### Changed
+
+- The generated standalone folder `dist/TinyLuaPhysics2D-Playground-win64/` is now ignored by git; the versioned release ZIP stays tracked. READMEs recommend downloading/extracting the ZIP or regenerating the folder with `python .tools/dev/tools/package_playground.py`.
+- Quickstart bundled with the package documents the default save directory `%APPDATA%\TinyLuaPhysicsPlayground` (bundled fonts/locales/themes/sample scripts are read-only defaults; your files live in the active save directory).
+
+### Fixed
+
+- **Open save/scripts folder actions.** Both buttons now create missing directories recursively (Unicode-safe `CreateDirectoryW` on Windows) and open them with `ShellExecuteW`, instead of relying on a console `explorer` command that could pop up a failing prompt. Script open no longer leaves a `.keep` file behind.
+
+### Tests
+
+- LOVE smoke 45 checks and selftest 1946 checks pass for standard and minified builds and for the packaged `.love`; the fused standalone executable passes smoke/selftest with the embedded icon. Engine suite: 4788 tests across 18 runtime/build configurations (27 files).
+
 ## 0.11.1
 
 ### Added

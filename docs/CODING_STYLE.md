@@ -408,7 +408,7 @@ over recomputing values in hot loops.
   `--selftest --engine=standard|minified` (set `APPDATA` to a writable workspace
   directory under the sandbox). The playground reads `dist/` directly, so no
  copy/sync step is needed after building. Keep smoke at 45 checks and selftest
-  at 1839 checks. When adding public World/Body/Collider/Trigger/Joint APIs, expose
+  at 1946 checks. When adding public World/Body/Collider/Trigger/Joint APIs, expose
   OO wrappers and playground controls if applicable.
 - New API changes require updating `.tools/dev/tests/` suites (`test_collider.lua`,
   `test_trigger.lua`, `test_layer.lua`, `test_event.lua`, `test_serialize_v07.lua`,
@@ -512,7 +512,11 @@ over recomputing values in hot loops.
   `app.SESSION_WARNING_THRESHOLD` for the >2 sessions warning and block engine
   switching while more than one world is open.
 
-### Playground scripts, layers and packaging (v0.11.1)
+### Playground scripts, layers, joints and packaging (v0.11.2)
+
+- Folder-opening actions go through `platform.lua` (`Platform.openDirectory`): ensure the directory exists first (recursive Win32 Unicode creation), then use `ShellExecuteW` on Windows or the platform command elsewhere. Never open a raw console command for a missing path; log localized errors.
+- Joints are editor objects like bodies/colliders/triggers: keep `jointList`, `names.joint`, filter chip `joint`, `object_joint_<id>` hits, viewport picking priority before colliders, per-type inspector fields and save-slot `.names` persistence in sync. Selected joints must draw even when `debug.joints` is off.
+- Standalone packages: embed the icon into the fused exe before appending the `.love` archive; the generated `dist/TinyLuaPhysics2D-Playground-win64/` folder is ignored by git, while the versioned ZIP is tracked. Verify packaged `.love` and fused exe with smoke/selftest (`cmd /c start "" /wait exe --selftest --engine=standard`).
 
 - **Script sandbox.** Scripts live under `<save root>/scripts/`; storage goes
   through `scripts.lua` and `Savedir`. `makeEnv` copies safe standard libraries

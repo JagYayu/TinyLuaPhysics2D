@@ -13,12 +13,13 @@ labels, a Joints preset with joint overlays, five editing tools, hold-to-apply
 forces, a layer/collision-matrix editor, a sandboxed script runtime and editor,
 and Inspector force controls for Dynamic bodies.
 
-> **Recommended distribution:** a ready-to-run standalone Windows build lives
-> at [`../dist/TinyLuaPhysics2D-Playground-win64/`](../dist/TinyLuaPhysics2D-Playground-win64)
-> (and as `../dist/TinyLuaPhysics2D-Playground-win64-v0.11.1.zip`). It bundles the
-> LOVE 11.5 runtime and both engine builds — no LOVE installation is needed.
-> Run `TinyLuaPhysics2D-Playground.exe` there first; the source instructions below
-> are for development and for macOS/Linux users.
+> **Recommended distribution:** download
+> [`../dist/TinyLuaPhysics2D-Playground-win64-v0.11.2.zip`](../dist/TinyLuaPhysics2D-Playground-win64-v0.11.2.zip),
+> extract it, and run `TinyLuaPhysics2D-Playground.exe`; it bundles the LOVE 11.5
+> runtime and both engine builds, so no LOVE installation is needed. Running
+> `python .tools/dev/tools/package_playground.py` locally generates the extracted
+> `../dist/TinyLuaPhysics2D-Playground-win64/` folder (ignored by git). The source
+> instructions below are for development and for macOS/Linux users.
 
 The playground contains **no copy of the engine**. At startup `engine.lua`
 resolves `../dist/TinyLuaPhysics2D.lua` (standard build) or
@@ -26,6 +27,20 @@ resolves `../dist/TinyLuaPhysics2D.lua` (standard build) or
 that contains `main.lua`. Rebuild the distributions with
 `python .tools/dev/tools/build.py` and the playground picks them up on the next
 launch (or press the build button in the toolbar).
+
+## v0.11.2 highlights
+
+- **Joints are first-class objects.** The left panel lists joints (filter chip,
+  search, custom names), joints are picked in the viewport, and the Inspector edits
+  connection anchors, Distance limits, Revolute/Prismatic limits and motors,
+  `collideConnected`, and deletion. Joint names/settings persist in save slots and
+  across duplicated worlds.
+- **Folder buttons work on fresh machines.** Open save folder / Open scripts folder
+  create missing directories recursively and launch Explorer through `ShellExecuteW`;
+  no failing console prompt and no leftover `.keep` file.
+- **Branded standalone executable.** The packaged `TinyLuaPhysics2D-Playground.exe`
+  embeds the project icon. The generated standalone folder is ignored by git; download
+  the release ZIP or rebuild it with the packaging script.
 
 ## v0.11.1 highlights
 
@@ -75,7 +90,7 @@ launch (or press the build button in the toolbar).
 - **Standalone release package.** `python .tools/dev/tools/package_playground.py`
   builds `dist/TinyLuaPhysics2D-Playground-win64/` (fused
   `TinyLuaPhysics2D-Playground.exe` plus LOVE DLLs, README, license) and
-  `dist/TinyLuaPhysics2D-Playground-win64-v0.11.1.zip`. The `.love` archive includes
+  `dist/TinyLuaPhysics2D-Playground-win64-v0.11.2.zip`. The `.love` archive includes
   `engine/standard.lua` and `engine/minified.lua` fallbacks; the source folder
   keeps no separate engine copy.
 
@@ -227,7 +242,7 @@ prismatic slider, and a welded pair resting on the floor.
 
 ## Automated checks
 
-Both builds pass 45 smoke checks and **1839 selftest checks** (including JSON and
+Both builds pass 45 smoke checks and **1946 selftest checks** (including JSON and
 theme round-trips/export, theme typography and live font/font-scale/UI-scale
 application, font discovery and fallback, configurable save directories with
 redirect/CLI-override/corrupt-config fallback, slot and bulk deletion, Bounce

@@ -45,6 +45,16 @@ local function bodyTypeLabel(T, bodyType)
 	return t("Dynamic")
 end
 
+local function jointTypeLabel(T, jointType)
+	local types = T and T.Joint and T.Joint.Type
+	if not types then return tostring(jointType) end
+	if jointType == types.Distance then return t("Distance") end
+	if jointType == types.Revolute then return t("Revolute") end
+	if jointType == types.Weld then return t("Weld") end
+	if jointType == types.Prismatic then return t("Prismatic") end
+	return tostring(jointType)
+end
+
 local function formatVertices(vertices)
 	local parts = {}
 	for i = 1, #vertices do
@@ -361,21 +371,24 @@ local function drawLeft(app, layout)
 
 	ui:print("OBJECTS", x, y, theme.textMuted, "small")
 	y = y + ui.fonts.small:getHeight() + UI.px(2)
-	ui:print(t("%d bodies, %d colliders, %d triggers", #app.bodyList, #app.colliderList, #app.triggerList), x, y, theme.textSecondary, "small", true)
+	ui:print(t("%d bodies, %d colliders, %d triggers, %d joints", #app.bodyList, #app.colliderList, #app.triggerList, #app.jointList), x, y, theme.textSecondary, "small", true)
 	y = y + ui.fonts.small:getHeight() + space.sm
 	y = ui:field("Search objects", "object_search", app.searchText or "", x, y, w, function(text)
 		app:setSearchText(text)
 		end) + space.xs
-	local filterDefs = { { "all", "All", "filter_all" }, { "body", "Bodies", "filter_body" }, { "collider", "Colliders", "filter_collider" }, { "trigger", "Triggers", "filter_trigger" } }
+	local filterDefs = { { "all", "All", "filter_all" }, { "body", "Bodies", "filter_body" }, { "collider", "Colliders", "filter_collider" }, { "trigger", "Triggers", "filter_trigger" }, { "joint", "Joints", "filter_joint" } }
 	local filterGap = UI.px(3)
-	local filterW = math.floor((w - filterGap * 3) / 4)
 	for i = 1, #filterDefs do
 		local def = filterDefs[i]
-		ui:button(def[2], x + (i - 1) * (filterW + filterGap), y, filterW, size.controlSm, function() app:setObjectFilter(def[1]) end, {
+		local row = i <= 3 and 0 or 1
+		local col = i <= 3 and (i - 1) or (i - 4)
+		local cols = row == 0 and 3 or 2
+		local filterW = math.floor((w - filterGap * (cols - 1)) / cols)
+		ui:button(def[2], x + col * (filterW + filterGap), y + row * (size.controlSm + UI.px(4)), filterW, size.controlSm, function() app:setObjectFilter(def[1]) end, {
 			variant = "segment", active = (app.objectFilter or "all") == def[1], small = true, name = def[3], padX = 2,
 		})
 	end
-	y = y + size.controlSm + space.sm
+	y = y + size.controlSm * 2 + UI.px(4) + space.sm
 
 	local function drawList(title, list, kind, kindLabel, namePrefix)
 		local filtered = {}
@@ -408,6 +421,7 @@ local function drawLeft(app, layout)
 	if filter == "all" or filter == "body" then drawList("BODIES", app.bodyList, "body", "bodies", "object_body_") end
 	if filter == "all" or filter == "collider" then drawList("COLLIDERS", app.colliderList, "collider", "colliders", "object_collider_") end
 	if filter == "all" or filter == "trigger" then drawList("TRIGGERS", app.triggerList, "trigger", "triggers", "object_trigger_") end
+	if filter == "all" or filter == "joint" then drawList("JOINTS", app.jointList, "joint", "joints", "object_joint_") end
 	ui:popClip()
 	local contentBottom = y + app.leftScroll
 	app.leftScrollMax = math.max(0, contentBottom - (left.y + left.h) + UI.px(8))
@@ -485,6 +499,91 @@ local function drawShapeSection(app, kind, id, x, y, w)
 	return y + UI.px(2)
 end
 
+local function drawJointInspector(app, id, x, y, w, labelW)
+	local ui, T, W, wid = app.ui, app.T, app.T.World, app.worldID
+	if not W.hasJoint(wid, id) then app:select(nil, nil); return y end
+	local jointType = W.getJointType(wid, id)
+	local typeText = jointTypeLabel(T, jointType)
+	local customName = app:getObjectName("joint", id)
+	local heading = customName and (customName .. "  (#" .. tostring(id) .. ")") or t("Joint #%d", id)
+	ui:print(ui:fitText(heading, "title", w - UI.px(92), true), x, y, theme.text, "title", true)
+	local font = ui.fonts.small
+	local bw = font:getWidth(typeText) + UI.px(16)
+	badge(ui, typeText, theme.violetText, theme.violetBg, x + w - bw, y + UI.px(2))
+	y = y + ui.fonts.title:getHeight() + space.md
+	y = addField(ui, "joint_name", "Name", customName or "", x, y, w, labelW, function(text) app:setObjectName("joint", id, text) end)
+	y = y + space.xs
+	y = section(ui, "CONNECTION", x, y)
+	local function readOnly(label, value)
+		ui:print(label, x, y, theme.textMuted, "small")
+		ui:print(value, x + labelW, y, theme.text, "normal", true)
+		y = y + size.field + UI.px(6)
+	end
+	local body1, body2 = W.getJointBodies(wid, id)
+	readOnly("Body 1", body1 and body1 ~= 0 and ("B" .. tostring(body1)) or t("World"))
+	readOnly("Body 2", body2 and body2 ~= 0 and ("B" .. tostring(body2)) or t("World"))
+	local a1x, a1y = W.getJointAnchor1(wid, id)
+	local a2x, a2y = W.getJointAnchor2(wid, id)
+	readOnly("Anchor 1", fmt(a1x) .. ", " .. fmt(a1y))
+	readOnly("Anchor 2", fmt(a2x) .. ", " .. fmt(a2y))
+	y = y + space.xs
+	ui:toggle("Collide connected bodies", x, y, w, W.getJointCollideConnected(wid, id), function()
+		app:setFieldValue("joint", id, "collide", tostring(not W.getJointCollideConnected(wid, id)))
+	end, { name = "joint_collide" })
+	y = y + size.toggle + space.sm
+
+	if jointType == T.Joint.Type.Distance then
+		y = section(ui, "LIMITS", x, y)
+		local minLength, maxLength = W.getDistanceJointLimits(wid, id)
+		y = addField(ui, "joint_min_length", "Min length", fmt(minLength), x, y, w, labelW, function(text) app:setFieldValue("joint", id, "min_length", text) end)
+		y = addField(ui, "joint_max_length", "Max length", fmt(maxLength), x, y, w, labelW, function(text) app:setFieldValue("joint", id, "max_length", text) end)
+	elseif jointType == T.Joint.Type.Revolute then
+		readOnly("Reference angle", fmt(W.getRevoluteJointReferenceAngle(wid, id)))
+		readOnly("Current angle", fmt(W.getRevoluteJointAngle(wid, id)))
+		y = section(ui, "LIMITS", x, y)
+		ui:toggle("Limit enabled", x, y, w, W.getRevoluteJointLimitEnabled(wid, id), function()
+			app:setFieldValue("joint", id, "limit_enabled", tostring(not W.getRevoluteJointLimitEnabled(wid, id)))
+		end, { name = "joint_limit_enabled" })
+		y = y + size.toggle + UI.px(4)
+		local lower, upper = W.getRevoluteJointLimits(wid, id)
+		y = addField(ui, "joint_lower_limit", "Lower limit", fmt(lower), x, y, w, labelW, function(text) app:setFieldValue("joint", id, "lower_limit", text) end)
+		y = addField(ui, "joint_upper_limit", "Upper limit", fmt(upper), x, y, w, labelW, function(text) app:setFieldValue("joint", id, "upper_limit", text) end)
+		y = section(ui, "MOTOR", x, y)
+		ui:toggle("Motor enabled", x, y, w, W.getRevoluteJointMotorEnabled(wid, id), function()
+			app:setFieldValue("joint", id, "motor_enabled", tostring(not W.getRevoluteJointMotorEnabled(wid, id)))
+		end, { name = "joint_motor_enabled" })
+		y = y + size.toggle + UI.px(4)
+		local speed, maxValue = W.getRevoluteJointMotor(wid, id)
+		y = addField(ui, "joint_motor_speed", "Motor speed", fmt(speed), x, y, w, labelW, function(text) app:setFieldValue("joint", id, "motor_speed", text) end)
+		y = addField(ui, "joint_max_motor", "Max torque", fmt(maxValue), x, y, w, labelW, function(text) app:setFieldValue("joint", id, "max_motor", text) end)
+	elseif jointType == T.Joint.Type.Prismatic then
+		local axisX, axisY = W.getPrismaticJointAxis(wid, id)
+		readOnly("Axis", fmt(axisX) .. ", " .. fmt(axisY))
+		readOnly("Translation", fmt(W.getPrismaticJointTranslation(wid, id)))
+		y = section(ui, "LIMITS", x, y)
+		ui:toggle("Limit enabled", x, y, w, W.getPrismaticJointLimitEnabled(wid, id), function()
+			app:setFieldValue("joint", id, "limit_enabled", tostring(not W.getPrismaticJointLimitEnabled(wid, id)))
+		end, { name = "joint_limit_enabled" })
+		y = y + size.toggle + UI.px(4)
+		local lower, upper = W.getPrismaticJointLimits(wid, id)
+		y = addField(ui, "joint_lower_limit", "Lower limit", fmt(lower), x, y, w, labelW, function(text) app:setFieldValue("joint", id, "lower_limit", text) end)
+		y = addField(ui, "joint_upper_limit", "Upper limit", fmt(upper), x, y, w, labelW, function(text) app:setFieldValue("joint", id, "upper_limit", text) end)
+		y = section(ui, "MOTOR", x, y)
+		ui:toggle("Motor enabled", x, y, w, W.getPrismaticJointMotorEnabled(wid, id), function()
+			app:setFieldValue("joint", id, "motor_enabled", tostring(not W.getPrismaticJointMotorEnabled(wid, id)))
+		end, { name = "joint_motor_enabled" })
+		y = y + size.toggle + UI.px(4)
+		local speed, maxValue = W.getPrismaticJointMotor(wid, id)
+		y = addField(ui, "joint_motor_speed", "Motor speed", fmt(speed), x, y, w, labelW, function(text) app:setFieldValue("joint", id, "motor_speed", text) end)
+		y = addField(ui, "joint_max_motor", "Max force", fmt(maxValue), x, y, w, labelW, function(text) app:setFieldValue("joint", id, "max_motor", text) end)
+	elseif jointType == T.Joint.Type.Weld then
+		y = ui:wrapText("A weld locks the relative position and angle of the two bodies.", x, y, w, theme.textSecondary, "small") + space.sm
+	end
+	ui:button("Delete Joint", x, y, w, size.controlSm, function() app:deleteSelection() end, { variant = "danger", small = true, name = "delete_joint" })
+	y = y + size.controlSm
+	return y
+end
+
 local function drawInspector(app, layout, x, y, w)
 	local ui, T, W, wid = app.ui, app.T, app.T.World, app.worldID
 	local kind, id = app.selection.kind, app.selection.id
@@ -505,6 +604,7 @@ local function drawInspector(app, layout, x, y, w)
 		y = ui:wrapText("M/E move/rotate tools  |  F frame all  |  G grid  |  Esc deselect", x, y, w, theme.textMuted, "small")
 		return y
 	end
+	if kind == "joint" then return drawJointInspector(app, id, x, y, w, labelW) end
 	if kind == "body" then
 		if not W.hasBody(wid, id) then app:select(nil, nil); return y end
 		local bodyType = W.getBodyType(wid, id)

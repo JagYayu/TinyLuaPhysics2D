@@ -137,6 +137,10 @@ local function mkdirp(path)
 	return false, err3 or "cannot create directory " .. tostring(path)
 end
 
+function Savedir.ensureDirectory(path)
+	return mkdirp(path)
+end
+
 function Savedir.validateRoot(path)
 	local normalized, err = Savedir.normalizePath(path)
 	if not normalized then return nil, err end

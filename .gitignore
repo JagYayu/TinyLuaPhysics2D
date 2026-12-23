@@ -1,6 +1,7 @@
 # Local toolchain and generated runtime artifacts (Lupa, LuaLS copy, logs)
 .tools/
-.user/
+.user-file-do-not-access/
+dist/TinyLuaPhysics2D-Playground-win64/
 
 # Python bytecode and caches
 __pycache__/

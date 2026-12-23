@@ -12,6 +12,7 @@ local Json = require("json")
 local Icons = require("icons")
 local Layers = require("layers")
 local Scripts = require("scripts")
+local Platform = require("platform")
 
 local SelfTest = {}
 SelfTest.__index = SelfTest
@@ -955,6 +956,7 @@ function SelfTest:run()
 		self:runV104()
 		self:runV11()
 		self:runV111()
+		self:runV112()
 
 		-- Localization catalogs, live language switch, CJK wrapping and unchanged hit names.
 		clickHit("tab_inspector")
@@ -1887,6 +1889,290 @@ function SelfTest:runV111()
 	yieldFrame()
 	syncWorld()
 	app.running = false
+	removeTree(baseRel)
+	return true
+end
+
+function SelfTest:runV112()
+	local app = self.app
+	local function check(c, m) self:check(c, m) end
+	local function yieldFrame() coroutine.yield("frame") end
+	local function findHit(name)
+		for i = #app.ui.hits, 1, -1 do
+			if app.ui.hits[i].name == name then return app.ui.hits[i] end
+		end
+		return nil
+	end
+	local function clickHit(name)
+		local hit = findHit(name)
+		check(hit ~= nil, "missing UI hit '" .. tostring(name) .. "'")
+		if not hit then return nil end
+		local cx, cy = hit.x + hit.w * 0.5, hit.y + hit.h * 0.5
+		local consumed = app:mousepressed(cx, cy, 1)
+		check(consumed == true, "UI click not consumed for '" .. tostring(name) .. "'")
+		return hit
+	end
+	local function lastLog()
+		local entry = app.eventLog[#app.eventLog]
+		return entry and entry.text or ""
+	end
+	local function rightHasHit(name)
+		app.rightScroll = 0
+		yieldFrame()
+		if findHit(name) then return true end
+		for step = 1, 12 do
+			app.rightScroll = (app.rightScrollMax or 0) * step / 12
+			yieldFrame()
+			if findHit(name) then return true end
+		end
+		return false
+	end
+	local function removeTree(rel)
+		local info = love.filesystem.getInfo(rel)
+		if not info then return end
+		if info.type == "directory" then
+			for _, item in ipairs(love.filesystem.getDirectoryItems(rel)) do
+				removeTree(rel .. "/" .. item)
+			end
+			love.filesystem.remove(rel)
+		else
+			love.filesystem.remove(rel)
+		end
+	end
+	local T, W, w = app.T, app.T.World, app.worldID
+	local function syncWorld()
+		T = app.T; W = T.World; w = app.worldID
+	end
+
+	-- Isolated save root for folder-open and slot-persistence tests.
+	Savedir.init({ args = {} })
+	app:refreshUIMetrics()
+	app.running = false
+	app:storeActiveSession()
+	yieldFrame()
+	local baseRel = "selftest-v112"
+	local saveDir = love.filesystem.getSaveDirectory()
+	local baseAbs = saveDir .. "/" .. baseRel
+	local tempRoot = baseAbs .. "/save root"
+	removeTree(baseRel)
+	Savedir.init({ defaultRoot = tempRoot, configPath = baseAbs .. "/config.json", sourceDir = baseAbs .. "/source", args = {} })
+	check(Savedir.isWritable() and Savedir.getRoot() == Savedir.normalizePath(tempRoot), "v112 isolated save root ready")
+	local command = Platform.commandFor(tempRoot)
+	check(command:find("explorer.exe", 1, true) ~= nil or command:find("open", 1, true) ~= nil or command:find("xdg-open", 1, true) ~= nil, "Platform builds the platform open command")
+	local dryOk, dryCommand, dryDir = app:openSaveDirectory({ dryRun = true })
+	check(dryOk == true and dryDir == Savedir.getRoot() and dryCommand == command, "save folder dry run uses Platform command")
+	local nested = baseAbs .. "/ensure/a b/中文目录"
+	local ensured = Savedir.ensureDirectory(nested)
+	check(ensured == true and Savedir.isWritablePath(nested), "Savedir.ensureDirectory creates nested Unicode paths")
+
+	-- Open scripts folder creates the directory before invoking the opener and leaves no placeholder.
+	local scriptsDir = Scripts.scriptsDirectory()
+	check(scriptsDir ~= nil and not Savedir.isWritablePath(scriptsDir), "scripts directory absent before first open")
+	local capturedCommand, capturedPath, dirExistedAtOpen
+	local opened, openCommand, openDir = Scripts.openDirectory({ opener = function(cmd, path)
+		capturedCommand, capturedPath = cmd, path
+		dirExistedAtOpen = Savedir.isWritablePath(scriptsDir)
+	end })
+	check(opened == true and openDir == scriptsDir and capturedPath == scriptsDir and capturedCommand == openCommand, "open scripts folder passes the scripts path and command")
+	check(dirExistedAtOpen == true and Savedir.isWritablePath(scriptsDir), "open scripts folder creates scripts dir before opener")
+	check(not Savedir.exists(Savedir.getRoot(), "scripts/.keep"), "open scripts folder no longer writes a .keep placeholder")
+	local failedScripts, failedScriptsErr = Scripts.openDirectory({ opener = function() return false end })
+	check(failedScripts == false and type(failedScriptsErr) == "string", "open scripts folder propagates opener failure")
+	local appPath
+	local okOpen, _, dirOpen = app:openSaveDirectory({ opener = function(cmd, path) appPath = path end })
+	check(okOpen == true and appPath == tempRoot and dirOpen == tempRoot, "open save folder passes the active root to opener")
+	check(lastLog():find("Opened save directory", 1, true) ~= nil, "open save folder success logged")
+	local failOpen, failCommand = app:openSaveDirectory({ opener = function() return false end })
+	check(failOpen == false and type(failCommand) == "string" and lastLog():find("Could not open save directory", 1, true) ~= nil, "open save folder reports opener false result")
+
+	-- Joints preset selected from the UI and exposed in the left list.
+	app:loadPreset("Joints")
+	yieldFrame()
+	syncWorld()
+	app.running = false
+	app:storeActiveSession()
+	check(#app.jointList == 4 and app.stats.jointCount == 4, "Joints preset exposes four joints in lists and stats")
+	app.leftScroll = 0
+	yieldFrame()
+	check(findHit("filter_joint") ~= nil, "joint filter chip drawn")
+	app.leftScroll = 100000
+	yieldFrame()
+	yieldFrame()
+	check(findHit("object_joint_1") ~= nil, "joint 1 appears in the left object list")
+	clickHit("object_joint_1")
+	yieldFrame()
+	check(app.selection.kind == "joint" and app.selection.id == 1, "clicking joint list selects it")
+	check(app.rightTab == "inspector", "joint selection opens the inspector")
+	check(rightHasHit("joint_name") == true, "joint inspector shows the Name field")
+	app.rightScroll = 0
+	yieldFrame()
+	check(app:setObjectName("joint", 1, "My Hinge"), "joint rename succeeds")
+	check(app:getObjectName("joint", 1) == "My Hinge" and app:objectDisplayName("joint", 1):find("My Hinge", 1, true) ~= nil, "joint custom name displayed")
+	app:setSearchText("My Hinge")
+	yieldFrame()
+	check(app:objectMatchesSearch("joint", 1) == true and app:objectMatchesSearch("joint", 2) == false, "joint search matches custom name")
+	app:setSearchText("Revolute")
+	yieldFrame()
+	check(app:objectMatchesSearch("joint", 2) == true and app:objectMatchesSearch("joint", 1) == false, "joint search matches joint type")
+	app:setSearchText("")
+	app:setObjectFilter("joint")
+	app.leftScroll = 100000
+	yieldFrame()
+	yieldFrame()
+	check(findHit("object_joint_1") ~= nil and findHit("object_body_1") == nil, "joint filter hides bodies")
+	app:setObjectFilter("all")
+	app.leftScroll = 0
+	yieldFrame()
+
+	-- Distance joint inspector fields and validation.
+	app:select("joint", 1)
+	yieldFrame()
+	check(rightHasHit("joint_min_length") == true and rightHasHit("joint_max_length") == true, "distance inspector draws min/max length fields")
+	check(app:setFieldValue("joint", 1, "min_length", "1") == true, "set distance min length")
+	check(app:setFieldValue("joint", 1, "max_length", "2") == true, "set distance max length")
+	local minLen, maxLen = W.getDistanceJointLimits(w, 1)
+	check(minLen == 1 and maxLen == 2, "distance limits updated from fields")
+	check(app:setFieldValue("joint", 1, "lower_limit", "0") == false, "revolute fields rejected on a distance joint")
+	local callOk, callRes = pcall(app.setFieldValue, app, "joint", 1, "min_length", "not-a-number")
+	check(callOk == false or callRes == false, "invalid distance number rejected")
+	local minLen2, maxLen2 = W.getDistanceJointLimits(w, 1)
+	check(minLen2 == 1 and maxLen2 == 2, "invalid input leaves distance limits unchanged")
+	check(app:setFieldValue("joint", 1, "collide", "true") == true and W.getJointCollideConnected(w, 1) == true, "joint collide toggle on")
+	check(app:setFieldValue("joint", 1, "collide", "false") == true and W.getJointCollideConnected(w, 1) == false, "joint collide toggle off")
+
+	-- Revolute limits and motor fields.
+	app:select("joint", 2)
+	yieldFrame()
+	check(rightHasHit("joint_limit_enabled") == true and rightHasHit("joint_motor_enabled") == true, "revolute limit and motor toggles drawn")
+	check(rightHasHit("joint_lower_limit") == true and rightHasHit("joint_upper_limit") == true and rightHasHit("joint_motor_speed") == true and rightHasHit("joint_max_motor") == true, "revolute editable fields drawn")
+	check(app:setFieldValue("joint", 2, "limit_enabled", "true") == true and W.getRevoluteJointLimitEnabled(w, 2) == true, "revolute limit toggle on")
+	check(app:setFieldValue("joint", 2, "lower_limit", "-1") == true and app:setFieldValue("joint", 2, "upper_limit", "1") == true, "revolute limits set")
+	local lower, upper = W.getRevoluteJointLimits(w, 2)
+	check(lower == -1 and upper == 1, "revolute limits updated")
+	check(app:setFieldValue("joint", 2, "motor_enabled", "true") == true and W.getRevoluteJointMotorEnabled(w, 2) == true, "revolute motor toggle on")
+	check(app:setFieldValue("joint", 2, "motor_speed", "3") == true and app:setFieldValue("joint", 2, "max_motor", "20") == true, "revolute motor fields set")
+	local speed, maxTorque = W.getRevoluteJointMotor(w, 2)
+	check(speed == 3 and maxTorque == 20, "revolute motor updated")
+	check(app:setFieldValue("joint", 2, "lower_limit", "5") == false, "invalid revolute range rejected")
+	local lower2, upper2 = W.getRevoluteJointLimits(w, 2)
+	check(lower2 == -1 and upper2 == 1, "invalid revolute range leaves limits unchanged")
+
+	-- Prismatic limits and motor fields.
+	app:select("joint", 3)
+	yieldFrame()
+	check(rightHasHit("joint_limit_enabled") == true and rightHasHit("joint_motor_enabled") == true, "prismatic limit and motor toggles drawn")
+	check(rightHasHit("joint_lower_limit") == true and rightHasHit("joint_upper_limit") == true and rightHasHit("joint_motor_speed") == true and rightHasHit("joint_max_motor") == true, "prismatic editable fields drawn")
+	check(app:setFieldValue("joint", 3, "limit_enabled", "true") == true and W.getPrismaticJointLimitEnabled(w, 3) == true, "prismatic limit toggle on")
+	check(app:setFieldValue("joint", 3, "lower_limit", "-0.5") == true and app:setFieldValue("joint", 3, "upper_limit", "0.5") == true, "prismatic limits set")
+	local plower, pupper = W.getPrismaticJointLimits(w, 3)
+	check(plower == -0.5 and pupper == 0.5, "prismatic limits updated")
+	check(app:setFieldValue("joint", 3, "motor_enabled", "true") == true and W.getPrismaticJointMotorEnabled(w, 3) == true, "prismatic motor toggle on")
+	check(app:setFieldValue("joint", 3, "motor_speed", "0.5") == true and app:setFieldValue("joint", 3, "max_motor", "12") == true, "prismatic motor fields set")
+	local pspeed, maxForce = W.getPrismaticJointMotor(w, 3)
+	check(pspeed == 0.5 and maxForce == 12, "prismatic motor updated")
+	check(app:setFieldValue("joint", 3, "min_length", "1") == false, "distance fields rejected on a prismatic joint")
+
+	-- Weld inspector.
+	app:select("joint", 4)
+	yieldFrame()
+	check(rightHasHit("joint_name") == true and rightHasHit("joint_collide") == true and rightHasHit("delete_joint") == true, "weld inspector shows name, collide toggle and delete")
+
+	-- Picking joints in the viewport, priority over colliders, and selected-joint rendering.
+	app.debug.joints = false
+	app:select(nil, nil)
+	local ax, ay = W.getJointAnchor1(w, 1)
+	local bx, by = W.getJointAnchor2(w, 1)
+	local pickKind, pickID = app:pickAt((ax + bx) * 0.5, (ay + by) * 0.5)
+	check(pickKind == "joint" and pickID == 1, "pickAt selects the distance joint at its midpoint")
+	local pickKind2, pickID2 = app:pickAt(-1.5, 5.2)
+	check(pickKind2 == "joint" and pickID2 == 2, "joint picking wins over collider and trigger at a revolute anchor")
+	local savedCamX, savedCamY, savedCamZ = app.camera.x, app.camera.y, app.camera.zoom
+	app.camera.x, app.camera.y, app.camera.zoom = 5.8, 6.5, 120
+	yieldFrame()
+	local sx, sy = Render.worldToScreen(app, 5.8, 6.5)
+	app:mousepressed(sx, sy, 1)
+	check(app.selection.kind == "joint" and app.selection.id == 4 and app.drag == nil, "viewport click selects a joint without starting a body drag")
+	local mx, my = Render.worldToScreen(app, 5.8, 6.5)
+	local function midpointPixel()
+		local cw, ch = love.graphics.getDimensions()
+		local canvas = love.graphics.newCanvas(cw, ch)
+		love.graphics.push("all")
+		love.graphics.setCanvas(canvas)
+		love.graphics.clear(0, 0, 0, 0)
+		Render.drawViewport(app)
+		love.graphics.setCanvas()
+		love.graphics.pop()
+		local data = canvas:newImageData()
+		local r, g, b, a = data:getPixel(math.floor(mx), math.floor(my))
+		canvas:release()
+		return r, g, b, a
+	end
+	app:select(nil, nil)
+	local r1, g1, b1 = midpointPixel()
+	app:select("joint", 4)
+	local r2, g2, b2 = midpointPixel()
+	check(math.abs(r1 - r2) + math.abs(g1 - g2) + math.abs(b1 - b2) > 0.05, "selected joint renders even with the joint overlay disabled")
+	app.debug.joints = true
+	app.camera.x, app.camera.y, app.camera.zoom = savedCamX, savedCamY, savedCamZ
+	app:select(nil, nil)
+	yieldFrame()
+
+	-- Joint names persist in slots and duplicate sessions.
+	app:loadPreset("Joints")
+	yieldFrame()
+	syncWorld()
+	app.running = false
+	check(app:setObjectName("joint", 1, "Hinge One") == true, "joint rename before saving")
+	check(app:saveSlot(2) == true, "slot save with joint names")
+	local namesBuffer = Savedir.read(Savedir.getRoot(), app:slotFile(2, ".names"))
+	local decodedNames = namesBuffer and Json.decode(namesBuffer)
+	check(type(decodedNames) == "table" and type(decodedNames.joint) == "table" and decodedNames.joint["1"] == "Hinge One", "slot .names stores joint names")
+	app:setObjectName("joint", 1, "Temporary")
+	check(app:loadSlot(2) == true, "slot load restores joints and names")
+	yieldFrame()
+	syncWorld()
+	app.running = false
+	check(#app.jointList == 4 and app:getObjectName("joint", 1) == "Hinge One", "slot load restores joint names and joints")
+	local dupOk = app:duplicateSession()
+	check(dupOk == true and #app.sessions == 2, "duplicate session created with joints")
+	yieldFrame()
+	syncWorld()
+	check(#app.jointList == 4 and app:getObjectName("joint", 1) == "Hinge One", "duplicate copies joints and joint names")
+	check(app:closeSession() == true and #app.sessions == 1, "duplicate session closed")
+	yieldFrame()
+	syncWorld()
+	app.running = false
+	check(#app.jointList == 4 and app:getObjectName("joint", 1) == "Hinge One", "original session keeps its joints")
+
+	-- Delete button and body-delete cascade.
+	app:select("joint", 3)
+	yieldFrame()
+	check(rightHasHit("delete_joint") == true, "delete joint button drawn")
+	clickHit("delete_joint")
+	yieldFrame()
+	check(W.hasJoint(w, 3) == false and #app.jointList == 3 and app.selection.kind == nil, "delete_joint removes the selected joint and clears selection")
+	app:loadPreset("Joints")
+	yieldFrame()
+	syncWorld()
+	app.running = false
+	local weldBody1 = W.getJointBodies(w, 4)
+	app:select("body", weldBody1)
+	check(app:deleteSelection() == true, "delete body connected by a joint")
+	yieldFrame()
+	check(W.hasJoint(w, 4) == false and #app.jointList == 3, "deleting a connected body removes its joints from the list")
+
+	-- Restore default root and clean up.
+	app:select(nil, nil)
+	app:loadPreset("Stack")
+	yieldFrame()
+	syncWorld()
+	app.running = false
+	app:setObjectFilter("all")
+	app:setSearchText("")
+	Savedir.init({ args = {} })
+	app:refreshUIMetrics()
+	app:storeActiveSession()
+	yieldFrame()
 	removeTree(baseRel)
 	return true
 end

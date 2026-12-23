@@ -102,7 +102,7 @@ consistent without adding dependencies.
   status, warnings, slot controls and delete confirmations.
 - **Object filters:** left panel All / Bodies / Colliders / Triggers chips keep
   hit names (`filter_all`, `filter_body`, `filter_collider`, `filter_trigger`).
-- **Verification:** standard and minified selftests pass 1839 checks each; the
+- **Verification:** standard and minified selftests pass 1839 checks each (v0.11.1); the
   standalone fused executable was verified with smoke and selftest.
 
 ## v0.10.4 typography, scaling and save directories
@@ -371,7 +371,7 @@ text in secondary colour. Empty logs show a one-line explanation.
 | `fonts.lua`, `fonts/` | Font discovery from `.ttf`/`.otf`, bundled Noto Sans SC font + OFL license |
 | `savedir.lua` | Configurable save root, path validation, writability probes, atomic-write fallback, config |
 | `icons.lua`, `assets/` | Vector icons and app icon |
-| `selftest.lua`, `smoke.lua` | Automated LOVE checks; selftest 1839 checks across both engine builds |
+| `selftest.lua`, `smoke.lua` | Automated LOVE checks; selftest 1946 checks across both engine builds |
 
 ## Verification
 
@@ -402,3 +402,10 @@ Bounce preset rebound was checked in selftest, and real-window `--save-dir`
 startup was verified to create the chosen root. Automated selftest covers
 font scanning, theme typography, live scaling, save-root redirection,
 slot/bulk deletion and corruption fallbacks on both builds.
+
+## v0.11.2 joint editor, folder actions and app icon
+
+- **Joint list and inspector.** Joints join the left object list with the same type filter chips, search and custom naming as bodies/colliders/triggers. Viewport picking prefers joints at their anchor segment/midpoint. The Inspector exposes read-only connection values (Body 1/2, Anchor 1/2), `collideConnected`, Distance min/max length, Revolute angle limits and motor (max torque), Prismatic axis/translation/limits/motor (max force), and Delete Joint. Selected joints render even when the debug overlay is off.
+- **Folder actions.** `platform.lua` centralizes opening directories: create the directory recursively (`Savedir.ensureDirectory`), then use Win32 Unicode `ShellExecuteW` on Windows (fallback `open`/`xdg-open`). Opening `scripts/` no longer creates a `.keep` marker. Errors are logged with localized messages.
+- **Packaging.** `pe_icon.py` embeds the 16–256 px icon set into the fused LOVE executable before the `.love` archive is appended. The generated `dist/TinyLuaPhysics2D-Playground-win64/` folder is git-ignored; the versioned ZIP is the tracked release artifact.
+- **Verification.** LOVE smoke 45 / selftest 1946 for standard, minified and packaged `.love`; fused executable smoke/selftest; icon resources checked with pefile and by extracting the associated icon.
