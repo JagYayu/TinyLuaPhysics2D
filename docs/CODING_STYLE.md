@@ -408,7 +408,7 @@ over recomputing values in hot loops.
   `--selftest --engine=standard|minified` (set `APPDATA` to a writable workspace
   directory under the sandbox). The playground reads `dist/` directly, so no
  copy/sync step is needed after building. Keep smoke at 45 checks and selftest
-  at 1695 checks. When adding public World/Body/Collider/Trigger/Joint APIs, expose
+  at 1839 checks. When adding public World/Body/Collider/Trigger/Joint APIs, expose
   OO wrappers and playground controls if applicable.
 - New API changes require updating `.tools/dev/tests/` suites (`test_collider.lua`,
   `test_trigger.lua`, `test_layer.lua`, `test_event.lua`, `test_serialize_v07.lua`,
@@ -511,6 +511,37 @@ over recomputing values in hot loops.
   saved in the `.names` sidecar, and default labels are localized. Use
   `app.SESSION_WARNING_THRESHOLD` for the >2 sessions warning and block engine
   switching while more than one world is open.
+
+### Playground scripts, layers and packaging (v0.11.1)
+
+- **Script sandbox.** Scripts live under `<save root>/scripts/`; storage goes
+  through `scripts.lua` and `Savedir`. `makeEnv` copies safe standard libraries
+  into a private environment and exposes only the `world`, `draw`, `log`/`print`
+  facades — never raw `TLP2D`, `love`, `os`, `io`, `debug`, `require` or `load`.
+  Script chunks and callbacks must have LuaJIT JIT compilation disabled
+  (`jit.off(fn, true)`) so `debug.sethook` instruction budgets can interrupt
+  tight loops; always clear the hook after a call. Callback errors disable the
+  runtime and record `lastError`; only an explicit reload re-enables it.
+- **Callbacks.** Dispatch `update(dt)` before each world tick, `render()` after
+  tick inside the viewport clip with `love.graphics.push("all")`/`pop`, and
+  collider/trigger begin/stay/end events with per-world routing through
+  `sessionByWorldID`. Mounted lists persist in `.scripts` sidecars per slot.
+- **Layers config.** `layers.lua` owns names, the symmetric collision matrix
+  and `layers.json` / `.layerMatrix` persistence. Engine registries are kept in
+  sync with `Layers.ensureEngine(T)`/`syncNamesFromEngine(T)`; masks are built
+  through `Layers.maskFor(name)` (integer up to 32 layers, hybrid tables beyond).
+  Never use Lua `and/or` for boolean JSON fields — test them explicitly.
+- **Modal editing.** Layer and script modals set an explicit open flag handled at
+  the top of mouse, wheel and key handlers (background clicks blocked, wheel
+  scrolls the modal's own scroll field, Escape closes). Commit any active UI
+  field when opening a modal. Drawing order: backdrop → modal → hits added last.
+- **Standalone package.** `python .tools/dev/tools/package_playground.py` stages
+  love-playground plus `engine/standard.lua`/`engine/minified.lua` into a `.love`,
+  fuses it with `.tools/love/love.exe` (+ runtime DLLs) into
+  `dist/TinyLuaPhysics2D-Playground-win64/TinyLuaPhysics2D-Playground.exe`, and
+  zips that folder. Never hand-edit staged package files; rebuild after code/docs
+  changes. On Windows, launch fused GUI executables through `cmd /c start "" /wait`
+  when a test needs to wait for exit (PowerShell `&` detaches GUI processes).
 
 ## 8. Quick checklist for a change
 

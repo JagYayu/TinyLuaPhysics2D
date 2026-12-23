@@ -5,7 +5,8 @@ local Fonts = {}
 Fonts.list = {}
 Fonts.byFile = {}
 Fonts.warnings = {}
-Fonts.defaultFile = "NotoSansSC-Regular.ttf"
+Fonts.defaultFile = "NotoSansSC-SemiBold.ttf"
+local PREFERRED_FONT = Fonts.defaultFile
 
 local function isFontFile(filename)
 	local lower = tostring(filename):lower()
@@ -53,11 +54,9 @@ function Fonts.scan()
 			Fonts.defaultFile = list[1].file
 			Fonts.warnings[#Fonts.warnings + 1] = "bundled font missing; using " .. Fonts.defaultFile
 		else
-			Fonts.defaultFile = "NotoSansSC-Regular.ttf"
+			Fonts.defaultFile = PREFERRED_FONT
 			Fonts.warnings[#Fonts.warnings + 1] = "no font files found under fonts/"
 		end
-	else
-		Fonts.defaultFile = "NotoSansSC-Regular.ttf"
 	end
 	return Fonts.list
 end

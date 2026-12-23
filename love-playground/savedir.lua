@@ -62,27 +62,79 @@ function Savedir.normalizePath(text)
 	return value
 end
 
+local probeCounter = 0
+
 local function probeWritable(path)
-	local probe = Savedir.join(path, ".tlp_write_probe")
-	local file, err = io.open(probe, "wb")
-	if not file then return false, tostring(err or "cannot write directory") end
-	file:write("ok")
+	if type(path) ~= "string" or path == "" then return false, "directory path is empty" end
+	probeCounter = probeCounter + 1
+	local probe = Savedir.join(path, string.format(".tlp_write_%d_%d", os.time(), probeCounter))
+	local file = io.open(probe, "wb")
+	if not file then return false, "cannot create files in " .. tostring(path) end
+	local written = file:write("ok")
 	file:close()
 	os.remove(probe)
+	if not written then return false, "cannot write files in " .. tostring(path) end
 	return true
 end
 
-local function mkdirp(path)
-	local osName = isWindows() and "Windows" or "Unix"
-	local command
-	if osName == "Windows" then
-		command = 'mkdir "' .. path:gsub("/", "\\") .. '" >nul 2>nul'
-	else
-		command = 'mkdir -p "' .. path .. '" >/dev/null 2>&1'
+local function ensureDirectoryWindows(path)
+	local okFfi, ffi = pcall(require, "ffi")
+	if not okFfi then return false end
+	pcall(ffi.cdef, [[
+		int MultiByteToWideChar(unsigned int CodePage, unsigned long dwFlags, const char* lpMultiByteStr, int cbMultiByte, uint16_t* lpWideCharStr, int cchWideChar);
+		int CreateDirectoryW(const uint16_t* lpPathName, void* lpSecurityAttributes);
+		unsigned long GetLastError(void);
+	]])
+	local winPath = path:gsub("/", "\\")
+	if winPath:sub(1, 2) == "\\\\" then return false end
+	local function wide(text)
+		local needed = ffi.C.MultiByteToWideChar(65001, 0, text, -1, nil, 0)
+		if needed <= 0 then return nil end
+		local buf = ffi.new("uint16_t[?]", needed)
+		if ffi.C.MultiByteToWideChar(65001, 0, text, -1, buf, needed) <= 0 then return nil end
+		return buf
 	end
-	pcall(os.execute, command)
+	local function create(prefix)
+		if prefix == "" or prefix:match("^[A-Za-z]:$") then return true end
+		local buf = wide(prefix)
+		if not buf then return false end
+		local ok = ffi.C.CreateDirectoryW(buf, nil) ~= 0
+		if ok then return true end
+		local code = ffi.C.GetLastError()
+		-- ERROR_ALREADY_EXISTS (183) and ERROR_ACCESS_DENIED (5, often an existing directory)
+		if code == 183 or code == 5 then return true end
+		return false
+	end
+	local start = 3
+	for i = 3, #winPath do
+		if winPath:sub(i, i) == "\\" then
+			if not create(winPath:sub(1, i - 1)) then return false end
+		end
+	end
+	return create(winPath)
+end
+
+local function mkdirp(path)
+	if type(path) ~= "string" or path == "" then return false, "directory path is empty" end
 	local ok, err = probeWritable(path)
-	return ok, err
+	if ok then return true end
+	if isWindows() then
+		local ffiOk, ffiErr = ensureDirectoryWindows(path)
+		if ffiOk then
+			local ok2, err2 = probeWritable(path)
+			if ok2 then return true end
+			return false, err2 or "directory is not writable"
+		end
+		local command = 'mkdir "' .. path:gsub("/", "\\") .. '" >nul 2>nul'
+		pcall(os.execute, command)
+	else
+		local escaped = path:gsub("'", "'\\''")
+		local command = "mkdir -p '" .. escaped .. "' >/dev/null 2>&1"
+		pcall(os.execute, command)
+	end
+	local ok3, err3 = probeWritable(path)
+	if ok3 then return true end
+	return false, err3 or "cannot create directory " .. tostring(path)
 end
 
 function Savedir.validateRoot(path)

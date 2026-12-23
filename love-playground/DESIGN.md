@@ -69,6 +69,42 @@ consistent without adding dependencies.
   overlay toggle, force buttons and non-dynamic rejection, joint save flags,
   Save-tab joint toggle and session duplication with joints (1695 checks).
 
+## v0.11.1 fonts, tools, layers and scripts
+
+- **Typography:** the bundled default font is `NotoSansSC-SemiBold.ttf` (variable
+  Regular is kept for comparison); base sizes remain small 13 / normal 16 /
+  subtitle 18 / title 20 / heading 22 / mono 13 logical px, multiplied by the
+  theme font scale and interface scale. Right tabs size themselves to full labels
+  (`Inspector` no longer truncates); the top bar shows the full version subtitle
+  when space permits and otherwise falls back to a title-only header.
+- **Tools:** the top bar carries Move (`M`), Rotate (`E`/`T`), Push (`P`), Torque
+  (`H`) and Scale (`X`). Push/Torque use spring/damper forces (`push force = 45 * mass`,
+  angular `60 * angularMass`, damping 9 / 8) targeting the cursor; Scale resizes
+  colliders uniformly while preserving local offsets. Physics-relevant changes
+  recompute mass/inertia and wake the body.
+- **Hold forces:** Inspector `FORCES` has Force X/Y, Torque fields and six hold
+  buttons (right, left, up, down, CCW, CW) using `app.forceHold`; arrow keys and
+  `[` / `]` add force/torque while simulating with a Dynamic body selected. Release,
+  deselect or pause clears the pending hold.
+- **Layer modal:** `LAYERS & COLLISION MATRIX` opens a centered modal with a name
+  field, Add layer, Apply matrix to all, Reset matrix, a scrollable symmetric
+  matrix (check-mark cells), and Close. Header cells use ghost buttons; no
+  overlapping header print. The modal traps background clicks, scrolls with the
+  wheel and closes on Escape/backdrop.
+- **Script modal:** `Script editor` opens a large modal with toolbar (Save visual
+  primary, Mount, Reload, Unload, Delete danger, New script, Open scripts folder),
+  bundled/saved file list, Name field, line-numbered monospace code area with
+  selection and caret, scrollbar, status line and sandbox warning footer. Footer
+  shows mounted/error state, Ctrl+S / undo / clipboard hints, and recommends VS
+  Code for larger edits.
+- **Save directory:** nested directory creation through Win32 `CreateDirectoryW`
+  with unique `.tlp_write_*` probes, always removed. Save tab shows Writable
+  status, warnings, slot controls and delete confirmations.
+- **Object filters:** left panel All / Bodies / Colliders / Triggers chips keep
+  hit names (`filter_all`, `filter_body`, `filter_collider`, `filter_trigger`).
+- **Verification:** standard and minified selftests pass 1839 checks each; the
+  standalone fused executable was verified with smoke and selftest.
+
 ## v0.10.4 typography, scaling and save directories
 
 - **Larger baseline type.** Logical font roles are small 13, normal 16,
@@ -327,13 +363,15 @@ text in secondary colour. Empty logs show a one-line explanation.
 | `layout.lua` | Physical-pixel regions derived from logical constants |
 | `panels.lua` | Top bar, left worlds/presets/create/lists, right inspector/world/debug/theme/save, event log |
 | `render.lua` | World drawing, overlays, selection handles, HUD/help strip |
-| `playground.lua` | Application state, input handling, presets, serialization slots |
+| `playground.lua` | Application state, input handling, presets, tools/forces, script host, layers, serialization slots |
+| `layers.lua`, `scripts.lua` | Layer collision matrix persistence; sandboxed script runtime, storage and editor support |
+| `scripts/` | Bundled sample scripts (`kinematic_patrol`, `event_logger`, `custom_draw`) |
 | `json.lua`, `theme.lua` | Pure-Lua JSON encode/decode, validated light/dark theme loading/export, theme typography |
 | `i18n.lua`, `locale/*.json` | Bundled English and Simplified Chinese interface catalogs |
 | `fonts.lua`, `fonts/` | Font discovery from `.ttf`/`.otf`, bundled Noto Sans SC font + OFL license |
 | `savedir.lua` | Configurable save root, path validation, writability probes, atomic-write fallback, config |
 | `icons.lua`, `assets/` | Vector icons and app icon |
-| `selftest.lua`, `smoke.lua` | Automated LOVE checks; selftest 1695 checks across both engine builds |
+| `selftest.lua`, `smoke.lua` | Automated LOVE checks; selftest 1839 checks across both engine builds |
 
 ## Verification
 

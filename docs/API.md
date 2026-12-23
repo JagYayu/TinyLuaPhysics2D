@@ -2,7 +2,7 @@
 
 **English** | [简体中文](API_ZhCn.md) · [README](../README.md) · [Benchmarks](BENCHMARKS.md) · [Changelog](CHANGELOG.md)
 
-Reference for TinyLuaPhysics2D **0.11.0**. The library is a single pure-Lua file with no external dependencies. Every public module lives on the table returned by `require` (or the global `TLP2D` when the file is loaded directly).
+Reference for TinyLuaPhysics2D **0.11.1**. The library is a single pure-Lua file with no external dependencies. Every public module lives on the table returned by `require` (or the global `TLP2D` when the file is loaded directly).
 
 ## 1. Conventions and types
 
@@ -53,7 +53,7 @@ Reference for TinyLuaPhysics2D **0.11.0**. The library is a single pure-Lua file
 
 | Field | Type | Description |
 |---|---|---|
-| `TLP2D.version` | string | Library semantic version, currently `"0.11.0"`. |
+| `TLP2D.version` | string | Library semantic version, currently `"0.11.1"`. |
 | `TLP2D.Object` | boolean | True when the OO API is available (all supported runtimes). |
 | `TLP2D.Vector` | table | Scalar vector math helpers (section 3). |
 | `TLP2D.Utils` | table | Array/copy/codec utilities (section 4). |
@@ -662,7 +662,7 @@ TriggerObject: the same except material methods: `getID`, `getWorld`, `exists`, 
 - World snapshots store materials by name and do not embed material/shape/layer registries; restore requires those registries to contain the referenced entries first.
 - Serializer.Default encodes finite numbers/booleans/strings/tables only; arbitrary userdata/functions cannot be serialized.
 
-## 17. Migration notes (0.6.x → 0.11.0)
+## 17. Migration notes (0.6.x → 0.11.1)
 
 - Bodies no longer carry shapes or materials. Create a collider (`World.createCollider(worldID)`), set its shape/material/layer, and attach it with `World.setColliderBody(worldID, colliderID, bodyID, ...)`. Body factories take only `worldID` and create the body at `(0, 0)`; set pose via `setBodyPosition`/`setBodyRotation`. Old `setBodyShape*`, `getBodyShape*`, `setBodyMaterial`, `getBodyMaterial`, `getBodyData`, `getBodyRadius`, `getBodyVertices`, `getBodyShapeRadiusOrVertices` were removed.
 - `TLP2D.Body.DefaultMaterial` → `TLP2D.Collider.DefaultMaterial`. `Material.reset(true)` removes built-in materials and makes the default material nil (create/register materials before stepping shaped Dynamic colliders).
@@ -674,6 +674,7 @@ TriggerObject: the same except material methods: `getID`, `getWorld`, `exists`, 
 - In 0.10.1, `WorldObject:createCollider` / `createTrigger` were removed; use `WorldObject:newCollider` / `newTrigger` (BodyObject keeps `createCollider` / `createTrigger`). OO methods are now explicitly defined instead of generated at load time, nested `physicsInternal.*` helper tables were flattened, and the standard distribution file is formatted by StyLua.
 - In 0.10.2, the Physics Playground UI was rebuilt on a DPI-aware design-token system and the active-field double-click crash was fixed; the engine physics API is unchanged. See [CHANGELOG.md](CHANGELOG.md) and [love-playground/DESIGN.md](../love-playground/DESIGN.md).
 - In 0.11.0, bodies and joints expose forces/impulses (`World.applyForce`, `applyTorque`, `applyForceAtPoint`, `applyImpulse`, `applyAngularImpulse`, `applyImpulseAtPoint`, `clearBodyForces`, `clearForces`, `getBodyForce`, `getBodyTorque`) and four joints (`TLP2D.Joint.Type`: Distance, Revolute, Weld, Prismatic) with `World.createJoint`/`destroyJoint`/accessors, `JointObject` and BodyObject force methods. Snapshots are now version 3 with `WorldFlags.Joints = 16` (default flags 31 = all); old v2 snapshots are accepted. `World.clearBodies` and `destroyBody` cascade to joints. The headline for 0.11.0 is additive; the Physics Playground adds a Joints preset, joint overlay, push/spin controls and joint save/duplicate support. See [CHANGELOG.md](CHANGELOG.md).
+- In 0.11.1 the engine API is unchanged from 0.11.0; the release focuses on the Physics Playground (SemiBold default font, preset gravity −9.81, Move/Rotate/Push/Torque/Scale tools, hold-to-apply forces, collider/trigger filters, custom layer and collision matrix editing, sandboxed scripts with an editor, fixed nested save-directory creation, and a standalone Windows package under `dist/`).
 - In 0.10.4, combined contact restitution is the **maximum** of the two collider materials (previously the minimum), so Bouncy (`0.95`) rebounds strongly off Stone (`0.1`) in either order; update tests or gameplay expectations that relied on the minimum rule. The Physics Playground gained larger default typography, theme typography/scale and global UI scale, font discovery from `fonts/`, configurable save directories with slot/bulk deletion, and the Bounce preset fix. See [CHANGELOG.md](CHANGELOG.md).
 - In 0.10.3, the engine layer-mask fast path falls back to hybrid handling for table masks (fixing a crash when hybrid masks were enabled with only integer layers), and the Physics Playground gained themes, localization, icons, multi-world sessions, object naming/search and debug material labels. The engine API is unchanged. See [CHANGELOG.md](CHANGELOG.md).
 

@@ -1,11 +1,11 @@
 rockspec_format = "3.0"
 
 package = "tinyluaphysics2d"
-version = "0.11.0-1"
+version = "0.11.1-1"
 
 source = {
-	url = "https://github.com/JagYayu/TinyLuaPhysics2D/archive/refs/tags/v0.11.0.tar.gz",
-	dir = "TinyLuaPhysics2D-0.11.0",
+	url = "https://github.com/JagYayu/TinyLuaPhysics2D/archive/refs/tags/v0.11.1.tar.gz",
+	dir = "TinyLuaPhysics2D-0.11.1",
 }
 
 description = {

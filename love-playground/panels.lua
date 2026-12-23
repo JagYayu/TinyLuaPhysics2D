@@ -4,7 +4,9 @@ local UI = require("ui")
 local Icons = require("icons")
 local I18n = require("i18n")
 local Theme = require("theme")
+local Layers = require("layers")
 local Fonts = require("fonts")
+local Scripts = require("scripts")
 local Savedir = require("savedir")
 local t = I18n.t
 
@@ -117,9 +119,8 @@ local function drawTop(app, layout)
 	local title = "TinyLuaPhysics2D"
 	local titleW = ui.fonts.title:getWidth(title)
 	local subtitle = t("Physics Playground  /  v%s  /  %s", tostring(T.version), app.engineName)
-	local subtitleLimit = top.w >= UI.px(1240) and UI.px(236) or UI.px(160)
-	local subtitleText = ui:fitText(subtitle, "small", subtitleLimit, true)
-	local subtitleW = math.min(ui.fonts.small:getWidth(subtitleText), subtitleLimit)
+	local subtitleText = ui:fitText(subtitle, "small", top.w, true)
+	local subtitleW = ui.fonts.small:getWidth(subtitleText)
 	local h = size.controlMd
 	local y = top.y + math.floor((top.h - h) * 0.5)
 
@@ -155,6 +156,9 @@ local function drawTop(app, layout)
 			items = {
 				{ label = short("Move"), callback = function() app:setTool("move") end, opts = moveOpts },
 				{ label = short("Rotate"), callback = function() app:setTool("rotate") end, opts = rotateOpts },
+				{ label = short("Push"), callback = function() app:setTool("push") end, opts = { variant = "segment", active = app.tool == "push", name = "tool_push", icon = "bolt", padX = pad } },
+				{ label = short("Torque"), callback = function() app:setTool("torque") end, opts = { variant = "segment", active = app.tool == "torque", name = "tool_torque", icon = "rotate", padX = pad } },
+				{ label = short("Scale"), callback = function() app:setTool("scale") end, opts = { variant = "segment", active = app.tool == "scale", name = "tool_scale", icon = "cube", padX = pad } },
 			},
 		}
 		separator()
@@ -245,7 +249,8 @@ local function drawTop(app, layout)
 			for i = 1, #entry.items do widths[i] = ui:buttonWidth(entry.items[i].label, entry.items[i].opts) end
 			local segPad = UI.px(2)
 			local segGap = UI.px(2)
-			local totalW = widths[1] + widths[2] + segGap
+			local totalW = 0
+			for i = 1, #entry.items do totalW = totalW + widths[i] + (i > 1 and segGap or 0) end
 			ui:rect(x - segPad, y - segPad, totalW + segPad * 2, h + segPad * 2, radius.md + segPad, theme.surfaceSunken)
 			for i = 1, #entry.items do
 				local item = entry.items[i]
@@ -314,6 +319,10 @@ local function drawLeft(app, layout)
 	y = addField(ui, "session_name", "World name", app.session and app.session.name or "", x, y, w, UI.px(86), function(text)
 		app:renameSession(nil, text)
 	end)
+	local mountedCount = 0
+	if app.scriptMounts then for _ in pairs(app.scriptMounts) do mountedCount = mountedCount + 1 end end
+	ui:button(mountedCount > 0 and t("Script editor (%d)", mountedCount) or "Script editor", x, y, w, size.controlSm, function() app:openScriptEditor() end, { variant = "secondary", small = true, name = "scripts_open", rawLabel = true, icon = "save", padX = 6 })
+	y = y + size.controlSm + UI.px(4)
 	if #sessions > (app.SESSION_WARNING_THRESHOLD or 2) then
 		y = ui:wrapText("Warning: many worlds are open. Running several worlds at once can cause severe lag.", x, y, w, theme.warning, "small") + space.xs
 	end
@@ -356,7 +365,17 @@ local function drawLeft(app, layout)
 	y = y + ui.fonts.small:getHeight() + space.sm
 	y = ui:field("Search objects", "object_search", app.searchText or "", x, y, w, function(text)
 		app:setSearchText(text)
-		end) + space.sm
+		end) + space.xs
+	local filterDefs = { { "all", "All", "filter_all" }, { "body", "Bodies", "filter_body" }, { "collider", "Colliders", "filter_collider" }, { "trigger", "Triggers", "filter_trigger" } }
+	local filterGap = UI.px(3)
+	local filterW = math.floor((w - filterGap * 3) / 4)
+	for i = 1, #filterDefs do
+		local def = filterDefs[i]
+		ui:button(def[2], x + (i - 1) * (filterW + filterGap), y, filterW, size.controlSm, function() app:setObjectFilter(def[1]) end, {
+			variant = "segment", active = (app.objectFilter or "all") == def[1], small = true, name = def[3], padX = 2,
+		})
+	end
+	y = y + size.controlSm + space.sm
 
 	local function drawList(title, list, kind, kindLabel, namePrefix)
 		local filtered = {}
@@ -385,9 +404,10 @@ local function drawLeft(app, layout)
 		end
 		y = y + space.sm
 	end
-	drawList("BODIES", app.bodyList, "body", "bodies", "object_body_")
-	drawList("COLLIDERS", app.colliderList, "collider", "colliders", "object_collider_")
-	drawList("TRIGGERS", app.triggerList, "trigger", "triggers", "object_trigger_")
+	local filter = app.objectFilter or "all"
+	if filter == "all" or filter == "body" then drawList("BODIES", app.bodyList, "body", "bodies", "object_body_") end
+	if filter == "all" or filter == "collider" then drawList("COLLIDERS", app.colliderList, "collider", "colliders", "object_collider_") end
+	if filter == "all" or filter == "trigger" then drawList("TRIGGERS", app.triggerList, "trigger", "triggers", "object_trigger_") end
 	ui:popClip()
 	local contentBottom = y + app.leftScroll
 	app.leftScrollMax = math.max(0, contentBottom - (left.y + left.h) + UI.px(8))
@@ -540,12 +560,20 @@ local function drawInspector(app, layout, x, y, w)
 		y = y + size.controlSm + space.md
 		if bodyType == T.Body.Type.Dynamic then
 			y = section(ui, "FORCES", x, y)
+			y = addField(ui, "body_force_x", "Force X", fmt(app.forceSettings.pushX), x, y, w, labelW, function(text) app:setForceSetting("pushX", text) end)
+			y = addField(ui, "body_force_y", "Force Y", fmt(app.forceSettings.pushY), x, y, w, labelW, function(text) app:setForceSetting("pushY", text) end)
+			y = addField(ui, "body_torque", "Torque", fmt(app.forceSettings.torque), x, y, w, labelW, function(text) app:setForceSetting("torque", text) end)
 			local fgap = UI.px(4)
 			local fw = math.floor((w - fgap * 2) / 3)
-			ui:button("Push right", x, y, fw, size.controlSm, function() app:pushSelectedBody(8, 0) end, { variant = "secondary", small = true, name = "body_push_right", padX = 4 })
-			ui:button("Push up", x + fw + fgap, y, fw, size.controlSm, function() app:pushSelectedBody(0, 8) end, { variant = "secondary", small = true, name = "body_push_up", padX = 4 })
-			ui:button("Spin", x + (fw + fgap) * 2, y, fw, size.controlSm, function() app:spinSelectedBody(3) end, { variant = "secondary", small = true, name = "body_spin", padX = 4 })
-			y = y + size.controlSm + space.md
+			ui:button("Push right", x, y, fw, size.controlSm, function() app:startForceHold("push", "right") end, { variant = "secondary", small = true, name = "body_push_right", padX = 4 })
+			ui:button("Push left", x + fw + fgap, y, fw, size.controlSm, function() app:startForceHold("push", "left") end, { variant = "secondary", small = true, name = "body_push_left", padX = 4 })
+			ui:button("Push up", x + (fw + fgap) * 2, y, fw, size.controlSm, function() app:startForceHold("push", "up") end, { variant = "secondary", small = true, name = "body_push_up", padX = 4 })
+			y = y + size.controlSm + UI.px(4)
+			ui:button("Push down", x, y, fw, size.controlSm, function() app:startForceHold("push", "down") end, { variant = "secondary", small = true, name = "body_push_down", padX = 4 })
+			ui:button("Spin", x + fw + fgap, y, fw, size.controlSm, function() app:startForceHold("torque", "ccw") end, { variant = "secondary", small = true, name = "body_spin", padX = 4 })
+			ui:button("Spin CW", x + (fw + fgap) * 2, y, fw, size.controlSm, function() app:startForceHold("torque", "cw") end, { variant = "secondary", small = true, name = "body_spin_cw", padX = 4 })
+			y = y + size.controlSm + UI.px(4)
+			y = ui:wrapText("Hold a button while simulating, or use the arrow keys and [ ] for force and torque. The Push and Torque tools pull the grabbed body toward the cursor; the Scale tool resizes colliders.", x, y, w, theme.textMuted, "small") + space.md
 		end
 		y = section(ui, "FLAGS", x, y)
 		ui:toggle("CCD continuous collision", x, y, w, W.getBodyCCD(wid, id), function() app:setFieldValue("body", id, "ccd", tostring(not W.getBodyCCD(wid, id))) end)
@@ -585,9 +613,7 @@ local function drawInspector(app, layout, x, y, w)
 		y = addField(ui, "collider_material", "Material", materialName, x, y, w, UI.px(86), function(text) app:setFieldValue("collider", id, "material", text) end)
 		y = y + space.xs
 		y = section(ui, "LAYERS", x, y)
-		local layerID = W.getColliderLayer(wid, id)
-		local layerName = ""
-		if layerID then layerName = T.Layer.getNames()[layerID] or "" end
+		local layerName = app:getObjectLayer("collider", id) or ""
 		y = addField(ui, "collider_layer", "Layer", layerName, x, y, w, UI.px(86), function(text) app:setFieldValue("collider", id, "layer", text) end)
 		y = drawMaskEditor(app, "collider", id, x, y, w)
 		y = y + space.xs
@@ -620,9 +646,7 @@ local function drawInspector(app, layout, x, y, w)
 		y = addField(ui, "trigger_lr", "Local rot", fmt(lr), x, y, w, UI.px(86), function(text) app:setFieldValue("trigger", id, "localRotation", text) end)
 		y = y + space.xs
 		y = section(ui, "LAYERS", x, y)
-		local layerID = W.getTriggerLayer(wid, id)
-		local layerName = ""
-		if layerID then layerName = T.Layer.getNames()[layerID] or "" end
+		local layerName = app:getObjectLayer("trigger", id) or ""
 		y = addField(ui, "trigger_layer", "Layer", layerName, x, y, w, UI.px(86), function(text) app:setFieldValue("trigger", id, "layer", text) end)
 		y = drawMaskEditor(app, "trigger", id, x, y, w)
 		y = y + space.xs
@@ -661,6 +685,9 @@ local function drawWorldTab(app, layout, x, y, w)
 	y = drawFieldPair(ui, x, y, w, gap, fieldDef("world_positionIterations", "Position iters", tostring(W.getPositionIterations(wid)), "positionIterations"), fieldDef("world_positionCorrection", "Position corr", fmt(W.getPositionCorrection(wid)), "positionCorrection"))
 	y = drawFieldPair(ui, x, y, w, gap, fieldDef("world_penetrationSlop", "Penetration slop", fmt(W.getPenetrationSlop(wid)), "penetrationSlop"), fieldDef("world_restitutionThreshold", "Restitution thr", fmt(W.getRestitutionThreshold(wid)), "restitutionThreshold"))
 	y = y + sectionGap
+	y = section(ui, "LAYERS", x, y)
+	ui:button("Layers & collision matrix", x, y, w, size.controlSm, function() app:openLayerEditor() end, { variant = "secondary", small = true, name = "layers_open", icon = "world", padX = 6 })
+	y = y + size.controlSm + UI.px(6) + sectionGap
 	y = section(ui, "FIXED TIMESTEP", x, y)
 	local fixed, maxSubSteps, accumulator = W.getFixedStep(wid)
 	local nextY = ui:toggle("Fixed timestep enabled", x, y, w, fixed ~= nil, function() app:toggleFixedStep() end)
@@ -913,7 +940,7 @@ local function drawRight(app, layout)
 		ui:button(tab[2], tx, tabY, tabW, tabH, function()
 			app.rightTab = tab[1]
 			app.rightScroll = 0
-	end, { variant = "tab", active = app.rightTab == tab[1], name = "tab_" .. tab[1], padX = 4, small = true })
+	end, { variant = "tab", active = app.rightTab == tab[1], name = "tab_" .. tab[1], padX = 2, small = true })
 	end
 	ui:hline(right.x, right.y + Layout.RIGHT_HEADER - 1, right.w, theme.border)
 	local clipY = right.y + Layout.RIGHT_HEADER
@@ -938,6 +965,221 @@ local function drawRight(app, layout)
 	app.rightScrollMax = math.max(0, contentBottom - (right.y + right.h) + UI.px(10))
 	if app.rightScroll > app.rightScrollMax then app.rightScroll = app.rightScrollMax end
 	drawScrollbar(ui, right.x + right.w - size.scrollbar - UI.px(5), clipY + UI.px(4), size.scrollbar, viewH - UI.px(8), app.rightScroll, app.rightScrollMax)
+end
+
+local function drawLayerEditor(app)
+	local ui = app.ui
+	local width, height = love.graphics.getDimensions()
+	ui:rect(0, 0, width, height, 0, { 0, 0, 0, 0.45 })
+	ui:addHit(0, 0, width, height, function() end, { name = "layer_backdrop" })
+	local panelW = math.min(width - UI.px(40), UI.px(780))
+	local panelH = math.min(height - UI.px(40), UI.px(650))
+	local panelX = math.floor((width - panelW) * 0.5)
+	local panelY = math.floor((height - panelH) * 0.5)
+	ui:rect(panelX, panelY, panelW, panelH, radius.lg, theme.surface)
+	ui:strokeRect(panelX, panelY, panelW, panelH, radius.lg, theme.borderStrong, tokens.borderWidth)
+	local pad = space.lg
+	local x = panelX + pad
+	local y = panelY + pad
+	local w = panelW - pad * 2
+	local closeW = UI.px(62)
+	ui:print(t("Layers & collision matrix"), x, y, theme.text, "title")
+	ui:button("Close", panelX + panelW - pad - closeW, y - UI.px(4), closeW, size.controlSm, function() app:closeLayerEditor() end, { variant = "secondary", small = true, name = "layer_close", padX = 6 })
+	y = y + ui.fonts.title:getHeight() + space.sm
+	y = ui:wrapText("Each layer's default mask collides only with enabled columns. Toggling a cell updates both directions and refreshes objects whose mask still matches the layer default.", x, y, w, theme.textMuted, "small") + space.sm
+
+	local names = Layers.getNames()
+	local addW = UI.px(110)
+	ui:fieldRow("Layer name", "layer_new_name", app.layerInput or "", x, y, w - addW - UI.px(6), UI.px(96), function(text) app:setLayerInput(text) end)
+	ui:button("Add layer", x + w - addW, y, addW, size.field, function()
+		if app:addCustomLayer(app.layerInput or "") then app.layerInput = "" end
+	end, { variant = "secondary", small = true, name = "layer_add", padX = 4 })
+	y = y + size.field + UI.px(6)
+	local gap = UI.px(6)
+	local half = math.floor((w - gap) * 0.5)
+	ui:button("Apply matrix to all", x, y, half, size.controlSm, function() app:applyLayerMatrixAll() end, { variant = "secondary", small = true, name = "layer_apply", padX = 4 })
+	ui:button("Reset matrix", x + half + gap, y, half, size.controlSm, function() app:resetLayerMatrix() end, { variant = "secondary", small = true, name = "layer_reset", padX = 4 })
+	y = y + size.controlSm + UI.px(6)
+
+	local clipY = y
+	local viewH = panelY + panelH - pad - clipY
+	ui:pushClip(x, clipY, w, viewH)
+	local scroll = app.layerEditorScroll or 0
+	local rowH = UI.px(24)
+	local headerH = UI.px(30)
+	local labelW = math.min(UI.px(150), math.floor(w * 0.26))
+	local matrixW = math.max(UI.px(20), w - labelW)
+	local cellW = math.floor(matrixW / math.max(1, #names))
+	local drawY = clipY - scroll + UI.px(4)
+	local maxColsShown = false
+	for i = 1, #names do
+		if cellW < UI.px(18) then maxColsShown = true end
+		local cellX = x + labelW + (i - 1) * cellW
+		ui:button(ui:fitText(names[i], "small", cellW - UI.px(2), true), cellX, drawY + UI.px(2), cellW - UI.px(2), headerH - UI.px(4), function() end, { variant = "ghost", small = true, name = "layer_col_" .. i, rawLabel = true, padX = 2 })
+	end
+	drawY = drawY + headerH
+	for i = 1, #names do
+		local a = names[i]
+		ui:print(ui:fitText(a, "small", labelW - UI.px(6), true), x, drawY + math.floor((rowH - ui.fonts.small:getHeight()) * 0.5), theme.text, "small", true)
+		for j = 1, #names do
+			local b = names[j]
+			local enabled = Layers.collides(a, b)
+			local cellX = x + labelW + (j - 1) * cellW
+			ui:button(enabled and "✓" or "·", cellX, drawY + UI.px(1), cellW - UI.px(2), rowH - UI.px(2), function() app:toggleLayerMatrix(a, b) end, {
+				variant = "list", active = enabled, small = true, name = "layer_cell_" .. i .. "_" .. j, rawLabel = true, padX = 2,
+			})
+		end
+		drawY = drawY + rowH
+	end
+	ui:popClip()
+	local contentH = headerH + #names * rowH + UI.px(4)
+	app.layerEditorScrollMax = math.max(0, contentH - viewH)
+	if app.layerEditorScroll > app.layerEditorScrollMax then app.layerEditorScroll = app.layerEditorScrollMax end
+	if maxColsShown then
+		-- Still usable: cells remain clickable; layer names can be shortened for many layers.
+	end
+end
+
+local function drawScriptEditor(app)
+	local ui = app.ui
+	local ed = app.scriptEditor
+	local width, height = love.graphics.getDimensions()
+	ui:rect(0, 0, width, height, 0, { 0, 0, 0, 0.48 })
+	ui:addHit(0, 0, width, height, function() end, { name = "script_backdrop" })
+	local panelW = math.min(width - UI.px(40), UI.px(1120))
+	local panelH = math.min(height - UI.px(40), UI.px(720))
+	local panelX = math.floor((width - panelW) * 0.5)
+	local panelY = math.floor((height - panelH) * 0.5)
+	ui:rect(panelX, panelY, panelW, panelH, radius.lg, theme.surface)
+	ui:strokeRect(panelX, panelY, panelW, panelH, radius.lg, theme.borderStrong, tokens.borderWidth)
+	local pad = space.lg
+	local x = panelX + pad
+	local y = panelY + pad
+	local w = panelW - pad * 2
+
+	ui:print(t("Script editor"), x, y, theme.text, "title")
+	local closeW = UI.px(62)
+	local closeX = panelX + panelW - pad - closeW
+	ui:button("Close", closeX, y - UI.px(4), closeW, size.controlSm, function() app:closeScriptEditor() end, { variant = "secondary", small = true, name = "script_close", padX = 6 })
+	y = y + ui.fonts.title:getHeight() + space.sm
+
+	local function toolbar(buttons)
+		local cx = x
+		for _, def in ipairs(buttons) do
+			local opts = { variant = def.variant or "secondary", small = true, name = def.name, padX = 5, icon = def.icon }
+			local bw = ui:buttonWidth(def.label, opts)
+			if cx + bw > x + w then cx = x; y = y + size.controlSm + UI.px(4) end
+			ui:button(def.label, cx, y, bw, size.controlSm, def.callback, opts)
+			cx = cx + bw + UI.px(4)
+		end
+		y = y + size.controlSm + space.sm
+	end
+	toolbar({
+		{ label = "Save", name = "script_save", variant = "primary", icon = "save", callback = function() app:saveScript() end },
+		{ label = "Mount", name = "script_mount", icon = "play", callback = function() app:saveAndMountScript() end },
+		{ label = "Reload", name = "script_reload", icon = "reset", callback = function() app:reloadScript(ed.name) end },
+		{ label = "Unload", name = "script_unmount", callback = function() app:unmountScript(ed.name) end },
+		{ label = "Delete", name = "script_delete", variant = "danger", callback = function() app:deleteScriptFile() end },
+		{ label = "New script", name = "script_new", icon = "plus", callback = function() app:newScript() end },
+		{ label = "Open scripts folder", name = "script_open_folder", icon = "folder", callback = function()
+			local ok, err = Scripts.openDirectory()
+			app:addLog(ok and I18n.t("Opened scripts directory.") or I18n.t("Could not open scripts directory: %s", tostring(err)), ok and theme.muted or theme.red)
+		end },
+	})
+
+	local listW = math.min(UI.px(190), math.floor(w * 0.24))
+	local colGap = space.md
+	local rightX = x + listW + colGap
+	local rightW = w - listW - colGap
+	local footerH = UI.px(54)
+	local bodyBottom = panelY + panelH - pad - footerH
+	local bodyH = math.max(size.field, bodyBottom - y)
+
+	-- Script list column
+	ui:print(t("SCRIPTS"), x, y, theme.textMuted, "small")
+	local listTop = y + ui.fonts.small:getHeight() + UI.px(4)
+	local scripts = app.scripts or {}
+	ui:pushClip(x, listTop, listW, math.max(0, bodyBottom - listTop))
+	local ly = listTop
+	for _, rec in ipairs(scripts) do
+		local mounted = app:scriptMounted(rec.name)
+		local label = rec.name .. (mounted and ("  [" .. I18n.t("mounted") .. "]") or "")
+		ui:button(label, x, ly, listW, size.listRow, function()
+			if ed.dirty and ed.name ~= rec.name then
+				app:addLog(I18n.t("Save or reload the current script before switching."), theme.yellow)
+				return
+			end
+			app:openScriptEditor(rec.name)
+		end, { variant = "list", active = ed.name == rec.name, small = true, name = "script_file_" .. rec.name, rawLabel = true })
+		ly = ly + size.listRow + UI.px(2)
+	end
+	ui:popClip()
+
+	-- Name field and code area
+	local fieldLabelW = UI.px(58)
+	ui:fieldRow("Name", "script_editor_name", ed.name or "", rightX, y, rightW, fieldLabelW, function(text) app:setScriptEditorName(text) end, { mono = true })
+	local codeTop = y + size.field + UI.px(5)
+	local codeH = math.max(UI.px(30), bodyBottom - codeTop)
+	ui:rect(rightX, codeTop, rightW, codeH, radius.md, theme.surfaceSunken)
+	ui:strokeRect(rightX, codeTop, rightW, codeH, radius.md, theme.borderStrong, tokens.borderWidth)
+	local font = ui.fonts.mono
+	local lineH = font:getHeight() + UI.px(2)
+	local padX = UI.px(8)
+	local padY = UI.px(6)
+	local lineNumW = font:getWidth("0000") + UI.px(10)
+	local codeX = rightX + padX + lineNumW
+	local codeY = codeTop + padY
+	local codeW = rightW - padX * 2 - lineNumW
+	local rows = math.max(1, math.floor((codeH - padY * 2) / lineH))
+	local lines = ed.lines
+	local maxScroll = math.max(0, #lines - rows)
+	ed.scroll = math.max(0, math.min(ed.scroll or 0, maxScroll))
+	ed.rect = { x = rightX, y = codeTop, w = rightW, h = codeH, codeX = codeX, codeY = codeY, codeW = codeW, codeH = codeH - padY * 2, lineH = lineH, rows = rows }
+	local selAR, selAC, selCR, selCC = app:scriptSelectionRange()
+	ui:pushClip(rightX, codeTop, rightW, codeH)
+	for row = ed.scroll + 1, math.min(#lines, ed.scroll + rows) do
+		local line = lines[row]
+		local display = line:gsub("\t", "  ")
+		local rowY = codeY + (row - 1 - ed.scroll) * lineH
+		ui:print(string.format("%4d", row), rightX + padX, rowY, theme.textMuted, "mono", true)
+		if selAR and row >= selAR and row <= selCR then
+			local startCol = row == selAR and selAC or 1
+			local endCol = row == selCR and selCC or (#line + 2)
+			if endCol > startCol then
+				local sx = codeX + font:getWidth(display:sub(1, math.max(0, startCol - 1)))
+				local ex = codeX + font:getWidth(display:sub(1, math.max(0, endCol - 1)))
+				ui:rect(sx, rowY, math.max(2, ex - sx), lineH, 0, theme.actionSubtle)
+			end
+		end
+		ui:print(display, codeX, rowY, theme.text, "mono", true)
+		if row == ed.cursorRow and ed.focus == "code" and not (ui.activeField) then
+			local caretX = codeX + font:getWidth(display:sub(1, math.max(0, ed.cursorCol - 1)))
+			ui:rect(caretX, rowY, math.max(1, UI.px(1)), lineH - UI.px(1), 0, theme.action)
+		end
+	end
+	ui:popClip()
+	if maxScroll > 0 then
+		local sbW = UI.px(4)
+		local trackH = codeH - padY * 2
+		local thumbH = math.max(UI.px(18), math.floor(trackH * rows / #lines))
+		local thumbY = codeTop + padY + math.floor((trackH - thumbH) * (ed.scroll / maxScroll))
+		ui:rect(rightX + rightW - sbW - UI.px(3), thumbY, sbW, thumbH, sbW * 0.5, theme.borderStrong)
+	end
+
+	-- Footer: status and guidance
+	local statusY = panelY + panelH - pad - footerH + UI.px(2)
+	local dirtyMark = ed.dirty and " *" or ""
+	local runtime = app.session and app.session.scriptRuntimes and app.session.scriptRuntimes[ed.name]
+	local mountText = runtime and (runtime.disabled and I18n.t("script stopped after an error") or I18n.t("mounted")) or I18n.t("not mounted")
+	local status = I18n.t("Script %s%s  |  %s", ed.name or "", dirtyMark, mountText)
+	ui:print(ui:fitText(status, "small", w, true), x, statusY, ed.dirty and theme.warning or theme.textSecondary, "small", true)
+	if runtime and runtime.disabled and runtime.lastError then
+		ui:print(ui:fitText(I18n.t("Error: %s", runtime.lastError), "small", w, true), x, statusY + ui.fonts.small:getHeight(), theme.red, "small", true)
+	elseif ed.status and ed.status ~= "" then
+		ui:print(ui:fitText(ed.status, "small", w, true), x, statusY + ui.fonts.small:getHeight(), theme.textMuted, "small", true)
+	else
+		ui:print(t("Sandbox: call world.* and draw.* only; never modify engine module variables. Ctrl+S save | Ctrl+Z/Y undo/redo | Tab indent | VS Code for larger edits."), x, statusY + ui.fonts.small:getHeight(), theme.textMuted, "small", true)
+	end
 end
 
 local function drawLog(app, layout)
@@ -1003,6 +1245,8 @@ function Panels.draw(app, layout)
 	drawLeft(app, layout)
 	drawRight(app, layout)
 	drawLog(app, layout)
+	if app.layerEditorOpen then drawLayerEditor(app) end
+	if app.scriptEditorOpen then drawScriptEditor(app) end
 	app.ui:setColor(theme.text)
 	app.ui:updateCursor()
 end

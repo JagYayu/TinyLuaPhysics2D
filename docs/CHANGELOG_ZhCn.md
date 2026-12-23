@@ -6,6 +6,31 @@ TinyLuaPhysics2D 的重要版本记录。本库是单个纯 Lua 文件，无外�
 
 维护说明：TinyLuaPhysics 最初由 JagYayu 创建并维护（v0.3）。自 v0.4.0 起，TinyLuaPhysics2D 由 JagYayu 主导并维护，AI 协助完成实现、测试、文档与基准测试工作。
 
+## 0.11.1
+
+### 新增
+
+- **Physics Playground 工具与物理交互**：新增 Move、Rotate、Push、Torque、Scale 工具（`M` / `E` / `P` / `H` / `X`）。Push 与 Torque 拖动时施加弹簧/阻尼力与力矩；Scale 调整被拖动刚体的全部碰撞体并重新计算质量/惯量。检查器新增 Force X/Y、Torque 字段与可按住持续施力的方向/旋转按钮；模拟运行时方向键和 `[` / `]` 也可对选中动态刚体施力/力矩。
+- **层管理器与碰撞矩阵**：World → Layers & collision matrix 可添加自定义命名层、切换对称碰撞、将掩码应用到匹配对象并重置矩阵；配置保存在 `layers.json` 与 `.layerMatrix` 伴随文件。
+- **对象列表筛选与触发器拾取**：左侧面板提供 All/Bodies/Colliders/Triggers 筛选；碰撞体与触发器可直接在视口选中，不再依赖调试叠加。
+- **沙盒脚本系统与编辑器**：脚本位于 `<存档目录>/scripts/`，内置 `kinematic_patrol`、`event_logger`、`custom_draw` 示例。编辑器支持新建/编辑/保存/挂载/重新加载/卸载/删除，以及行号、选择、撤销/重做、剪贴板、自动缩进、Tab、导航与 Ctrl+S。回调包括每次世界 tick 前的 `update(dt)`、tick 后在视口内的 `render()`，以及 `colliderBegin`、`collider`、`colliderEnd`、`triggerBegin`、`trigger`、`triggerEnd`。脚本获得只读 `world` 门面（含运动学设置接口）、`draw`、`log`/`print`；TLP2D、os、io、debug、require、load、love 均不可见，标准库为私有副本，并受指令预算限制。存档槽位通过 `.scripts` 伴随文件记录挂载脚本。
+- **Windows 独立发布包**：`dist/TinyLuaPhysics2D-Playground-win64/TinyLuaPhysics2D-Playground.exe` 内置 LOVE 11.5 与两份引擎构建；`dist/TinyLuaPhysics2D-Playground-win64-v0.11.1.zip` 为发布压缩包。README 现已推荐优先使用独立包。由 `python .tools/dev/tools/package_playground.py` 构建。
+
+### 变更
+
+- 游乐场默认字体改为 Noto Sans SC SemiBold；预设重力改为 −9.81（引擎默认仍为 0,0）。
+- 顶栏响应式分段支持五种工具；右侧面板标签按完整文字宽度排版。
+
+### 修复
+
+- **新机器上 Save 页面无法保存**：此前 `%APPDATA%\LOVE` 不存在时创建目录/探测失败。现改用 Win32 Unicode `CreateDirectoryW`（其他平台 `mkdir -p`）递归创建目录，探测文件使用唯一名称并总会清理，错误信息改为友好提示。
+- **脚本沙盒在 LuaJIT 下指令预算挂起**：脚本块与回调现在关闭 JIT 编译（`jit.off(chunk, true)`），计数钩子可终止死循环。
+- 修复脚本编辑器层矩阵表头重叠、UTF-8 文本适配以及脚本/编辑器页脚本地化提示。
+
+### 测试
+
+- 引擎套件：18 种运行时/构建配置、27 个测试文件共 4788 项测试；LOVE smoke 45 项与 selftest 1839 项（standard/minified 均通过）；独立融合 exe 已通过 smoke/selftest 验证。
+
 ## 0.11.0
 
 ### 新增

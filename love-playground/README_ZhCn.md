@@ -6,13 +6,54 @@ TinyLuaPhysics2D：查看与编辑实体、拖动刚体、调节求解器与固�
 同时提供更大的默认字号、亮/暗 JSON 主题、应用内主题编辑器与导出、每个主题的
 字体/字号缩放/界面缩放与独立全局界面缩放、从 `fonts/` 自动发现字体、内置英文/
 简体中文本地化、矢量图标、多世界会话、对象重命名与搜索、可配置存档目录与槽位
-删除、调试材质标签、关节（Joints）预设与叠加显示，以及检查器中对动态刚体的
-推力/旋转控件。
+删除、调试材质标签、关节（Joints）预设与叠加显示、五种编辑工具、按住持续施力、
+层与碰撞矩阵编辑器、沙盒脚本运行时与编辑器，以及检查器中对动态刚体的施力/旋转控件。
+
+> **推荐使用方式：** 直接运行 [`../dist/TinyLuaPhysics2D-Playground-win64/`](../dist/TinyLuaPhysics2D-Playground-win64)
+> 中的 `TinyLuaPhysics2D-Playground.exe`（或下载 `../dist/TinyLuaPhysics2D-Playground-win64-v0.11.1.zip`）。
+> 它已内置 LOVE 11.5 运行时与两份引擎构建，无需安装 LOVE。下方的源码启动方式
+> 供开发以及 macOS/Linux 用户使用。
 
 游乐场**不内置引擎副本**。启动时 `engine.lua` 会以包含 `main.lua` 的目录为基准，
 读取仓库里的 `../dist/TinyLuaPhysics2D.lua`（standard 构建）或
 `../dist/TinyLuaPhysics2DMinified.lua`（minified 构建）。重新执行
 `python .tools/dev/tools/build.py` 后，重启游乐场或点击工具栏里的构建切换按钮即可加载最新版本。
+
+## v0.11.1 更新要点
+
+- **更粗字体与物理工具**：默认字体改为 Noto Sans SC SemiBold 并加大字号。顶栏提供
+  Move、Rotate、Push、Torque、Scale 五种工具（快捷键 `M`、`E`、`P`、`H`、`X`）。
+  Push 与 Torque 通过弹簧/阻尼力与力矩进行物理交互；Scale 缩放被拖动刚体的所有碰撞体，
+  保留局部偏移并重新计算质量/转动惯量。Rotate 仍为直接旋转；需要物理力矩时请用 Torque。
+- **按住持续施力**：在检查器选择动态刚体并设置 Force X、Force Y、Torque 后，按住
+  右/左/上/下施力按钮或两个旋转按钮即可持续施加；模拟运行时方向键与 `[` / `]` 也
+  会对选中的动态刚体施力/力矩（通过 `World.applyForce`/`applyTorque` 累加）。
+- **预设默认重力为 −9.81**（引擎默认仍为 `(0,0)`；CCD 预设保持零重力）。
+- **层与碰撞矩阵**：World → **Layers & collision matrix** 打开层管理窗口，可添加自定义
+  命名层（最多 64 层）、切换任意两层间的对称碰撞、将矩阵遮罩应用到所有仍使用默认遮罩
+  的对象，或重置矩阵。层配置保存在 `layers.json` 与存档槽位 `.layerMatrix` 中；
+  对象可在检查器中选择层，掩码自动更新（前 32 层用整数掩码，之后自动使用混合掩码）。
+- **对象列表与筛选**：左侧列表显示刚体、碰撞体、触发器，并提供 All/Bodies/Colliders/Triggers
+  筛选标签；可直接在视口或列表中选中碰撞体与触发器，触发器拾取不再依赖调试叠加显示。
+- **沙盒脚本与编辑器**：左侧 **Script editor** 可新建、编辑、保存、挂载、重新加载、
+  卸载与删除 `<存档目录>/scripts/` 中的脚本（内置示例：`kinematic_patrol`、`event_logger`、
+  `custom_draw`）。挂载脚本支持回调：`update(dt)`（每次世界 tick 前）、`render()`（tick 后，
+  裁剪到视口，使用 `draw` API）、`colliderBegin(event)`、`collider()`、`colliderEnd(event)`、
+  `triggerBegin(event)`、`trigger()`、`triggerEnd(event)`。脚本可访问只读 `world` 门面
+  （含运动学刚体的位置/速度设置）、`draw` 以及 `log`/`print`；`TLP2D`、`os`、`io`、`debug`、
+  `require`、`load`、`love` 不可见，标准库为私有副本，脚本在 LuaJIT 解释器中受指令预算限制。
+  脚本只能调用 world/draw 接口，不能也不会修改引擎模块变量或共享全局；脚本报错后会被停用，
+  重新加载后恢复。编辑器支持行号、选择、撤销/重做、复制/剪切/粘贴、自动缩进、Tab、
+  Home/End、PageUp/PageDown 与 Ctrl+S；较大改动建议用 VS Code 等外部编辑器（打开脚本目录）
+  并点击 Reload。挂载列表按世界保存，并写入存档 `.scripts` 伴随文件。
+- **存档目录修复**：此前 `%APPDATA%\LOVE` 不存在时创建目录/探测失败。现在使用 Win32
+  Unicode `CreateDirectoryW` 递归创建目录（其他平台用 `mkdir -p`），探测文件名唯一且总会清理。
+  Save 页显示“可写入：是/否”，支持文件夹输入/浏览重定向、重置为 LOVE 默认目录、打开目录，
+  以及二次确认删除单个或全部存档；`--save-dir=<路径>` 可单次启动覆盖。
+- **独立发布包**：运行 `python .tools/dev/tools/package_playground.py` 生成
+  `dist/TinyLuaPhysics2D-Playground-win64/`（融合 LOVE 11.5 的 `TinyLuaPhysics2D-Playground.exe`、
+  DLL、README 与许可证）以及 `dist/TinyLuaPhysics2D-Playground-win64-v0.11.1.zip`。
+  `.love` 归档内置 `engine/standard.lua` 与 `engine/minified.lua` 回退副本；源码目录不额外放置引擎副本。
 
 ## 环境要求
 
@@ -39,6 +80,9 @@ Windows 默认安装路径示例：
 
 窗口标题为 **TinyLuaPhysics2D - Playground**；顶栏显示引擎版本与当前构建，点击
 **Build: standard/minified** 会用另一份分发文件重新载入当前场景，便于比较性能和行为。
+
+Windows 用户也可以直接运行 `dist/TinyLuaPhysics2D-Playground-win64/TinyLuaPhysics2D-Playground.exe`，
+该独立包已内置 LOVE 11.5 与两份引擎构建，无需安装 LOVE。
 
 ## 设计与高 DPI 渲染
 
@@ -115,7 +159,9 @@ danger 等变体，并提供焦点环与非颜色状态提示（开关滑块位�
 | `main.lua`、`conf.lua` | LOVE 入口、窗口配置、命令行参数（`--smoke`、`--selftest`、`--engine=standard|minified`） |
 | `dpi.lua`、`DESIGN.md` | DPI 缩放辅助（逻辑像素到物理像素）与界面设计系统参考 |
 | `engine.lua` | 从 `../dist/` 定位并加载引擎（失败时回退 `engine/<build>.lua`） |
-| `playground.lua` | 应用状态、预设、编辑操作与存档槽位 |
+| `playground.lua` | 应用状态、预设、编辑工具/力、脚本宿主、层配置与存档槽位 |
+| `layers.lua`、`scripts.lua` | 层名称/碰撞矩阵持久化，以及沙盒脚本运行时与存储 |
+| `scripts/` | 内置示例脚本（`kinematic_patrol`、`event_logger`、`custom_draw`） |
 | `panels.lua`、`layout.lua`、`ui.lua` | 面板、布局与即时模式控件 |
 | `json.lua`、`theme.lua`、`theme/*.json` | 纯 Lua JSON 编解码器、经过校验的亮/暗主题文件与主题字体排版/加载/导出 |
 | `i18n.lua`、`locale/*.json` | 启动时加载的界面语言目录（英文、简体中文） |
@@ -127,13 +173,13 @@ danger 等变体，并提供焦点环与非颜色状态提示（开关滑块位�
 
 ## 自动检查
 
-两种构建均通过 45 项 smoke 检查与 **1695 项 selftest 检查**（包含 JSON 与主题往返/导出、
+两种构建均通过 45 项 smoke 检查与 **1839 项 selftest 检查**（包含 JSON 与主题往返/导出、
 主题字体与实时字体/字号/界面缩放应用、字体发现与回退、可配置存档目录及其重定向/命令行
 覆盖/损坏配置回退、槽位与批量删除、Bounce 反弹、全部图标绘制检查、拉丁与中日韩字形
 覆盖、主题实时切换、语言切换与 UTF-8 文本适配、打开存档目录、对象重命名/搜索、名称存档、
 多世界会话与并行步进、会话警告、调试材质标签、Joints 预设运动与关节叠加、
-检查器推力/旋转按钮、关节存档标志与会话复制、输入框双击回归、DPI 感知的点击
-可见性处理及全部面板/标签交互）。
+检查器施力/旋转、按住施力与工具物理、层窗口/添加/矩阵/保存、脚本沙盒/回调/错误隔离/指令预算/编辑器、
+脚本存档、对象筛选、修复后的存档目录探测与独立包运行）。
 
 在仓库根目录执行（以 Windows 为例）：
 

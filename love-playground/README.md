@@ -9,8 +9,16 @@ in-app theme designer, font/font-scale/UI-scale controls per theme and a global
 interface scale, font discovery from `fonts/`, bundled English and Simplified
 Chinese localization, a vector icon set, multi-world sessions, object renaming
 and search, a configurable save directory with slot deletion, debug material
-labels, a Joints preset with joint overlays and Inspector push/spin force
-controls for Dynamic bodies.
+labels, a Joints preset with joint overlays, five editing tools, hold-to-apply
+forces, a layer/collision-matrix editor, a sandboxed script runtime and editor,
+and Inspector force controls for Dynamic bodies.
+
+> **Recommended distribution:** a ready-to-run standalone Windows build lives
+> at [`../dist/TinyLuaPhysics2D-Playground-win64/`](../dist/TinyLuaPhysics2D-Playground-win64)
+> (and as `../dist/TinyLuaPhysics2D-Playground-win64-v0.11.1.zip`). It bundles the
+> LOVE 11.5 runtime and both engine builds — no LOVE installation is needed.
+> Run `TinyLuaPhysics2D-Playground.exe` there first; the source instructions below
+> are for development and for macOS/Linux users.
 
 The playground contains **no copy of the engine**. At startup `engine.lua`
 resolves `../dist/TinyLuaPhysics2D.lua` (standard build) or
@@ -18,6 +26,58 @@ resolves `../dist/TinyLuaPhysics2D.lua` (standard build) or
 that contains `main.lua`. Rebuild the distributions with
 `python .tools/dev/tools/build.py` and the playground picks them up on the next
 launch (or press the build button in the toolbar).
+
+## v0.11.1 highlights
+
+- **Bolder typography and physics tools.** The default font is Noto Sans SC SemiBold
+  with larger logical sizes. The top bar has Move, Rotate, Push, Torque and Scale
+  tools (`M`, `E`, `P`, `H`, `X`). Push and Torque are spring/damper interactions
+  driven by physics; Scale resizes every collider of the dragged body while keeping
+  local offsets and recomputing mass/inertia. Rotate remains direct rotation; use
+  Torque for angular physics.
+- **Hold-to-apply forces.** In the Inspector, select a Dynamic body, set Force X,
+  Force Y and Torque, then hold the right/left/up/down force buttons or the two spin
+  buttons. While simulating, arrow keys and `[` / `]` apply forces/torque to the
+  selected Dynamic body (`World.applyForce` / `applyTorque`).
+- **Presets use gravity −9.81.** The engine default remains `(0, 0)`; playground
+  presets and the World tab show −9.81 (the CCD preset keeps zero gravity).
+- **Layers & collision matrix.** World → **Layers & collision matrix** opens a modal
+  to add custom named layers (up to 64 total), toggle symmetric collisions between
+  any pair, apply masks to objects whose masks still match layer defaults, or reset
+  the matrix. Layer names and matrices persist in `layers.json` and in each slot's
+  `.layerMatrix` sidecar. Objects choose their layer in the Inspector; masks update
+  automatically (integer masks up to 32 layers, hybrid masks beyond).
+- **Object lists and filters.** The left panel lists bodies, colliders and triggers
+  with All / Bodies / Colliders / Triggers filter chips. Colliders and triggers can
+  be selected in the viewport or the list; trigger picking no longer needs the debug overlay.
+- **Sandboxed scripts and editor.** **Script editor** creates, edits, saves, mounts,
+  reloads, unloads and deletes scripts under `<save directory>/scripts/` (bundled
+  samples: `kinematic_patrol`, `event_logger`, `custom_draw`). A mounted script runs
+  callbacks `update(dt)` (before the world tick), `render()` (after tick, clipped to
+  the viewport, using the `draw` API), `colliderBegin(event)`, `collider()`,
+  `colliderEnd(event)`, `triggerBegin(event)`, `trigger()` and `triggerEnd(event)`.
+  It gets a read-only `world` facade (including position/velocity setters for
+  kinematic control), `draw`, and `log`/`print`. `TLP2D`, `os`, `io`, `debug`,
+  `require`, `load` and `love` are hidden; libraries are private copies and scripts
+  run in the LuaJIT interpreter under an instruction budget. Scripts may call
+  world/draw functions and must not try to modify engine module variables or shared
+  globals; an error disables that script until reloaded. The editor has line numbers,
+  selection, undo/redo, copy/cut/paste, auto-indent, Tab, Home/End, PageUp/PageDown
+  and Ctrl+S; for large edits use VS Code or another external editor (Open scripts
+  folder) and press Reload. Mounted scripts are stored per world and in each slot's
+  `.scripts` sidecar.
+- **Save directory fix.** The old probe failed when `%APPDATA%\LOVE` did not exist.
+  The save root now creates nested directories with the Win32 Unicode `CreateDirectoryW`
+  API (or `mkdir -p` elsewhere), uses unique probe names and always removes them.
+  The Save tab shows Writable: yes/no, redirects via the folder field/browse button,
+  resets to the LOVE default, opens the folder, and deletes one slot or all saves
+  with two-click confirmation. `--save-dir=<path>` overrides for one session.
+- **Standalone release package.** `python .tools/dev/tools/package_playground.py`
+  builds `dist/TinyLuaPhysics2D-Playground-win64/` (fused
+  `TinyLuaPhysics2D-Playground.exe` plus LOVE DLLs, README, license) and
+  `dist/TinyLuaPhysics2D-Playground-win64-v0.11.1.zip`. The `.love` archive includes
+  `engine/standard.lua` and `engine/minified.lua` fallbacks; the source folder
+  keeps no separate engine copy.
 
 ## Requirements
 
@@ -77,10 +137,12 @@ vector icon set in `icons.lua`.
 
 ## What is in the window?
 
-- **Top bar** — Run/Pause, Step, Reset scene, Move/Rotate tools, time scale,
+- **Top bar** — Run/Pause, Step, Reset scene, Move/Rotate/Push/Torque/Scale tools,
+  time scale,
   engine build switch, Fit view and the language toggle (EN / 中文).
 - **Left panel** — scene presets (`Stack`, `Pyramid`, `Pile`, `Bounce`,
-  `Joints`, `Sensors`, `CCD`), creation buttons, and the body/collider/trigger list. The
+  `Joints`, `Sensors`, `CCD`), creation buttons, **Script editor**, object search and
+  the body/collider/trigger list with All/Bodies/Colliders/Triggers filters. The
   **Worlds** section creates, duplicates, switches, renames, runs/pauses or
   closes sessions; a warning appears when more than two sessions are open or
   running. The **Search objects** field filters the lists by custom or default
@@ -92,12 +154,14 @@ vector icon set in `icons.lua`.
   - **Inspector** — edit the selected body, collider or trigger: type, transform,
     velocity, CCD and serializable flags, sleep state, shape, material, layer or
     hybrid layer mask, local transform, and a custom **Name** (up to 48 UTF-8
-    characters). A selected Dynamic body also shows a **Forces** section with
-    Push right, Push up and Spin buttons that apply preset impulses.
+    characters). A selected Dynamic body also shows a **Forces** section: Force X/Y
+    and Torque fields plus hold-to-apply right/left/up/down force and spin buttons
+    (keyboard: arrow keys and `[` / `]`).
   - **World** — solver and timestep tuning (gravity, velocity/position
     iterations, substeps, position correction, penetration slop, restitution
     threshold, fixed timestep, sleeping thresholds, boundary, broadphase mode,
-    grid size, maximum hash cells, Wake all / Sleep all).
+    grid size, maximum hash cells, Wake all / Sleep all) and a
+    **Layers & collision matrix** button.
   - **Debug** — overlay toggles (including **Joints**, which draws joint anchors and
     type markers, and **Materials**, which labels every collider with its material
     name), performance numbers (FPS, high-resolution physics ms/step,
@@ -111,7 +175,7 @@ vector icon set in `icons.lua`.
   - **Save** — shows the active save directory and writable state; redirect via
     the folder field, browse for a folder, apply or reset to the LOVE default;
     choose `WorldFlags` sections (including `Joints`); save/load three snapshot
-    slots (world, registries and a `.names` sidecar); delete one slot or all saves with
+    slots (world, registries, `.names`, `.layerMatrix` and `.scripts` sidecars); delete one slot or all saves with
     two-click confirmation; open the save folder in the system file manager.
 
 ### Controls
@@ -125,7 +189,9 @@ vector icon set in `icons.lua`.
 | `S` | Single physics step |
 | `R` | Reload current preset |
 | `Delete` / `Backspace` | Delete selection |
-| `M` / `E` (or `T`) | Move / rotate tool |
+| `M` / `E` (or `T`) | Move / rotate tool (direct transform) |
+| `P` / `H` / `X` | Push / Torque / Scale tool (physics interactions) |
+| Arrow keys, `[` / `]` | Apply force / torque to the selected Dynamic body while simulating |
 | `F` | Frame all bodies |
 | `G` | Toggle grid overlay |
 | `Escape` | Deselect |
@@ -147,7 +213,9 @@ prismatic slider, and a welded pair resting on the floor.
 | `main.lua`, `conf.lua` | LOVE entry point, window config, CLI flags (`--smoke`, `--selftest`, `--engine=standard|minified`) |
 | `dpi.lua`, `DESIGN.md` | DPI scale helper (logical to physical pixels) and the UI design system reference |
 | `engine.lua` | Resolves and loads the engine from `../dist/` (fallback `engine/<build>.lua`) |
-| `playground.lua` | App state, presets, editing actions, save slots |
+| `playground.lua` | App state, presets, editing tools/forces, scripting host, layers, save slots |
+| `layers.lua`, `scripts.lua` | Layer names/collision matrix persistence and sandboxed script runtime/storage |
+| `scripts/` | Bundled sample scripts (`kinematic_patrol`, `event_logger`, `custom_draw`) |
 | `panels.lua`, `layout.lua`, `ui.lua` | Panels, layout and immediate-mode widgets |
 | `json.lua`, `theme.lua`, `theme/*.json` | Pure-Lua JSON codec, validated light/dark theme files and theme typography/loading/export |
 | `i18n.lua`, `locale/*.json` | Startup-loaded interface catalogs (English, Simplified Chinese) |
@@ -159,7 +227,7 @@ prismatic slider, and a welded pair resting on the floor.
 
 ## Automated checks
 
-Both builds pass 45 smoke checks and **1695 selftest checks** (including JSON and
+Both builds pass 45 smoke checks and **1839 selftest checks** (including JSON and
 theme round-trips/export, theme typography and live font/font-scale/UI-scale
 application, font discovery and fallback, configurable save directories with
 redirect/CLI-override/corrupt-config fallback, slot and bulk deletion, Bounce
@@ -167,9 +235,9 @@ rebound, every icon painting pixels, Latin and CJK glyph coverage, live theme
 switching, language switching and UTF-8 text fitting, the save-directory opener,
 object renaming/search, saved names, multi-world sessions and simultaneous
 stepping, session warnings, debug material labels, the Joints preset motion and
-joint overlay, Inspector push/spin buttons, joint save flags and session
-duplication, active-field double-click regression, DPI-aware hit visibility and
-all panel/tab interactions).
+joint overlay, held forces and tool physics, layer modal/adding/matrix/persistence,
+script sandbox/callbacks/error isolation/instruction budget/editor, script save slots,
+object filters, the fixed save-dir probe and standalone package runs).
 
 Headless runs from the repository root (Windows commands shown):
 

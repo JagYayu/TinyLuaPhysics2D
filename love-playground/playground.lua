@@ -9,6 +9,8 @@ local I18n = require("i18n")
 local Json = require("json")
 local Savedir = require("savedir")
 local Fonts = require("fonts")
+local Layers = require("layers")
+local Scripts = require("scripts")
 
 local App = {}
 App.__index = App
@@ -106,12 +108,24 @@ function App.new(options)
 	}
 	self.tool = "move"
 	self.rightTab = "inspector"
+	self.forceSettings = { pushX = 12, pushY = 12, torque = 4 }
+	self.forceHold = nil
+	self.objectFilter = "all"
+	self.scriptEditorOpen = false
+	self.scriptEditor = {
+		name = "", source = "", lines = { "" }, cursorRow = 1, cursorCol = 1, anchorRow = nil, anchorCol = nil,
+		scroll = 0, dirty = false, focus = "code", status = "", undo = {}, redo = {},
+	}
 	self.saveFlags = { world = true, bodies = true, colliders = true, triggers = true, joints = true }
 	self.drag = nil
 	self.pan = nil
 
 	-- Bundled themes and locale catalogs load once at startup.
 	Savedir.init({ args = options.args })
+	local _, layerWarnings = Layers.load(Savedir.getRoot())
+	self.layerWarnings = layerWarnings or {}
+	self.layerEditorOpen = false
+	self.layerInput = ""
 	I18n.loadAll()
 	Theme.loadAll()
 	UI.setGlobalScale(Savedir.getUIScale())
@@ -138,6 +152,9 @@ function App.new(options)
 	self:installEvents()
 	self:createSession("Stack", nil, true)
 	for _, warning in ipairs(Savedir.warnings or {}) do
+		self:addLog(I18n.t("Warning: %s", tostring(warning)), UI.theme.yellow)
+	end
+	for _, warning in ipairs(self.layerWarnings or {}) do
 		self:addLog(I18n.t("Warning: %s", tostring(warning)), UI.theme.yellow)
 	end
 	self:addLog(I18n.t("Playground ready. Space run/pause, S step, R reset, F frame view."), UI.theme.muted)
@@ -174,6 +191,9 @@ function App:newSessionState(presetName)
 		bodyList = {}, colliderList = {}, triggerList = {},
 		boundaryInputs = { minX = "", minY = "", maxX = "", maxY = "" },
 		names = { body = {}, collider = {}, trigger = {} },
+		objectLayers = { collider = {}, trigger = {} },
+		scriptMounts = {},
+		scriptRuntimes = {},
 	}
 end
 
@@ -202,6 +222,9 @@ function App:storeActiveSession()
 	s.triggerList = self.triggerList
 	s.boundaryInputs = self.boundaryInputs
 	s.names = self.names
+	s.objectLayers = self.objectLayers
+	s.scriptMounts = self.scriptMounts
+	s.scriptRuntimes = self.scriptRuntimes
 	if s.worldID then self.sessionByWorldID[s.worldID] = s end
 end
 
@@ -234,6 +257,9 @@ function App:activateSession(index)
 	self.triggerList = s.triggerList
 	self.boundaryInputs = s.boundaryInputs
 	self.names = s.names
+	self.objectLayers = s.objectLayers or { collider = {}, trigger = {} }
+	self.scriptMounts = s.scriptMounts or {}
+	self.scriptRuntimes = s.scriptRuntimes or {}
 	if s.worldID then self.sessionByWorldID[s.worldID] = s end
 	self.drag, self.pan = nil, nil
 	self:refreshLists()
@@ -307,6 +333,7 @@ function App:duplicateSession()
 	else
 		self.names = copies
 		self:storeActiveSession()
+		for _, scriptName in ipairs(srcSession.scriptMounts or {}) do self:mountScript(scriptName) end
 		self:refreshLists()
 		self:refreshStats()
 		self:syncBoundaryInputs()
@@ -354,10 +381,7 @@ function App:setupRegistries()
 	local T = self.T
 	T.Material.reset()
 	T.Shape.reset()
-	T.Layer.reset()
-	for _, name in ipairs({ "Default", "World", "Player", "Enemy", "Sensor", "Platform", "Trigger", "Debris" }) do
-		T.Layer.register(name)
-	end
+	Layers.ensureEngine(T)
 	T.Material.register("Bouncy", 1.0, 0.95, 0.35, 0.25, T.Material.FrictionCombine.Minimum, 0.0, 0.0)
 	T.Material.register("Sticky", 1.2, 0.1, 0.9, 0.8, T.Material.FrictionCombine.Maximum, 0.4, 0.8)
 	T.Shape.predefinePolygon("Triangle", { { -1, -1 }, { 1, -1 }, { 0, 1 } })
@@ -397,32 +421,38 @@ function App:installEvents()
 		s.eventCounts.colliderBegin = s.eventCounts.colliderBegin + 1
 		s.overlaps.collider[tostring(colliderID1) .. ":" .. tostring(colliderID2)] = true
 		app:addSessionLog(s, string.format("colliderBegin C%d(B%d) <-> C%d(B%d)", colliderID1, bodyID1, colliderID2, bodyID2), UI.theme.green)
+		app:dispatchScriptEvent(worldID, "colliderBegin", { worldID = worldID, bodyID1 = bodyID1, colliderID1 = colliderID1, bodyID2 = bodyID2, colliderID2 = colliderID2 })
 	end
 	T.Event.collider = function(worldID)
 		local s = sessionFor(worldID)
 		if s then s.eventCounts.collider = s.eventCounts.collider + 1 end
+		app:dispatchScriptEvent(worldID, "collider", nil)
 	end
 	T.Event.colliderEnd = function(worldID, bodyID1, colliderID1, bodyID2, colliderID2)
 		local s = sessionFor(worldID); if not s then return end
 		s.eventCounts.colliderEnd = s.eventCounts.colliderEnd + 1
 		s.overlaps.collider[tostring(colliderID1) .. ":" .. tostring(colliderID2)] = nil
 		app:addSessionLog(s, string.format("colliderEnd   C%d(B%d) <-> C%d(B%d)", colliderID1, bodyID1, colliderID2, bodyID2), UI.theme.muted)
+		app:dispatchScriptEvent(worldID, "colliderEnd", { worldID = worldID, bodyID1 = bodyID1, colliderID1 = colliderID1, bodyID2 = bodyID2, colliderID2 = colliderID2 })
 	end
 	T.Event.triggerBegin = function(worldID, triggerBodyID, triggerID, otherBodyID, colliderID)
 		local s = sessionFor(worldID); if not s then return end
 		s.eventCounts.triggerBegin = s.eventCounts.triggerBegin + 1
 		s.overlaps.trigger[tostring(triggerID) .. ":" .. tostring(colliderID)] = { triggerID = triggerID, colliderID = colliderID, otherBodyID = otherBodyID }
 		app:addSessionLog(s, string.format("triggerBegin  T%d(B%d) <-> C%d(B%d)", triggerID, triggerBodyID, colliderID, otherBodyID), UI.theme.yellow)
+		app:dispatchScriptEvent(worldID, "triggerBegin", { worldID = worldID, triggerBodyID = triggerBodyID, triggerID = triggerID, otherBodyID = otherBodyID, colliderID = colliderID })
 	end
 	T.Event.trigger = function(worldID)
 		local s = sessionFor(worldID)
 		if s then s.eventCounts.trigger = s.eventCounts.trigger + 1 end
+		app:dispatchScriptEvent(worldID, "trigger", nil)
 	end
 	T.Event.triggerEnd = function(worldID, triggerBodyID, triggerID, otherBodyID, colliderID)
 		local s = sessionFor(worldID); if not s then return end
 		s.eventCounts.triggerEnd = s.eventCounts.triggerEnd + 1
 		s.overlaps.trigger[tostring(triggerID) .. ":" .. tostring(colliderID)] = nil
 		app:addSessionLog(s, string.format("triggerEnd    T%d(B%d) <-> C%d(B%d)", triggerID, triggerBodyID, colliderID, otherBodyID), UI.theme.muted)
+		app:dispatchScriptEvent(worldID, "triggerEnd", { worldID = worldID, triggerBodyID = triggerBodyID, triggerID = triggerID, otherBodyID = otherBodyID, colliderID = colliderID })
 	end
 end
 
@@ -514,10 +544,14 @@ function App:loadPreset(name)
 	if self.worldID then self.sessionByWorldID[self.worldID] = nil end
 	if self.worldID and W.exists(self.worldID) then W.destroy(self.worldID) end
 	self.worldID = W.create()
-	self.drag, self.pan = nil, nil
+	self.drag, self.pan, self.forceHold = nil, nil, nil
+	self.objectFilter = "all"
 	self:clearOverlaps()
 	for k in pairs(self.eventCounts) do self.eventCounts[k] = 0 end
 	for _, map in pairs(self.names) do for id in pairs(map) do map[id] = nil end end
+	for _, map in pairs(self.objectLayers) do for id in pairs(map) do map[id] = nil end end
+	if self.scriptMounts then for key in pairs(self.scriptMounts) do self.scriptMounts[key] = nil end end
+	if self.scriptRuntimes then for key in pairs(self.scriptRuntimes) do self.scriptRuntimes[key] = nil end end
 	local preset = self.presets[name] or self.presets[self.presetOrder[1]]
 	self.currentPreset = preset.name
 	self.selection.kind, self.selection.id = nil, nil
@@ -592,7 +626,9 @@ function App:attachCollider(bodyID, shapeType, shapeData, materialName, localX, 
 		W.setColliderShapePolygon(w, id, shapeData)
 	end
 	if materialName then W.setColliderMaterial(w, id, materialName) end
-	if layerName then W.setColliderLayer(w, id, layerName) end
+	local resolvedLayer = layerName or "Default"
+	W.setColliderLayerMask(w, id, Layers.maskFor(resolvedLayer) or 0)
+	self.objectLayers.collider[id] = resolvedLayer
 	return id
 end
 
@@ -609,7 +645,9 @@ function App:attachTrigger(bodyID, shapeType, shapeData, localX, localY, localRo
 	elseif shapeType == T.Shape.Type.Polygon then
 		W.setTriggerShapePolygon(w, id, shapeData)
 	end
-	if layerName then W.setTriggerLayer(w, id, layerName) end
+	local resolvedLayer = layerName or "Default"
+	W.setTriggerLayerMask(w, id, Layers.maskFor(resolvedLayer) or 0)
+	self.objectLayers.trigger[id] = resolvedLayer
 	return id
 end
 
@@ -636,15 +674,23 @@ function App:refreshLists()
 	if kind == "body" and not W.hasBody(w, id) then self.selection.kind, self.selection.id = nil, nil end
 	if kind == "collider" and not W.containsCollider(w, id) then self.selection.kind, self.selection.id = nil, nil end
 	if kind == "trigger" and not W.containsTrigger(w, id) then self.selection.kind, self.selection.id = nil, nil end
+	local function exists(kindName, objectID)
+		if not (w and W.exists(w)) then return false end
+		if kindName == "body" then return W.hasBody(w, objectID) end
+		if kindName == "collider" then return W.containsCollider(w, objectID) end
+		if kindName == "trigger" then return W.containsTrigger(w, objectID) end
+		return true
+	end
 	for nameKind, map in pairs(self.names) do
 		for objectID in pairs(map) do
-			local exists = false
-			if w and W.exists(w) then
-				if nameKind == "body" then exists = W.hasBody(w, objectID)
-				elseif nameKind == "collider" then exists = W.containsCollider(w, objectID)
-				elseif nameKind == "trigger" then exists = W.containsTrigger(w, objectID) end
+			if not exists(nameKind, objectID) then map[objectID] = nil end
+		end
+	end
+	if self.objectLayers then
+		for kindName, map in pairs(self.objectLayers) do
+			for objectID in pairs(map) do
+				if not exists(kindName, objectID) then map[objectID] = nil end
 			end
-			if not exists then map[objectID] = nil end
 		end
 	end
 	self:purgeOverlaps()
@@ -687,6 +733,13 @@ function App:objectMatchesSearch(kind, id)
 	local custom = self:getObjectName(kind, id)
 	local haystack = (custom and (custom .. " " .. self:defaultObjectLabel(kind, id)) or self:defaultObjectLabel(kind, id)):lower()
 	return haystack:find(query, 1, true) ~= nil or tostring(id) == query
+end
+
+function App:setObjectFilter(filter)
+	if filter ~= "all" and filter ~= "body" and filter ~= "collider" and filter ~= "trigger" then filter = "all" end
+	self.objectFilter = filter
+	self.leftScroll = 0
+	self:refreshLists()
 end
 
 function App:setSearchText(text)
@@ -767,6 +820,8 @@ function App:update(dt)
 	for _, session in ipairs(self.sessions) do
 		local w = session.worldID
 		if w and W.exists(w) and session.running and dt > 0 then
+			if session == self.session then self:applyActiveForces(session, w, dt) end
+			self:dispatchScriptUpdate(session, dt * session.timeScale)
 			local t0 = self:now()
 			local steps = W.tick(w, dt * session.timeScale) or 0
 			session.lastPhysicsMs = (self:now() - t0) * 1000
@@ -783,6 +838,8 @@ function App:stepOnce()
 	if not w or not W.exists(w) then return 0 end
 	local fixed = W.getFixedStep(w)
 	local dt = fixed or (1 / 60)
+	self:applyActiveForces(self.session, w, dt)
+	self:dispatchScriptUpdate(self.session, dt)
 	local t0 = self:now()
 	local ok, err = pcall(W.step, w, dt)
 	self.lastPhysicsMs = (self:now() - t0) * 1000
@@ -845,9 +902,113 @@ function App:select(kind, id)
 	self.drag = nil
 end
 
+local VALID_TOOLS = { move = true, rotate = true, push = true, torque = true, scale = true }
+
 function App:setTool(tool)
-	self.tool = tool == "rotate" and "rotate" or "move"
-	self:addLog("Tool: " .. self.tool, UI.theme.muted)
+	if not VALID_TOOLS[tool] then tool = "move" end
+	self.tool = tool
+	self.drag = nil
+	self:addLog(I18n.t("Tool: %s", tool), UI.theme.muted)
+end
+
+function App:setForceSetting(field, text)
+	local value = parseNumber(text)
+	if value == nil or value < 0 then
+		self:addLog(I18n.t("Invalid number"), UI.theme.red)
+		return false
+	end
+	if field == "pushX" or field == "pushY" then
+		self.forceSettings[field] = value
+	elseif field == "torque" then
+		self.forceSettings.torque = value
+	else
+		return false
+	end
+	return true
+end
+
+function App:startForceHold(kind, dir)
+	local bodyID = self:selectedDynamicBody()
+	if not bodyID then
+		self:addLog(I18n.t("Select a dynamic body to apply forces."), UI.theme.yellow)
+		return false
+	end
+	self.forceHold = { kind = kind, dir = dir, bodyID = bodyID }
+	self:addLog(I18n.t("Holding %s on Body #%d (release to stop).", kind == "torque" and "torque" or "force", bodyID), UI.theme.accent)
+	return true
+end
+
+function App:stopForceHold()
+	local hold = self.forceHold
+	self.forceHold = nil
+	if hold and hold.bodyID then
+		local W, w = self.T.World, self.worldID
+		if w and W.exists(w) then pcall(W.clearBodyForces, w, hold.bodyID) end
+	end
+end
+
+function App:applyActiveForces(session, w, dt)
+	local W, T = self.T.World, self.T
+	if self.ui and self.ui.activeField then return end
+	if not session or session ~= self.session then return end
+	if not w or not W.exists(w) then return end
+	local fs = self.forceSettings
+	local sums = { fx = 0, fy = 0, torque = 0 }
+	local bodyID = nil
+	local hold = self.forceHold
+	if hold and hold.bodyID and W.hasBody(w, hold.bodyID) and W.getBodyType(w, hold.bodyID) == T.Body.Type.Dynamic then
+		bodyID = hold.bodyID
+		if hold.kind == "torque" then
+			sums.torque = sums.torque + ((hold.dir == "cw" and -1 or 1) * fs.torque)
+		else
+			if hold.dir == "left" then sums.fx = sums.fx - fs.pushX elseif hold.dir == "right" then sums.fx = sums.fx + fs.pushX end
+			if hold.dir == "down" then sums.fy = sums.fy - fs.pushY elseif hold.dir == "up" then sums.fy = sums.fy + fs.pushY end
+		end
+	end
+	local kb = love and love.keyboard and love.keyboard.isDown or nil
+	if not bodyID and kb then
+		local dynamicID = self:selectedDynamicBody()
+		if dynamicID then
+			local l = kb("left"); local r = kb("right"); local u = kb("up"); local d = kb("down")
+			local ccw = kb("["); local cw = kb("]")
+			if l or r or u or d or ccw or cw then
+				bodyID = dynamicID
+				if l then sums.fx = sums.fx - fs.pushX end
+				if r then sums.fx = sums.fx + fs.pushX end
+				if u then sums.fy = sums.fy + fs.pushY end
+				if d then sums.fy = sums.fy - fs.pushY end
+				if ccw then sums.torque = sums.torque + fs.torque end
+				if cw then sums.torque = sums.torque - fs.torque end
+			end
+		end
+	end
+	local drag = self.drag
+	if not bodyID and drag and (drag.mode == "push" or drag.mode == "torque") then
+		if drag.bodyID and W.hasBody(w, drag.bodyID) and W.getBodyType(w, drag.bodyID) == T.Body.Type.Dynamic then
+			bodyID = drag.bodyID
+			local bx, by = W.getBodyPosition(w, bodyID)
+			local tx = drag.targetX or bx
+			local ty = drag.targetY or by
+			if drag.mode == "push" then
+				local vx, vy = W.getBodyVelocity(w, bodyID)
+				local mass = select(1, W.getBodyMass(w, bodyID))
+				sums.fx = (tx - bx) * 45 * mass - vx * 9 * mass
+				sums.fy = (ty - by) * 45 * mass - vy * 9 * mass
+			else
+				local desired = math.atan2(ty - by, tx - bx)
+				local current = W.getBodyRotation(w, bodyID)
+				local diff = desired - current
+				while diff > math.pi do diff = diff - math.pi * 2 end
+				while diff < -math.pi do diff = diff + math.pi * 2 end
+				local _, av = 0, W.getBodyAngularVelocity(w, bodyID)
+				local angularMass = select(1, W.getBodyAngularMass(w, bodyID))
+				sums.torque = diff * 60 * angularMass - av * 8 * angularMass
+			end
+		end
+	end
+	if not bodyID then return end
+	if sums.fx ~= 0 or sums.fy ~= 0 then pcall(W.applyForce, w, bodyID, sums.fx, sums.fy) end
+	if sums.torque ~= 0 then pcall(W.applyTorque, w, bodyID, sums.torque) end
 end
 
 function App:toggleRunning()
@@ -1060,17 +1221,15 @@ function App:pickAt(worldX, worldY)
 			end
 		end
 	end
-	if self.debug.triggers then
-		for i = #self.triggerList, 1, -1 do
-			local id = self.triggerList[i]
-			local bodyID = W.getTriggerBody(w, id)
-			if bodyID then
-				local shape = W.getTriggerShape(w, id)
-				if shape ~= T.Shape.Type.None then
-					local data = W.getTriggerShapeData(w, id)
-					local lx, ly = W.getTriggerLocalPosition(w, id)
-					if hitShape(shape, data, bodyID, lx, ly, "trigger", id) then return "trigger", id end
-				end
+	for i = #self.triggerList, 1, -1 do
+		local id = self.triggerList[i]
+		local bodyID = W.getTriggerBody(w, id)
+		if bodyID then
+			local shape = W.getTriggerShape(w, id)
+			if shape ~= T.Shape.Type.None then
+				local data = W.getTriggerShapeData(w, id)
+				local lx, ly = W.getTriggerLocalPosition(w, id)
+				if hitShape(shape, data, bodyID, lx, ly, "trigger", id) then return "trigger", id end
 			end
 		end
 	end
@@ -1155,11 +1314,44 @@ end
 
 function App:selectedDynamicBody()
 	local W, w, T = self.T.World, self.worldID, self.T
-	if self.selection.kind ~= "body" or not self.selection.id then return nil end
-	local bodyID = self.selection.id
+	local bodyID = self:selectedBodyID()
+	if not bodyID then return nil end
 	if not w or not W.exists(w) or not W.hasBody(w, bodyID) then return nil end
 	if W.getBodyType(w, bodyID) ~= T.Body.Type.Dynamic then return nil end
 	return bodyID
+end
+
+function App:captureScaleData(bodyID)
+	local W, w = self.T.World, self.worldID
+	local data = {}
+	for _, cid in W.iterateColliderIDs(w) do
+		if W.getColliderBody(w, cid) == bodyID then
+			local shape = W.getColliderShape(w, cid)
+			local lx, ly = W.getColliderLocalPosition(w, cid)
+			data[#data + 1] = { id = cid, shape = shape, shapeData = W.getColliderShapeData(w, cid), lx = lx, ly = ly }
+		end
+	end
+	return data
+end
+
+function App:applyScaleDrag(drag, factor)
+	local W, T, w = self.T.World, self.T, self.worldID
+	for _, entry in ipairs(drag.scaleData or {}) do
+		if W.containsCollider(w, entry.id) then
+			if entry.shape == T.Shape.Type.Circle then
+				pcall(W.setColliderShapeCircle, w, entry.id, entry.shapeData * factor)
+			elseif entry.shape == T.Shape.Type.Rectangle then
+				pcall(W.setColliderShapeRectangle, w, entry.id, entry.shapeData[1] * factor, entry.shapeData[2] * factor)
+			elseif entry.shape == T.Shape.Type.Polygon then
+				local scaled = {}
+				for i = 1, #entry.shapeData do
+					scaled[i] = { entry.shapeData[i][1] * factor, entry.shapeData[i][2] * factor }
+				end
+				pcall(W.setColliderShapePolygon, w, entry.id, scaled)
+			end
+			pcall(W.setColliderLocalPosition, w, entry.id, entry.lx * factor, entry.ly * factor)
+		end
+	end
 end
 
 function App:pushSelectedBody(impulseX, impulseY)
@@ -1194,6 +1386,201 @@ function App:spinSelectedBody(angularImpulse)
 	self:addLog(I18n.t("Applied spin to Body #%d.", bodyID), UI.theme.accent)
 	self:refreshStats()
 	return true
+end
+
+function App:getObjectLayer(kind, id)
+	local map = self.objectLayers and self.objectLayers[kind]
+	local recorded = map and map[id]
+	if recorded and Layers.contains(recorded) then return recorded end
+	local W, w = self.T.World, self.worldID
+	if w and W.exists(w) then
+		local getter = kind == "collider" and W.getColliderLayerMask or W.getTriggerLayerMask
+		local ok, mask = pcall(getter, w, id)
+		if ok then
+			for _, name in ipairs(Layers.getNames()) do
+				if Layers.masksEqual(mask, Layers.maskFor(name)) then
+					if map then map[id] = name end
+					return name
+				end
+			end
+		end
+	end
+	if recorded and Layers.contains(recorded) then return recorded end
+	return Layers.contains("Default") and "Default" or Layers.getNames()[1]
+end
+
+function App:setObjectLayer(kind, id, layerName)
+	local T, W, w = self.T, self.T.World, self.worldID
+	if not w or not W.exists(w) then return false, "world unavailable" end
+	if type(layerName) == "number" then layerName = T.Layer.getNames()[layerName] end
+	if not layerName or not Layers.contains(layerName) then return false, "unknown layer '" .. tostring(layerName) .. "'" end
+	local mask = Layers.maskFor(layerName)
+	local setter = kind == "collider" and W.setColliderLayerMask or W.setTriggerLayerMask
+	local ok, err = pcall(setter, w, id, mask)
+	if not ok then return false, tostring(err) end
+	if not self.objectLayers[kind] then self.objectLayers[kind] = {} end
+	self.objectLayers[kind][id] = layerName
+	return true
+end
+
+function App:reapplyLayerDefaults(oldConfig, allObjects)
+	local W = self.T.World
+	for _, s in ipairs(self.sessions) do
+		local w = s.worldID
+		if w and W.exists(w) then
+			if not s.objectLayers then s.objectLayers = { collider = {}, trigger = {} } end
+			for _, kind in ipairs({ "collider", "trigger" }) do
+				local map = s.objectLayers[kind]
+				if not map then map = {}; s.objectLayers[kind] = map end
+				local iterate = kind == "collider" and W.iterateColliderIDs or W.iterateTriggerIDs
+				local getter = kind == "collider" and W.getColliderLayerMask or W.getTriggerLayerMask
+				local setter = kind == "collider" and W.setColliderLayerMask or W.setTriggerLayerMask
+				local ids = {}
+				for _, cid in iterate(w) do ids[#ids + 1] = cid end
+				for _, cid in ipairs(ids) do
+					local layerName = map[cid]
+					if not layerName or not Layers.contains(layerName) then
+						local mask = getter(w, cid)
+						layerName = nil
+						for _, candidate in ipairs(Layers.getNames()) do
+							local oldMask = oldConfig and Layers.maskFor(candidate, oldConfig) or nil
+							if Layers.masksEqual(mask, Layers.maskFor(candidate)) or (oldMask and Layers.masksEqual(mask, oldMask)) then
+								layerName = candidate
+								break
+							end
+						end
+						if not layerName then layerName = "Default" end
+						map[cid] = layerName
+					end
+					local mask = getter(w, cid)
+					local oldDefault = oldConfig and Layers.maskFor(layerName, oldConfig) or nil
+					if allObjects or (oldDefault and Layers.masksEqual(mask, oldDefault)) then
+						pcall(setter, w, cid, Layers.maskFor(layerName))
+					end
+				end
+			end
+		end
+	end
+end
+
+function App:persistLayers()
+	if not Savedir.getRoot() then return end
+	Layers.save(Savedir.getRoot())
+end
+
+function App:addCustomLayer(name)
+	name = trim(name or "")
+	if name == "" then self:addLog(I18n.t("Layer name cannot be empty"), UI.theme.yellow); return false end
+	local oldConfig = Layers.copy()
+	local added, err = Layers.addLayer(name)
+	if not added then self:addLog(I18n.t("Layer change failed: %s", tostring(err)), UI.theme.red); return false end
+	local ok, regErr = pcall(self.T.Layer.register, added)
+	if not ok then
+		Layers.set(oldConfig)
+		self:addLog(I18n.t("Layer change failed: %s", tostring(regErr)), UI.theme.red)
+		return false
+	end
+	self:reapplyLayerDefaults(oldConfig, false)
+	self:persistLayers()
+	if self.ui then self.ui:beginFrame() end
+	self:refreshLists()
+	self:addLog(I18n.t("Added layer '%s'.", added), UI.theme.accent)
+	return true
+end
+
+function App:toggleLayerMatrix(a, b)
+	local cfg = Layers.get()
+	if not cfg.matrix[a] or cfg.matrix[a][b] == nil then return false end
+	local oldConfig = Layers.copy()
+	Layers.toggle(cfg, a, b)
+	self:reapplyLayerDefaults(oldConfig, false)
+	self:persistLayers()
+	if self.ui then self.ui:beginFrame() end
+	self:refreshLists()
+	self:addLog(I18n.t("Layer matrix updated: %s <-> %s %s", tostring(a), tostring(b), Layers.collides(a, b) and "on" or "off"), UI.theme.muted)
+	return true
+end
+
+function App:resetLayerMatrix()
+	local oldConfig = Layers.copy()
+	Layers.resetMatrix()
+	self:reapplyLayerDefaults(oldConfig, false)
+	self:persistLayers()
+	if self.ui then self.ui:beginFrame() end
+	self:refreshLists()
+	self:addLog(I18n.t("Reset layer matrix to all layers colliding."), UI.theme.muted)
+	return true
+end
+
+function App:applyLayerMatrixAll()
+	self:reapplyLayerDefaults(nil, true)
+	if self.ui then self.ui:beginFrame() end
+	self:refreshLists()
+	self:addLog(I18n.t("Applied layer matrix masks to all objects."), UI.theme.muted)
+	return true
+end
+
+function App:setLayerInput(text)
+	self.layerInput = trim(text or "")
+end
+
+function App:openLayerEditor()
+	self.scriptEditorOpen = false
+	if self.ui and self.ui.activeField then self.ui:commitField() end
+	self.layerEditorOpen = true
+	self.layerEditorScroll = 0
+	if self.ui then self.ui:beginFrame() end
+end
+
+function App:closeLayerEditor()
+	self.layerEditorOpen = false
+	if self.ui then self.ui:beginFrame() end
+end
+
+function App:clearObjectLayers()
+	if not self.objectLayers then self.objectLayers = { collider = {}, trigger = {} } end
+	for _, map in pairs(self.objectLayers) do for id in pairs(map) do map[id] = nil end end
+end
+
+function App:buildLayerStateData()
+	local cfg = Layers.get()
+	local names = {}
+	for i, n in ipairs(cfg.names) do names[i] = n end
+	local matrix = {}
+	for _, a in ipairs(cfg.names) do
+		matrix[a] = {}
+		for _, b in ipairs(cfg.names) do matrix[a][b] = cfg.matrix[a][b] == true end
+	end
+	local objectLayers = { collider = {}, trigger = {} }
+	for _, kind in ipairs({ "collider", "trigger" }) do
+		local map = self.objectLayers and self.objectLayers[kind] or {}
+		for id, layerName in pairs(map) do objectLayers[kind][tostring(id)] = layerName end
+	end
+	return { version = 1, names = names, matrix = matrix, objectLayers = objectLayers }
+end
+
+function App:restoreLayerStateData(data)
+	local T = self.T
+	Layers.syncNamesFromEngine(T)
+	if type(data) == "table" and type(data.matrix) == "table" then
+		local engineNames = T.Layer.getNames()
+		local normalized = Layers.set({ names = engineNames, matrix = data.matrix })
+		if not normalized then Layers.syncNamesFromEngine(T) end
+	end
+	self:clearObjectLayers()
+	if type(data) == "table" and type(data.objectLayers) == "table" then
+		local valid = {}
+		for _, n in ipairs(Layers.getNames()) do valid[n] = true end
+		for _, kind in ipairs({ "collider", "trigger" }) do
+			local src = data.objectLayers[kind]
+			if type(src) == "table" then
+				for key, layerName in pairs(src) do
+					local id = tonumber(key)
+					if id and valid[layerName] then self.objectLayers[kind][id] = layerName end
+				end
+			end
+		end
+	end
 end
 
 function App:deleteSelection()
@@ -1305,18 +1692,31 @@ function App:setFieldValue(kind, id, field, text)
 			ok, err = pcall(W.setColliderMaterial, w, id, trim(text))
 		elseif field == "layer" then
 			local cleaned = trim(text)
-			if cleaned == "" then
-				if isCollider then ok, err = pcall(W.setColliderLayerMask, w, id, 4294967295) else ok, err = pcall(W.setTriggerLayerMask, w, id, 4294967295) end
+			local layerName = "Default"
+			if cleaned ~= "" then
+				if cleaned:match("^%d+$") then
+					layerName = T.Layer.getNames()[tonumber(cleaned)]
+				else
+					layerName = cleaned
+				end
+			end
+			if not layerName or not Layers.contains(layerName) then
+				ok, err = false, "unknown layer '" .. tostring(cleaned) .. "'"
 			else
-				local ref = cleaned
-				if cleaned:match("^%d+$") then ref = tonumber(cleaned) end
-				if isCollider then ok, err = pcall(W.setColliderLayer, w, id, ref) else ok, err = pcall(W.setTriggerLayer, w, id, ref) end
+				local layerMask = Layers.maskFor(layerName)
+				if isCollider then ok, err = pcall(W.setColliderLayerMask, w, id, layerMask) else ok, err = pcall(W.setTriggerLayerMask, w, id, layerMask) end
+				if ok then self.objectLayers[kind][id] = layerName end
 			end
 		elseif field == "mask" then
 			local v = parseIntegerText(text)
 			if v == nil then ok, err = false, "integer layer mask expected"
 			elseif isCollider then ok, err = pcall(W.setColliderLayerMask, w, id, v)
 			else ok, err = pcall(W.setTriggerLayerMask, w, id, v) end
+			if ok then
+				for _, lname in ipairs(Layers.getNames()) do
+					if Layers.masksEqual(v, Layers.maskFor(lname)) then self.objectLayers[kind][id] = lname break end
+				end
+			end
 		elseif field == "serializable" then
 			local enabled = trim(text):lower() == "true" or trim(text) == "1"
 			if isCollider then ok, err = pcall(W.setColliderSerializable, w, id, enabled) else ok, err = pcall(W.setTriggerSerializable, w, id, enabled) end
@@ -1571,9 +1971,14 @@ function App:saveSlot(slot)
 			namesData[kind] = out
 		end
 		local namesBuffer = Json.encode(namesData, { indent = 2 }) .. "\n"
+		local layerMatrixBuffer = Json.encode(self:buildLayerStateData(), { indent = 2 }) .. "\n"
+		local scriptNames = {}
+		for i, scriptName in ipairs(self.scriptMounts or {}) do scriptNames[i] = scriptName end
+		local scriptsBuffer = Json.encode({ version = 1, mounts = scriptNames }, { indent = 2 }) .. "\n"
 		local files = {
 			{ ".world", worldBuffer }, { ".material", materialBuffer }, { ".shape", shapeBuffer },
-			{ ".layer", layerBuffer }, { ".meta", metaBuffer }, { ".names", namesBuffer },
+			{ ".layer", layerBuffer }, { ".layerMatrix", layerMatrixBuffer }, { ".meta", metaBuffer }, { ".names", namesBuffer },
+			{ ".scripts", scriptsBuffer },
 		}
 		for i = 1, #files do
 			local name = self:slotFile(slot, files[i][1])
@@ -1592,6 +1997,8 @@ function App:loadSlot(slot)
 	local flags = self:getSaveFlags()
 	if flags == 0 then self:addLog("Load failed: select at least one WorldFlags section", UI.theme.red); return false end
 	local root = Savedir.getRoot()
+	local layerMatrixBuffer = Savedir.read(root, self:slotFile(slot, ".layerMatrix"))
+	local scriptsBuffer = Savedir.read(root, self:slotFile(slot, ".scripts"))
 	local ok, err = pcall(function()
 		local worldBuffer, er = Savedir.read(root, self:slotFile(slot, ".world"))
 		if not worldBuffer then error("cannot read world: " .. tostring(er), 0) end
@@ -1607,9 +2014,16 @@ function App:loadSlot(slot)
 		T.Shape.deserialize(shapeBuffer)
 		T.Layer.reset()
 		T.Layer.deserialize(layerBuffer)
+		Layers.syncNamesFromEngine(T)
 		W.deserialize(w, worldBuffer, flags)
 	end)
 	if not ok then self:addLog("Load slot " .. slot .. " failed: " .. tostring(err), UI.theme.red); return false end
+	if layerMatrixBuffer then
+		local decoded, decodeErr = Json.decode(layerMatrixBuffer)
+		if type(decoded) == "table" then self:restoreLayerStateData(decoded) else self:clearObjectLayers() end
+	else
+		self:clearObjectLayers()
+	end
 	local namesBuffer = Savedir.read(root, self:slotFile(slot, ".names"))
 	if namesBuffer then
 		local decoded = Json.decode(namesBuffer)
@@ -1635,6 +2049,15 @@ function App:loadSlot(slot)
 	self.selection.kind, self.selection.id = nil, nil
 	self.drag, self.pan = nil, nil
 	self:syncBoundaryInputs()
+	if scriptsBuffer then
+		local decoded = Json.decode(scriptsBuffer)
+		self:clearMountedScripts()
+		if type(decoded) == "table" and type(decoded.mounts) == "table" then
+			for _, scriptName in ipairs(decoded.mounts) do
+				if type(scriptName) == "string" and Scripts.isValidName(scriptName) then self:mountScript(scriptName) end
+			end
+		end
+	end
 	self:refreshLists()
 	if self.ui then self.ui:beginFrame() end
 	self:refreshStats()
@@ -1674,6 +2097,7 @@ function App:setSaveDirectory(path)
 	end
 	self.pendingDeleteSlot = nil
 	self.pendingDeleteAll = false
+	self:persistLayers()
 	self:addLog(I18n.t("Save directory: %s", tostring(result)), UI.theme.muted)
 	return true, result
 end
@@ -1686,6 +2110,7 @@ function App:resetSaveDirectory()
 	end
 	self.pendingDeleteSlot = nil
 	self.pendingDeleteAll = false
+	self:persistLayers()
 	self:addLog(I18n.t("Save directory: %s", tostring(result)), UI.theme.muted)
 	return true, result
 end
@@ -1728,7 +2153,7 @@ function App:browseSaveDirectory(opts)
 	return self:setSaveDirectory(trim(path))
 end
 
-local SLOT_EXTENSIONS = { ".world", ".material", ".shape", ".layer", ".meta", ".names" }
+local SLOT_EXTENSIONS = { ".world", ".material", ".shape", ".layer", ".layerMatrix", ".meta", ".names", ".scripts" }
 
 function App:deleteSlot(slot)
 	local root = Savedir.getRoot()
@@ -1763,7 +2188,7 @@ function App:deleteAllSlots()
 	local entries = Savedir.listDir(root)
 	for _, filename in ipairs(entries) do
 		local slot, ext = filename:match("^playground_slot_(%d+)%.([%w]+)$")
-		if slot and (ext == "world" or ext == "material" or ext == "shape" or ext == "layer" or ext == "meta" or ext == "names") then
+		if slot and (ext == "world" or ext == "material" or ext == "shape" or ext == "layer" or ext == "layerMatrix" or ext == "meta" or ext == "names" or ext == "scripts") then
 			local ok, err = Savedir.remove(root, filename)
 			if not ok then
 				self:addLog(I18n.t("Delete failed: %s", tostring(err)), UI.theme.red)
@@ -1804,6 +2229,17 @@ function App:requestDeleteAllSlots()
 end
 
 function App:mousepressed(x, y, button)
+	if self.scriptEditorOpen then
+		local hit = self.ui:hitAt(x, y)
+		if self.ui.activeField and hit and not hit.isField then self.ui:commitField()
+		elseif self.ui.activeField and not hit then self.ui:commitField() end
+		if hit then
+			if button == 1 and hit.onClick then hit.onClick() end
+			return true
+		end
+		if button == 1 then self:scriptEditorClick(x, y) end
+		return true
+	end
 	local width, height = love.graphics.getDimensions()
 	local layout = Layout.compute(width, height)
 	local hit = self.ui:hitAt(x, y)
@@ -1837,7 +2273,11 @@ function App:mousepressed(x, y, button)
 					startX = bx, startY = by,
 					startRotation = W.getBodyRotation(w, bodyID),
 					startAngle = math.atan2(wy - by, wx - bx),
+					targetX = wx, targetY = wy,
 				}
+				if self.tool == "scale" then
+					self.drag.scaleData = self:captureScaleData(bodyID)
+				end
 			end
 		else
 			self:select(nil, nil)
@@ -1862,6 +2302,13 @@ function App:mousemoved(x, y, dx, dy)
 			local rotation = self.drag.startRotation + (angle - self.drag.startAngle)
 			if love.keyboard.isDown("lshift", "rshift") then rotation = math.floor(rotation / (math.pi / 12) + 0.5) * (math.pi / 12) end
 			pcall(W.setBodyRotation, w, bodyID, rotation)
+		elseif self.drag.mode == "push" or self.drag.mode == "torque" then
+			self.drag.targetX, self.drag.targetY = wx, wy
+		elseif self.drag.mode == "scale" then
+			local factor = clamp(1 + (wx - self.drag.startMouseX) * 0.5, 0.15, 8)
+			if love.keyboard.isDown("lshift", "rshift") then factor = math.floor(factor * 4 + 0.5) / 4; if factor < 0.25 then factor = 0.25 end end
+			self.drag.factor = factor
+			self:applyScaleDrag(self.drag, factor)
 		else
 			local nx = self.drag.startX + (wx - self.drag.startMouseX)
 			local ny = self.drag.startY + (wy - self.drag.startMouseY)
@@ -1879,13 +2326,30 @@ function App:mousemoved(x, y, dx, dy)
 end
 
 function App:mousereleased(x, y, button)
-	if button == 1 then self.drag = nil elseif button == 2 or button == 3 then self.pan = nil end
+	if button == 1 then
+		if self.forceHold then self:stopForceHold() end
+		local drag = self.drag
+		self.drag = nil
+		if drag and (drag.mode == "push" or drag.mode == "torque") and drag.bodyID then
+			local W, w = self.T.World, self.worldID
+			if w and W.exists(w) then pcall(W.clearBodyForces, w, drag.bodyID) end
+		end
+	elseif button == 2 or button == 3 then self.pan = nil end
 end
 
 function App:wheelmoved(wx, wy)
 	local width, height = love.graphics.getDimensions()
 	local layout = Layout.compute(width, height)
 	local mx, my = love.mouse.getPosition()
+	if self.scriptEditorOpen then
+		local ed = self.scriptEditor
+		ed.scroll = clamp((ed.scroll or 0) - wy * 3, 0, math.max(0, #ed.lines - 1))
+		return
+	end
+	if self.layerEditorOpen then
+		self.layerEditorScroll = clamp((self.layerEditorScroll or 0) - wy * UI.px(56), 0, self.layerEditorScrollMax or 0)
+		return
+	end
 	local v = layout.viewport
 	if self.ui:inRect(v.x, v.y, v.w, v.h, mx, my) then
 		local beforeX, beforeY = Render.screenToWorld(self, mx, my)
@@ -1902,13 +2366,21 @@ function App:wheelmoved(wx, wy)
 end
 
 function App:keypressed(key)
+	if self.scriptEditorOpen then return self:scriptEditorKey(key) end
 	if self.ui and self.ui:keypressed(key) then return true end
+	if self.layerEditorOpen then
+		if key == "escape" then self:closeLayerEditor(); return true end
+		return false
+	end
 	if key == "space" then self:toggleRunning(); return true
 	elseif key == "s" then self:stepOnce(); return true
 	elseif key == "r" then self:loadPreset(self.currentPreset); return true
 	elseif key == "delete" or key == "backspace" then self:deleteSelection(); return true
 	elseif key == "m" then self:setTool("move"); return true
 	elseif key == "e" or key == "t" then self:setTool("rotate"); return true
+	elseif key == "p" then self:setTool("push"); return true
+	elseif key == "h" then self:setTool("torque"); return true
+	elseif key == "x" then self:setTool("scale"); return true
 	elseif key == "f" then self:frameAll(); return true
 	elseif key == "g" then self:addLog("Grid " .. (self.debug.grid and "off" or "on"), UI.theme.muted); self.debug.grid = not self.debug.grid; return true
 	elseif key == "escape" then self:select(nil, nil); return true
@@ -1917,6 +2389,7 @@ function App:keypressed(key)
 end
 
 function App:textinput(text)
+	if self.scriptEditorOpen and not (self.ui and self.ui.activeField) then self:scriptInsertText(text); return end
 	if self.ui then self.ui:textinput(text) end
 end
 
@@ -1926,12 +2399,571 @@ function App:focus(focus)
 	end
 end
 
+-- Script runtime and editor -------------------------------------------------
+
+local SCRIPT_CALLBACKS = Scripts.CALLBACK_NAMES
+
+function App:dispatchScriptEvent(worldID, callbackName, event)
+	local session = self.sessionByWorldID and self.sessionByWorldID[worldID]
+	if not session then return end
+	local mounts = session.scriptMounts or {}
+	local runtimes = session.scriptRuntimes or {}
+	for i = 1, #mounts do
+		local name = mounts[i]
+		local runtime = runtimes[name]
+		if runtime then
+			local ok, err = Scripts.dispatch(runtime, callbackName, event)
+			if not ok then
+				self:addSessionLog(session, I18n.t("Script '%s' error in %s: %s", name, callbackName, tostring(err)), UI.theme.red)
+			end
+		end
+	end
+end
+
+function App:dispatchScriptUpdate(session, dt)
+	if not session then return end
+	local W = self.T.World
+	if not (session.worldID and W.exists(session.worldID)) then return end
+	local mounts = session.scriptMounts or {}
+	local runtimes = session.scriptRuntimes or {}
+	for i = 1, #mounts do
+		local name = mounts[i]
+		local runtime = runtimes[name]
+		if runtime then
+			local ok, err = Scripts.dispatch(runtime, "update", dt)
+			if not ok then self:addSessionLog(session, I18n.t("Script '%s' error in %s: %s", name, "update", tostring(err)), UI.theme.red) end
+		end
+	end
+end
+
+function App:dispatchScriptRender(session)
+	if not session then return end
+	local mounts = session.scriptMounts or {}
+	local runtimes = session.scriptRuntimes or {}
+	for i = 1, #mounts do
+		local name = mounts[i]
+		local runtime = runtimes[name]
+		if runtime and runtime.callbacks.render and not runtime.disabled then
+			local ok, err = Scripts.dispatch(runtime, "render")
+			if not ok then self:addSessionLog(session, I18n.t("Script '%s' error in %s: %s", name, "render", tostring(err)), UI.theme.red) end
+		end
+	end
+end
+
+function App:refreshScriptList()
+	self.scripts = Scripts.list()
+	return self.scripts
+end
+
+function App:scriptMounted(name)
+	local session = self.session
+	return session ~= nil and session.scriptRuntimes ~= nil and session.scriptRuntimes[name] ~= nil
+end
+
+function App:mountScript(name)
+	local session = self.session
+	if not session or not self.worldID then return false end
+	local source, readErr = Scripts.read(name)
+	if not source then
+		self:addLog(I18n.t("Script mount failed: %s", tostring(readErr)), UI.theme.red)
+		return false, readErr
+	end
+	local runtime, err = Scripts.newRuntime(self, session, name, source)
+	if not runtime then
+		self:addLog(I18n.t("Script mount failed: %s", tostring(err)), UI.theme.red)
+		return false, err
+	end
+	local mounts = session.scriptMounts
+	local runtimes = session.scriptRuntimes
+	if not mounts[name] then
+		local exists = false
+		for i = 1, #mounts do if mounts[i] == name then exists = true break end end
+		if not exists then mounts[#mounts + 1] = name end
+	end
+	runtimes[name] = runtime
+	self.scriptMounts = mounts
+	self.scriptRuntimes = runtimes
+	self:addLog(I18n.t("Mounted script '%s'.", name), UI.theme.green)
+	return true
+end
+
+function App:unmountScript(name, silent)
+	local session = self.session
+	if not session then return false end
+	local mounts = session.scriptMounts or {}
+	local runtimes = session.scriptRuntimes or {}
+	local removed = false
+	for i = #mounts, 1, -1 do
+		if mounts[i] == name then table.remove(mounts, i); removed = true end
+	end
+	if runtimes[name] then runtimes[name] = nil; removed = true end
+	if removed and not silent then self:addLog(I18n.t("Unmounted script '%s'.", name), UI.theme.muted) end
+	return removed
+end
+
+function App:reloadScript(name, fromEditor)
+	local session = self.session
+	if not session then return false end
+	local wasMounted = self:scriptMounted(name)
+	if wasMounted then self:unmountScript(name, true) end
+	local source, err = Scripts.read(name)
+	if not source then
+		self:addLog(I18n.t("Script reload failed: %s", tostring(err)), UI.theme.red)
+		return false, err
+	end
+	if self.scriptEditorOpen and self.scriptEditor.name == name and not fromEditor then
+		self:scriptEditorLoad(name, source)
+	end
+	if wasMounted then
+		local ok, mountErr = self:mountScript(name)
+		if not ok then return false, mountErr end
+	end
+	if not wasMounted then self:addLog(I18n.t("Reloaded script '%s'.", name), UI.theme.muted) end
+	return true
+end
+
+function App:clearMountedScripts()
+	local session = self.session
+	if not session then return end
+	self.forceHold = nil
+	local mounts = session.scriptMounts or {}
+	local runtimes = session.scriptRuntimes or {}
+	for i = #mounts, 1, -1 do mounts[i] = nil end
+	for key in pairs(runtimes) do runtimes[key] = nil end
+end
+
+local function splitScriptLines(source)
+	source = tostring(source or ""):gsub("\r\n", "\n"):gsub("\r", "\n")
+	local lines = {}
+	local start = 1
+	while true do
+		local pos = source:find("\n", start, true)
+		if not pos then lines[#lines + 1] = source:sub(start); break end
+		lines[#lines + 1] = source:sub(start, pos - 1)
+		start = pos + 1
+	end
+	if #lines == 0 then lines[1] = "" end
+	return lines
+end
+
+local function copyLines(lines)
+	local out = {}
+	for i = 1, #lines do out[i] = lines[i] end
+	return out
+end
+
+function App:scriptEditorSource()
+	return table.concat(self.scriptEditor.lines, "\n")
+end
+
+function App:scriptEditorLoad(name, source)
+	local ed = self.scriptEditor
+	ed.name = name or "script_1"
+	ed.source = source or ""
+	ed.lines = splitScriptLines(ed.source)
+	ed.cursorRow, ed.cursorCol = 1, 1
+	ed.anchorRow, ed.anchorCol = nil, nil
+	ed.scroll = 0
+	ed.dirty = false
+	ed.focus = "code"
+	ed.status = ""
+	ed.undo, ed.redo = {}, {}
+end
+
+function App:openScriptEditor(name)
+	self.layerEditorOpen = false
+	if self.ui and self.ui.activeField then self.ui:commitField() end
+	self:refreshScriptList()
+	if not name then
+		if self.scripts and #self.scripts > 0 then name = self.scripts[1].name else name = "script_1" end
+	end
+	local source, err = Scripts.read(name)
+	if not source then
+		if name == "script_1" or not Scripts.exists(name) then
+			source = "-- " .. name .. "\n-- Callbacks: update(dt), render(), colliderBegin(e), collider(), colliderEnd(e), triggerBegin(e), trigger(), triggerEnd(e)\n"
+		else
+			self:addLog(I18n.t("Script reload failed: %s", tostring(err)), UI.theme.red)
+			return false
+		end
+	end
+	self:scriptEditorLoad(name, source)
+	self.scriptEditorOpen = true
+	self.scriptEditorOpenName = name
+	self:addLog(I18n.t("Editing script '%s'.", name), UI.theme.muted)
+	return true
+end
+
+function App:closeScriptEditor()
+	if self.ui and self.ui.activeField then self.ui:commitField() end
+	self.scriptEditorOpen = false
+	self.scriptEditor.rect = nil
+	return true
+end
+
+function App:newScript()
+	self:refreshScriptList()
+	local existing = {}
+	for _, rec in ipairs(self.scripts or {}) do existing[rec.name] = true end
+	local index = 1
+	while existing["script_" .. index] do index = index + 1 end
+	local name = "script_" .. index
+	local source = "-- " .. name .. "\n-- Callbacks: update(dt), render(), colliderBegin(e), collider(), colliderEnd(e), triggerBegin(e), trigger(), triggerEnd(e)\n-- Controls the selected world through 'world' (kinematic bodies, forces, queries) and draws with 'draw'.\n"
+	self:scriptEditorLoad(name, source)
+	self.scriptEditor.dirty = false
+	self.scriptEditor.isNew = true
+	self.scriptEditorOpen = true
+	self.scriptEditorOpenName = name
+	return name
+end
+
+function App:setScriptEditorName(text)
+	local ed = self.scriptEditor
+	local name = trim(text or "")
+	if not Scripts.isValidName(name) then
+		self:addLog(I18n.t("Script save failed: %s", "script names may contain letters, digits, '_' and '-' (max 48)"), UI.theme.red)
+		return false
+	end
+	if name ~= ed.name and Scripts.exists(name) then
+		self:addLog(I18n.t("Script save failed: %s", "a script with that name already exists"), UI.theme.red)
+		return false
+	end
+	ed.name = name
+	ed.dirty = true
+	ed.status = ""
+	return true
+end
+
+function App:saveScript()
+	local ed = self.scriptEditor
+	if not Scripts.isValidName(ed.name) then
+		self:addLog(I18n.t("Script save failed: %s", "invalid script name"), UI.theme.red)
+		return false
+	end
+	local source = self:scriptEditorSource()
+	local ok, err = Scripts.save(ed.name, source)
+	if not ok then
+		self:addLog(I18n.t("Script save failed: %s", tostring(err)), UI.theme.red)
+		ed.status = I18n.t("Save failed")
+		return false
+	end
+	ed.source = source
+	ed.dirty = false
+	ed.isNew = false
+	ed.status = I18n.t("Saved")
+	self:refreshScriptList()
+	self:addLog(I18n.t("Saved script '%s'.", ed.name), UI.theme.green)
+	return true
+end
+
+function App:saveAndMountScript()
+	if not self:saveScript() then return false end
+	return self:mountScript(self.scriptEditor.name)
+end
+
+function App:deleteScriptFile()
+	local ed = self.scriptEditor
+	if not Scripts.exists(ed.name) then
+		self:addLog(I18n.t("Script delete failed: %s", "script is not saved"), UI.theme.yellow)
+		return false
+	end
+	self:unmountScript(ed.name, true)
+	local ok, err = Scripts.remove(ed.name)
+	if not ok then
+		self:addLog(I18n.t("Script delete failed: %s", tostring(err)), UI.theme.red)
+		return false
+	end
+	self:refreshScriptList()
+	self:addLog(I18n.t("Deleted script '%s'.", ed.name), UI.theme.muted)
+	local nextName = self.scripts and #self.scripts > 0 and self.scripts[1].name or nil
+	if nextName then
+		local source = Scripts.read(nextName)
+		self:scriptEditorLoad(nextName, source or "")
+	else
+		self:newScript()
+	end
+	return true
+end
+
+function App:scriptSelectionRange()
+	local ed = self.scriptEditor
+	if not ed.anchorRow then return nil end
+	local ar, ac, cr, cc = ed.anchorRow, ed.anchorCol, ed.cursorRow, ed.cursorCol
+	if ar > cr or (ar == cr and ac > cc) then ar, ac, cr, cc = cr, cc, ar, ac end
+	if ar == cr and ac == cc then return nil end
+	return ar, ac, cr, cc
+end
+
+function App:scriptPushUndo()
+	local ed = self.scriptEditor
+	ed.undo = ed.undo or {}
+	ed.undo[#ed.undo + 1] = { lines = copyLines(ed.lines), row = ed.cursorRow, col = ed.cursorCol }
+	if #ed.undo > 100 then table.remove(ed.undo, 1) end
+	ed.redo = {}
+end
+
+function App:scriptDeleteSelectionRaw()
+	local ar, ac, cr, cc = self:scriptSelectionRange()
+	if not ar then return false end
+	local ed = self.scriptEditor
+	local lines = ed.lines
+	if ar == cr then
+		lines[ar] = lines[ar]:sub(1, ac - 1) .. lines[ar]:sub(cc)
+	else
+		local first = lines[ar]:sub(1, ac - 1)
+		local last = lines[cr]:sub(cc)
+		lines[ar] = first .. last
+		for i = cr, ar + 1, -1 do table.remove(lines, i) end
+	end
+	ed.cursorRow, ed.cursorCol = ar, ac
+	ed.anchorRow, ed.anchorCol = nil, nil
+	ed.dirty = true
+	return true
+end
+
+function App:scriptInsertText(text)
+	local ed = self.scriptEditor
+	text = tostring(text or ""):gsub("\r\n", "\n"):gsub("\r", "\n")
+	if text == "" then return end
+	self:scriptPushUndo()
+	if self:scriptSelectionRange() then self:scriptDeleteSelectionRaw() end
+	local lines = ed.lines
+	local row, col = ed.cursorRow, ed.cursorCol
+	local parts = splitScriptLines(text)
+	local before = lines[row]:sub(1, col - 1)
+	local after = lines[row]:sub(col)
+	if #parts == 1 then
+		lines[row] = before .. parts[1] .. after
+		ed.cursorCol = col + #parts[1]
+	else
+		local replacement = {}
+		replacement[1] = before .. parts[1]
+		for i = 2, #parts do replacement[#replacement + 1] = parts[i] end
+		replacement[#replacement] = replacement[#replacement] .. after
+		table.remove(lines, row)
+		for i = #replacement, 1, -1 do table.insert(lines, row, replacement[i]) end
+		ed.cursorRow = row + #parts - 1
+		ed.cursorCol = #parts[#parts] + 1
+	end
+	ed.dirty = true
+	ed.status = ""
+end
+
+function App:scriptBackspace()
+	local ed = self.scriptEditor
+	if self:scriptSelectionRange() then self:scriptPushUndo(); self:scriptDeleteSelectionRaw(); return end
+	local row, col = ed.cursorRow, ed.cursorCol
+	if col > 1 then
+		self:scriptPushUndo()
+		local line = ed.lines[row]
+		ed.lines[row] = line:sub(1, col - 2) .. line:sub(col)
+		ed.cursorCol = col - 1
+		ed.dirty = true
+	elseif row > 1 then
+		self:scriptPushUndo()
+		local previous = ed.lines[row - 1]
+		ed.lines[row - 1] = previous .. ed.lines[row]
+		table.remove(ed.lines, row)
+		ed.cursorRow = row - 1
+		ed.cursorCol = #previous + 1
+		ed.dirty = true
+	end
+	ed.status = ""
+end
+
+function App:scriptDeleteForward()
+	local ed = self.scriptEditor
+	if self:scriptSelectionRange() then self:scriptPushUndo(); self:scriptDeleteSelectionRaw(); return end
+	local row, col = ed.cursorRow, ed.cursorCol
+	local line = ed.lines[row]
+	if col <= #line then
+		self:scriptPushUndo()
+		ed.lines[row] = line:sub(1, col - 1) .. line:sub(col + 1)
+		ed.dirty = true
+	elseif row < #ed.lines then
+		self:scriptPushUndo()
+		ed.lines[row] = line .. ed.lines[row + 1]
+		table.remove(ed.lines, row + 1)
+		ed.dirty = true
+	end
+	ed.status = ""
+end
+
+function App:scriptMoveCursor(dRow, dCol, extend)
+	local ed = self.scriptEditor
+	if extend then
+		if not ed.anchorRow then ed.anchorRow, ed.anchorCol = ed.cursorRow, ed.cursorCol end
+	else
+		ed.anchorRow, ed.anchorCol = nil, nil
+	end
+	if dCol and dCol ~= 0 then
+		local row, col = ed.cursorRow, ed.cursorCol + dCol
+		local len = #ed.lines[row]
+		if col < 1 then
+			if row > 1 then row = row - 1; col = #ed.lines[row] + 1 end
+		elseif col > len + 1 then
+			if row < #ed.lines then row = row + 1; col = 1 end
+		end
+		ed.cursorRow = row
+		ed.cursorCol = clamp(col, 1, #ed.lines[ed.cursorRow] + 1)
+	end
+	if dRow and dRow ~= 0 then
+		ed.cursorRow = clamp(ed.cursorRow + dRow, 1, #ed.lines)
+		ed.cursorCol = clamp(ed.cursorCol, 1, #ed.lines[ed.cursorRow] + 1)
+	end
+	self:scriptEditorEnsureVisible()
+end
+
+function App:scriptEditorEnsureVisible()
+	local ed = self.scriptEditor
+	local rect = ed.rect
+	if not rect then return end
+	local visible = rect.rows or 10
+	if ed.cursorRow < ed.scroll + 1 then ed.scroll = ed.cursorRow - 1 end
+	if ed.cursorRow > ed.scroll + visible then ed.scroll = ed.cursorRow - visible end
+	if ed.scroll < 0 then ed.scroll = 0 end
+end
+
+function App:scriptUndo()
+	local ed = self.scriptEditor
+	local item = ed.undo and ed.undo[#ed.undo]
+	if not item then return end
+	table.remove(ed.undo)
+	ed.redo = ed.redo or {}
+	ed.redo[#ed.redo + 1] = { lines = copyLines(ed.lines), row = ed.cursorRow, col = ed.cursorCol }
+	ed.lines = item.lines
+	ed.cursorRow, ed.cursorCol = item.row, item.col
+	ed.anchorRow, ed.anchorCol = nil, nil
+	ed.dirty = true
+	self:scriptEditorEnsureVisible()
+end
+
+function App:scriptRedo()
+	local ed = self.scriptEditor
+	local item = ed.redo and ed.redo[#ed.redo]
+	if not item then return end
+	table.remove(ed.redo)
+	ed.undo = ed.undo or {}
+	ed.undo[#ed.undo + 1] = { lines = copyLines(ed.lines), row = ed.cursorRow, col = ed.cursorCol }
+	ed.lines = item.lines
+	ed.cursorRow, ed.cursorCol = item.row, item.col
+	ed.anchorRow, ed.anchorCol = nil, nil
+	ed.dirty = true
+	self:scriptEditorEnsureVisible()
+end
+
+function App:scriptCopySelection()
+	local ar, ac, cr, cc = self:scriptSelectionRange()
+	if not ar then return false end
+	local ed = self.scriptEditor
+	local out = {}
+	if ar == cr then
+		out[1] = ed.lines[ar]:sub(ac, cc - 1)
+	else
+		out[#out + 1] = ed.lines[ar]:sub(ac)
+		for i = ar + 1, cr - 1 do out[#out + 1] = ed.lines[i] end
+		out[#out + 1] = ed.lines[cr]:sub(1, cc - 1)
+	end
+	local ok = pcall(love.system.setClipboardText, table.concat(out, "\n"))
+	return ok
+end
+
+function App:scriptCutSelection()
+	if not self:scriptSelectionRange() then return false end
+	self:scriptCopySelection()
+	self:scriptPushUndo()
+	self:scriptDeleteSelectionRaw()
+	return true
+end
+
+function App:scriptPaste()
+	local ok, text = pcall(love.system.getClipboardText)
+	if ok and type(text) == "string" and text ~= "" then self:scriptInsertText(text) end
+end
+
+function App:scriptEditorClick(x, y)
+	local ed = self.scriptEditor
+	local rect = ed.rect
+	if not rect then return end
+	if not (x >= rect.codeX and x <= rect.codeX + rect.codeW and y >= rect.codeY and y <= rect.codeY + rect.codeH) then return end
+	local row = math.floor((y - rect.codeY + ed.scroll) / rect.lineH) + 1
+	row = clamp(row, 1, #ed.lines)
+	local line = ed.lines[row]
+	local col = 1
+	local font = self.ui.fonts.mono
+	for i = 1, #line do
+		local w = font:getWidth(line:sub(1, i))
+		if rect.codeX + w > x then col = i; break end
+		col = i + 1
+	end
+	ed.cursorRow, ed.cursorCol = row, clamp(col, 1, #line + 1)
+	ed.anchorRow, ed.anchorCol = nil, nil
+	ed.focus = "code"
+	self:scriptEditorEnsureVisible()
+end
+
+function App:scriptEditorKey(key)
+	local ed = self.scriptEditor
+	if self.ui and self.ui.activeField then return self.ui:keypressed(key) end
+	local ctrl = love.keyboard.isDown("lctrl", "rctrl", "lgui", "rgui")
+	local shift = love.keyboard.isDown("lshift", "rshift")
+	if ctrl then
+		if key == "s" then self:saveScript(); return true end
+		if key == "z" then if shift then self:scriptRedo() else self:scriptUndo() end; return true end
+		if key == "y" then self:scriptRedo(); return true end
+		if key == "c" then self:scriptCopySelection(); return true end
+		if key == "x" then self:scriptCutSelection(); return true end
+		if key == "v" then self:scriptPaste(); return true end
+		if key == "a" then
+			ed.anchorRow, ed.anchorCol = 1, 1
+			ed.cursorRow = #ed.lines
+			ed.cursorCol = #ed.lines[#ed.lines] + 1
+			return true
+		end
+	end
+	if key == "escape" then self:closeScriptEditor(); return true end
+	if key == "return" or key == "kpenter" then
+		local line = ed.lines[ed.cursorRow]
+		local indent = line:match("^%s*") or ""
+		self:scriptInsertText("\n" .. indent)
+		return true
+	end
+	if key == "tab" then self:scriptInsertText("  "); return true end
+	if key == "backspace" then self:scriptBackspace(); return true end
+	if key == "delete" then self:scriptDeleteForward(); return true end
+	if key == "left" then self:scriptMoveCursor(0, -1, shift); return true end
+	if key == "right" then self:scriptMoveCursor(0, 1, shift); return true end
+	if key == "up" then self:scriptMoveCursor(-1, 0, shift); return true end
+	if key == "down" then self:scriptMoveCursor(1, 0, shift); return true end
+	if key == "home" then
+		ed.cursorCol = 1
+		if not shift then ed.anchorRow, ed.anchorCol = nil, nil end
+		self:scriptEditorEnsureVisible()
+		return true
+	end
+	if key == "end" then
+		ed.cursorCol = #ed.lines[ed.cursorRow] + 1
+		if not shift then ed.anchorRow, ed.anchorCol = nil, nil end
+		self:scriptEditorEnsureVisible()
+		return true
+	end
+	if key == "pageup" then self:scriptMoveCursor(-(ed.rect and ed.rect.rows or 10), 0, shift); return true end
+	if key == "pagedown" then self:scriptMoveCursor(ed.rect and ed.rect.rows or 10, 0, shift); return true end
+	return false
+end
+
 function App:draw()
 	local width, height = love.graphics.getDimensions()
 	local layout = Layout.compute(width, height)
 	self.layout = layout
 	self.ui:beginFrame()
 	Render.drawViewport(self)
+	if self.session and self.session.scriptRuntimes then
+		local v = layout.viewport
+		love.graphics.push("all")
+		if love.graphics.setScissor then love.graphics.setScissor(v.x, v.y, v.w, v.h) end
+		self:dispatchScriptRender(self.session)
+		love.graphics.pop()
+	end
 	Panels.draw(self, layout)
 end
 
@@ -1941,7 +2973,7 @@ Presets.Stack = {
 	name = "Stack",
 	description = "Five boxes resting on a static floor.",
 	camera = { x = 0, y = 5.5, zoom = 42 },
-	settings = { gravityX = 0, gravityY = -10, gridSize = 2, maximumCells = 4096, broadphase = "hybrid", velocityIterations = 8, positionIterations = 4 },
+	settings = { gravityX = 0, gravityY = -9.81, gridSize = 2, maximumCells = 4096, broadphase = "hybrid", velocityIterations = 8, positionIterations = 4 },
 	build = function(app)
 		local T = app.T
 		local floor = app:makeBody(T.Body.Type.Static, 0, 0, 0)
@@ -1956,7 +2988,7 @@ Presets.Pyramid = {
 	name = "Pyramid",
 	description = "Fifteen boxes stacked into a five-row pyramid.",
 	camera = { x = 0, y = 5, zoom = 42 },
-	settings = { gravityX = 0, gravityY = -10, gridSize = 2, maximumCells = 4096, broadphase = "hybrid", velocityIterations = 8 },
+	settings = { gravityX = 0, gravityY = -9.81, gridSize = 2, maximumCells = 4096, broadphase = "hybrid", velocityIterations = 8 },
 	build = function(app)
 		local T = app.T
 		local floor = app:makeBody(T.Body.Type.Static, 0, 0, 0)
@@ -1977,7 +3009,7 @@ Presets.Pile = {
 	name = "Pile",
 	description = "Mixed circles and boxes falling over ramps inside a boundary.",
 	camera = { x = 0, y = 2, zoom = 34 },
-	settings = { gravityX = 0, gravityY = -10, gridSize = 2, maximumCells = 8192, broadphase = "hybrid", velocityIterations = 8, boundary = { -12, -8, 12, 16 } },
+	settings = { gravityX = 0, gravityY = -9.81, gridSize = 2, maximumCells = 8192, broadphase = "hybrid", velocityIterations = 8, boundary = { -12, -8, 12, 16 } },
 	build = function(app)
 		local T = app.T
 		local floor = app:makeBody(T.Body.Type.Static, 0, -7, 0)
@@ -2010,7 +3042,7 @@ Presets.Bounce = {
 	name = "Bounce",
 	description = "High-restitution balls and boxes bouncing inside walls.",
 	camera = { x = 0, y = 7, zoom = 32 },
-	settings = { gravityX = 0, gravityY = -10, gridSize = 2, maximumCells = 4096, broadphase = "hybrid", velocityIterations = 8, boundary = { -12, -3, 12, 18 }, restitutionThreshold = 0.5 },
+	settings = { gravityX = 0, gravityY = -9.81, gridSize = 2, maximumCells = 4096, broadphase = "hybrid", velocityIterations = 8, boundary = { -12, -3, 12, 18 }, restitutionThreshold = 0.5 },
 	build = function(app)
 		local T = app.T
 		local floor = app:makeBody(T.Body.Type.Static, 0, 0, 0)
@@ -2039,7 +3071,7 @@ Presets.Joints = {
 	name = "Joints",
 	description = "Distance, revolute motor, prismatic slider and weld joints.",
 	camera = { x = 0, y = 4.8, zoom = 38 },
-	settings = { gravityX = 0, gravityY = -10, gridSize = 2, maximumCells = 4096, broadphase = "hybrid", velocityIterations = 8, positionIterations = 4 },
+	settings = { gravityX = 0, gravityY = -9.81, gridSize = 2, maximumCells = 4096, broadphase = "hybrid", velocityIterations = 8, positionIterations = 4 },
 	build = function(app)
 		local T, W, w = app.T, app.T.World, app.worldID
 		local floor = app:makeBody(T.Body.Type.Static, 0, 0, 0)
@@ -2066,7 +3098,7 @@ Presets.Sensors = {
 	name = "Sensors",
 	description = "Triggers with layer masks detect falling Player and Enemy bodies.",
 	camera = { x = 0, y = 5.5, zoom = 42 },
-	settings = { gravityX = 0, gravityY = -10, gridSize = 2, maximumCells = 4096, broadphase = "hybrid", velocityIterations = 8 },
+	settings = { gravityX = 0, gravityY = -9.81, gridSize = 2, maximumCells = 4096, broadphase = "hybrid", velocityIterations = 8 },
 	build = function(app)
 		local T, W, w = app.T, app.T.World, app.worldID
 		local floor = app:makeBody(T.Body.Type.Static, 0, 0, 0)

@@ -76,7 +76,7 @@
     "shadow": "#000000"
   },
   "typography": {
-    "font": "NotoSansSC-Regular.ttf",
+    "font": "NotoSansSC-SemiBold.ttf",
     "fontScale": 1.0,
     "uiScale": 1.0
   }

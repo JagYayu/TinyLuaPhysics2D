@@ -6,6 +6,31 @@ All notable versions of TinyLuaPhysics2D. The library is a single pure-Lua file 
 
 Maintenance: TinyLuaPhysics was originally created and maintained by JagYayu (v0.3). Since v0.4.0, TinyLuaPhysics2D has been directed and maintained by JagYayu, with AI assisting in implementation, testing, documentation, and benchmarking.
 
+## 0.11.1
+
+### Added
+
+- **Physics Playground tools and physics interaction.** Move, Rotate, Push, Torque and Scale tools (`M` / `E` / `P` / `H` / `X`). Push and Torque apply spring/damper forces/torques while dragging; Scale resizes every collider of the dragged body with mass/inertia recomputation. Inspector force fields (Force X/Y, Torque) and hold-to-apply directional/spin buttons; keyboard arrows and `[` / `]` apply force/torque while simulating.
+- **Layer manager and collision matrix.** World → Layers & collision matrix lets you add custom named layers, toggle symmetric collisions, apply masks to matching objects and reset the matrix; persisted in `layers.json` and `.layerMatrix` sidecars.
+- **Object list filters and trigger picking.** All/Bodies/Colliders/Triggers chips in the left panel; colliders and triggers selectable in the viewport without debug overlays.
+- **Sandboxed script system and editor.** Scripts live under `<save dir>/scripts/` with bundled samples (`kinematic_patrol`, `event_logger`, `custom_draw`). Editor supports create/edit/save/mount/reload/unload/delete, line numbers, selection, undo/redo, clipboard, auto-indent, Tab, navigation and Ctrl+S. Callbacks: `update(dt)` before each world tick, `render()` after tick inside the viewport, `colliderBegin`, `collider`, `colliderEnd`, `triggerBegin`, `trigger`, `triggerEnd`. Scripts receive a read-only `world` facade (including kinematic setters), `draw`, `log`/`print`; TLP2D, os, io, debug, require, load, love are hidden, libraries are private copies, and an instruction budget prevents runaway loops. Save slots store mounted scripts in a `.scripts` sidecar.
+- **Standalone Windows release package.** `dist/TinyLuaPhysics2D-Playground-win64/TinyLuaPhysics2D-Playground.exe` bundles LOVE 11.5 and both engine builds; `dist/TinyLuaPhysics2D-Playground-win64-v0.11.1.zip` is the release ZIP. READMEs now recommend the packaged app first. Built by `python .tools/dev/tools/package_playground.py`.
+
+### Changed
+
+- Default playground font switched to Noto Sans SC SemiBold; preset gravity is now −9.81 (engine default remains 0,0).
+- Top bar responsive segmentation supports five tools; right-panel tabs size to full labels.
+
+### Fixed
+
+- **Save tab could not save on a fresh machine** when `%APPDATA%\LOVE` did not exist. Nested directories are now created with Win32 Unicode `CreateDirectoryW` (or `mkdir -p`), write probes use unique names and always clean up, and friendly error messages replace raw probe path errors.
+- **LuaJIT instruction budget hang** in the script sandbox: script chunks and callbacks now have JIT compilation disabled (`jit.off(chunk, true)`) so count hooks stop infinite loops.
+- Script editor layer-matrix header overlap, UTF-8-safe text fitting, and localized script/editor footer hints.
+
+### Tests
+
+- Engine suite: 4788 tests across 18 runtime/build configurations (27 files); LOVE smoke 45 checks and selftest 1839 checks for both standard and minified builds; standalone fused executable verified with smoke/selftest.
+
 ## 0.11.0
 
 ### Added

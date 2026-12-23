@@ -10,6 +10,8 @@ local Theme = require("theme")
 local I18n = require("i18n")
 local Json = require("json")
 local Icons = require("icons")
+local Layers = require("layers")
+local Scripts = require("scripts")
 
 local SelfTest = {}
 SelfTest.__index = SelfTest
@@ -282,7 +284,7 @@ function SelfTest:run()
 	setFieldViaUI("collider_material", "Steel")
 	check(T.Material.getName(W.getColliderMaterial(w, colID)) == "Steel", "collider material field")
 	setFieldViaUI("collider_layer", "Player")
-	check(W.getColliderLayer(w, colID) == 3, "collider layer field")
+	check(app:getObjectLayer("collider", colID) == "Player" and Layers.masksEqual(W.getColliderLayerMask(w, colID), Layers.maskFor("Player")), "collider layer field")
 	local initialMask = W.getColliderLayerMask(w, colID)
 	check(type(initialMask) == "number", "initial layer mask is integer")
 	clickHit("Hybrid mask table")
@@ -552,7 +554,7 @@ function SelfTest:run()
 
 	-- Save tab, registries and snapshot save/load.
 	local slot = 1
-	local extensions = { ".world", ".material", ".shape", ".layer", ".meta", ".names" }
+	local extensions = { ".world", ".material", ".shape", ".layer", ".layerMatrix", ".meta", ".names", ".scripts" }
 	for _, ext in ipairs(extensions) do love.filesystem.remove(app:slotFile(slot, ext)) end
 	T.Material.register("TestMat", 3.1, 0.2, 0.5, 0.4, T.Material.FrictionCombine.Average, 0.15, 0.05)
 	T.Material.setDefaultMaterial("TestMat")
@@ -600,6 +602,8 @@ function SelfTest:run()
 	check(app.saveFlags.triggers == true, "WorldFlags Triggers toggle on")
 	for _, ext in ipairs(extensions) do love.filesystem.remove(app:slotFile(slot, ext)) end
 	T.Material.setDefaultMaterial("Wood")
+	Layers.removeLayer("TestLayer")
+	Layers.ensureEngine(T)
 	check(not app:hasSlot(slot), "slot files cleaned up")
 
 	-- Viewport picking, drag moving, rotate tool, pan and camera conversion.
@@ -656,7 +660,7 @@ function SelfTest:run()
 	check(app.engineName == otherEngine, "engineName follows the active build")
 	syncWorld()
 	check(app.T.version == versionBefore, "switched engine version matches")
-	check(T.Material.count() == 10 and T.Layer.getCount() == 8, "switched engine registries initialized")
+	check(T.Material.count() == 10 and T.Layer.getCount() == 8, "switched engine registries initialized " .. tostring(T.Material.count()) .. "/" .. tostring(T.Layer.getCount()) .. " [" .. table.concat(Layers.getNames(), ",") .. "]")
 	check(#app.bodyList > 0, "switched engine loads current preset")
 	yieldFrame()
 	check(app:setEngine(originalEngine) == true, "switch back to original engine")
@@ -950,6 +954,7 @@ function SelfTest:run()
 
 		self:runV104()
 		self:runV11()
+		self:runV111()
 
 		-- Localization catalogs, live language switch, CJK wrapping and unchanged hit names.
 		clickHit("tab_inspector")
@@ -1440,26 +1445,52 @@ function SelfTest:runV11()
 	check(app.debug.joints == true, "joints debug toggle turns back on")
 	yieldFrame()
 
-	-- Force and spin buttons on a selected dynamic body.
+	-- Force and spin buttons on a selected dynamic body now apply forces while held.
 	clickHit("tab_inspector")
-	app:select("body", 3)
+	local freeBody = app:makeBody(T.Body.Type.Dynamic, 30, 30, 0)
+	app:attachCollider(freeBody, T.Shape.Type.Circle, 1.0, "Wood")
+	app:refreshLists()
+	app:select("body", freeBody)
 	yieldFrame()
-	check(findHit("body_push_right") ~= nil and findHit("body_push_up") ~= nil and findHit("body_spin") ~= nil, "force controls shown for dynamic body")
-	local vxBefore = W.getBodyVelocity(w, 3)
-	clickHit("body_push_right")
+	check(findHit("body_push_right") ~= nil and findHit("body_push_left") ~= nil and findHit("body_push_up") ~= nil and findHit("body_push_down") ~= nil and findHit("body_spin") ~= nil and findHit("body_spin_cw") ~= nil, "force controls shown for dynamic body")
+	check(findHit("body_force_x") ~= nil and findHit("body_force_y") ~= nil and findHit("body_torque") ~= nil, "force magnitude fields shown")
+	local savedGx, savedGy = W.getGravity(w)
+	app.running = true
+	app:storeActiveSession()
+	W.setGravity(w, 0, 0)
+	local vxBefore = W.getBodyVelocity(w, freeBody)
+	check(app:startForceHold("push", "right"), "push hold starts")
+	check(app.forceHold ~= nil, "force hold state active")
+	app:update(1 / 60)
+	local vxAfter = W.getBodyVelocity(w, freeBody)
+	check(vxAfter > vxBefore + 0.01, "held push right applies a force over time")
+	app:stopForceHold()
+	check(app.forceHold == nil, "force hold stops")
+	W.setBodyVelocity(w, 3, 0, 0)
+	local _, vyBefore = W.getBodyVelocity(w, freeBody)
+	app:startForceHold("push", "up")
+	app:update(1 / 60)
+	local _, vyAfter = W.getBodyVelocity(w, freeBody)
+	check(vyAfter > vyBefore + 0.01, "held push up applies a force over time")
+	app:stopForceHold()
+	W.setBodyAngularVelocity(w, 3, 0)
+	local avBefore = W.getBodyAngularVelocity(w, freeBody)
+	app:startForceHold("torque", "ccw")
+	app:update(1 / 60)
+	local avAfter = W.getBodyAngularVelocity(w, freeBody)
+	check(avAfter > avBefore + 0.01, "held spin applies a torque over time")
+	app:stopForceHold()
+	W.setGravity(w, savedGx, savedGy)
+	app.running = false
+	app:storeActiveSession()
+	app:select("body", freeBody)
 	yieldFrame()
-	local vxAfter = W.getBodyVelocity(w, 3)
-	check(vxAfter > vxBefore + 0.3, "push right button applies an impulse")
-	local _, vyBefore = W.getBodyVelocity(w, 3)
-	clickHit("body_push_up")
-	yieldFrame()
-	local _, vyAfter = W.getBodyVelocity(w, 3)
-	check(vyAfter > vyBefore + 0.3, "push up button applies an impulse")
-	local avBefore = W.getBodyAngularVelocity(w, 3)
-	clickHit("body_spin")
-	yieldFrame()
-	local avAfter = W.getBodyAngularVelocity(w, 3)
-	check(avAfter > avBefore + 0.2, "spin button applies an angular impulse")
+	local pushHit = findHit("body_push_right")
+	local cx, cy = pushHit.x + pushHit.w * 0.5, pushHit.y + pushHit.h * 0.5
+	app:mousepressed(cx, cy, 1)
+	check(app.forceHold ~= nil, "holding mouse on force button starts hold")
+	app:mousereleased(cx, cy, 1)
+	check(app.forceHold == nil, "releasing mouse stops force hold")
 	app:select("body", 1)
 	yieldFrame()
 	check(findHit("body_push_right") == nil, "force controls hidden for static body")
@@ -1489,5 +1520,375 @@ function SelfTest:runV11()
 	return true
 end
 
+
+function SelfTest:runV111()
+	local app = self.app
+	local function check(c, m) self:check(c, m) end
+	local function yieldFrame() coroutine.yield("frame") end
+	local function findHit(name)
+		for i = #app.ui.hits, 1, -1 do
+			if app.ui.hits[i].name == name then return app.ui.hits[i] end
+		end
+		return nil
+	end
+	local function clickHit(name)
+		local hit = findHit(name)
+		check(hit ~= nil, "missing UI hit '" .. tostring(name) .. "'")
+		if not hit then return nil end
+		local cx, cy = hit.x + hit.w * 0.5, hit.y + hit.h * 0.5
+		local consumed = app:mousepressed(cx, cy, 1)
+		check(consumed == true, "UI click not consumed for '" .. tostring(name) .. "'")
+		return hit
+	end
+	local T, W, w = app.T, app.T.World, app.worldID
+	local function syncWorld()
+		T = app.T; W = T.World; w = app.worldID
+	end
+	local function removeTree(rel)
+		local info = love.filesystem.getInfo(rel)
+		if not info then return end
+		if info.type == "directory" then
+			for _, item in ipairs(love.filesystem.getDirectoryItems(rel)) do
+				removeTree(rel .. "/" .. item)
+			end
+			love.filesystem.remove(rel)
+		else
+			love.filesystem.remove(rel)
+		end
+	end
+
+	-- Restore the real save root first, then test a nested missing directory
+	-- with spaces and non-ASCII text (the default-save bug).
+	Savedir.init({ args = {} })
+	app:refreshUIMetrics()
+	app.running = false
+	app:storeActiveSession()
+	yieldFrame()
+	local baseRel = "selftest-v111"
+	local saveDir = love.filesystem.getSaveDirectory()
+	local baseAbs = saveDir .. "/" .. baseRel
+	local nestedAbs = baseAbs .. "/nested 存档/deep dir"
+	removeTree(baseRel)
+	Savedir.init({ defaultRoot = nestedAbs, configPath = baseAbs .. "/config.json", sourceDir = baseAbs .. "/source", args = {} })
+	check(Savedir.isWritable(), "nested default save directory created and writable")
+	check(Savedir.getRoot() == Savedir.normalizePath(nestedAbs), "nested default save root active")
+	local wrote = Savedir.write(Savedir.getRoot(), "probe-test.txt", "ok")
+	check(wrote == true and Savedir.exists(Savedir.getRoot(), "probe-test.txt"), "writes into freshly created save directory")
+	local leftProbe = false
+	for _, item in ipairs(love.filesystem.getDirectoryItems(baseRel .. "/nested 存档/deep dir")) do
+		if item:sub(1, 10) == ".tlp_write" then leftProbe = true end
+	end
+	check(not leftProbe, "write probe files are removed after checking")
+
+	-- Bolder default font and companion font discovery.
+	check(Fonts.defaultFile == "NotoSansSC-SemiBold.ttf", "default playground font is SemiBold")
+	local semibold, regular = false, false
+	for _, entry in ipairs(Fonts.list) do
+		if entry.file == "NotoSansSC-SemiBold.ttf" then semibold = true end
+		if entry.file == "NotoSansSC-Regular.ttf" then regular = true end
+	end
+	check(semibold and regular, "font scanner finds SemiBold and Regular fonts")
+	check(Theme.get("light").typography.font == Fonts.defaultFile, "light theme selects SemiBold font")
+	check(UI.fontFile == Fonts.defaultFile, "UI loaded the theme default font file")
+	check(UI.tokens.fontPx.normal == UI.px(16), "default body font logical size restored to 16")
+
+	-- Physics tools: push spring, torque spring and collider scaling.
+	app:loadPreset("Stack")
+	yieldFrame()
+	syncWorld()
+	app.running = false
+	local savedGx, savedGy = W.getGravity(w)
+	W.setGravity(w, 0, 0)
+	local toolBody = app:makeBody(T.Body.Type.Dynamic, 4, 9, 0)
+	local toolCol = app:attachCollider(toolBody, T.Shape.Type.Circle, 1.0, "Wood")
+	app:refreshLists()
+	app:refreshStats()
+	app:setTool("push")
+	yieldFrame()
+	local sx, sy = Render.worldToScreen(app, 4, 9)
+	app:mousepressed(sx, sy, 1)
+	check(app.drag ~= nil and app.drag.mode == "push", "push tool starts a force drag")
+	app:mousemoved(sx + 90, sy, 0, 0)
+	app.running = true
+	app:storeActiveSession()
+	app:update(1 / 60)
+	local tvx = W.getBodyVelocity(w, toolBody)
+	check(tvx > 0.01, "push tool spring accelerates body toward cursor")
+	app:mousereleased(sx + 90, sy, 1)
+	app.running = false
+	app:storeActiveSession()
+	check(app.drag == nil, "push tool drag ends on mouse release")
+	W.setBodyVelocity(w, toolBody, 0, 0)
+	W.setBodyAngularVelocity(w, toolBody, 0)
+	app:setTool("torque")
+	local tx, ty = Render.worldToScreen(app, 4, 9)
+	app:mousepressed(tx, ty, 1)
+	app:mousemoved(tx + 80, ty - 40, 0, 0)
+	app.running = true
+	app:storeActiveSession()
+	app:update(1 / 60)
+	local tav = W.getBodyAngularVelocity(w, toolBody)
+	check(tav > 0.01, "torque tool spring spins body toward cursor")
+	app:mousereleased(tx + 80, ty - 40, 1)
+	app.running = false
+	app:storeActiveSession()
+	app:setTool("scale")
+	local qx, qy = Render.worldToScreen(app, 4, 9)
+	local radiusBefore = W.getColliderShapeData(w, toolCol)
+	app:mousepressed(qx, qy, 1)
+	check(app.drag ~= nil and app.drag.mode == "scale" and app.drag.scaleData ~= nil, "scale tool captures collider shapes")
+	app:mousemoved(qx + 100, qy, 0, 0)
+	local radiusAfter = W.getColliderShapeData(w, toolCol)
+	check(radiusAfter > radiusBefore + 0.01, "scale tool resizes collider and mass data")
+	app:mousereleased(qx + 100, qy, 1)
+	app:setTool("move")
+	check(app:setForceSetting("pushX", "7") and app.forceSettings.pushX == 7, "force magnitude field updates setting")
+	check(app:setForceSetting("torque", "-2") == false, "negative force magnitude rejected")
+	app:setForceSetting("pushX", "12")
+	W.setGravity(w, savedGx, savedGy)
+	pcall(W.destroyBody, w, toolBody)
+	app:refreshLists()
+	app:refreshStats()
+
+	-- Keyboard shortcuts for the new physics tools.
+	app:keypressed("p"); check(app.tool == "push", "keyboard shortcut p selects push")
+	app:keypressed("h"); check(app.tool == "torque", "keyboard shortcut h selects torque")
+	app:keypressed("x"); check(app.tool == "scale", "keyboard shortcut x selects scale")
+	app:keypressed("m"); check(app.tool == "move", "keyboard shortcut m selects move")
+
+	-- Layers & collision matrix modal and persisted slot layers.
+	app:loadPreset("Stack")
+	yieldFrame()
+	syncWorld()
+	app.running = false
+	app:openLayerEditor()
+	yieldFrame()
+	check(app.layerEditorOpen and findHit("layer_close") ~= nil and findHit("layer_add") ~= nil and findHit("layer_new_name") ~= nil, "layer editor modal shows controls")
+	app:setLayerInput("Ghost")
+	clickHit("layer_add")
+	yieldFrame()
+	syncWorld()
+	check(Layers.contains("Ghost") and T.Layer.contains("Ghost") and T.Layer.getCount() == 9, "custom layer added to config and engine")
+	check(app:addCustomLayer("Ghost") == false, "duplicate custom layer rejected")
+	clickHit("layer_close")
+	yieldFrame()
+	check(not app.layerEditorOpen, "layer editor closes")
+	local defaultCollider = nil
+	for _, cid in ipairs(app.colliderList) do
+		if app:getObjectLayer("collider", cid) == "Default" then defaultCollider = cid; break end
+	end
+	check(defaultCollider ~= nil, "a Default-layer collider exists in Stack")
+	check(Layers.masksEqual(W.getColliderLayerMask(w, defaultCollider), Layers.maskFor("Default")), "collider starts with Default layer mask")
+	check(app:toggleLayerMatrix("Default", "Ghost") == true, "layer matrix cell toggles")
+	check(not Layers.collides("Default", "Ghost") and not Layers.collides("Ghost", "Default"), "layer matrix stays symmetric")
+	local newMask = W.getColliderLayerMask(w, defaultCollider)
+	check(Layers.masksEqual(newMask, Layers.maskFor("Default")) and not Layers.masksEqual(newMask, W.getColliderLayerMask(w, 1)), "matrix change reapplies default masks to matching objects")
+	check(app:setObjectLayer("collider", defaultCollider, "Ghost") == true, "collider assigned to custom layer")
+	check(app:getObjectLayer("collider", defaultCollider) == "Ghost" and Layers.masksEqual(W.getColliderLayerMask(w, defaultCollider), Layers.maskFor("Ghost")), "custom layer mask applied to collider")
+	check(app:saveSlot(1) == true, "slot saves layer configuration")
+	check(Savedir.exists(Savedir.getRoot(), "playground_slot_1.layerMatrix"), "slot writes layer matrix file")
+	app:loadPreset("Pile")
+	yieldFrame()
+	syncWorld()
+	check(app:loadSlot(1) == true, "slot restores layer configuration")
+	yieldFrame()
+	syncWorld()
+	check(Layers.contains("Ghost") and not Layers.collides("Default", "Ghost"), "loaded layer matrix preserved")
+	check(app:getObjectLayer("collider", defaultCollider) == "Ghost" and Layers.masksEqual(W.getColliderLayerMask(w, defaultCollider), Layers.maskFor("Ghost")), "loaded object layer assignment preserved")
+	app:resetLayerMatrix()
+	check(Layers.collides("Default", "Ghost"), "layer matrix reset restores collisions")
+	check(Layers.removeLayer("Ghost") == true, "trailing custom layer removed")
+	Layers.ensureEngine(T)
+	app:deleteSlot(1)
+	app:clearObjectLayers()
+
+	-- Script storage, sandbox, callbacks, budget and editor.
+	local scriptSource = table.concat({
+		"calls = { update = 0, render = 0, colliderBegin = 0, collider = 0, colliderEnd = 0, triggerBegin = 0, trigger = 0, triggerEnd = 0 }",
+		"function update(dt) calls.update = calls.update + 1; local ids = world.getBodyIDs(); if ids[1] then world.getBodyPosition(ids[1]); world.getBodyMass(ids[1]) end end",
+		"function render() calls.render = calls.render + 1; draw.circle(0, 0, 0.2, '#2563eb', true); draw.text('selftest', 0, 0, 0.4, '#000000') end",
+		"function colliderBegin(e) calls.colliderBegin = calls.colliderBegin + 1 end",
+		"function collider() calls.collider = calls.collider + 1 end",
+		"function colliderEnd(e) calls.colliderEnd = calls.colliderEnd + 1 end",
+		"function triggerBegin(e) calls.triggerBegin = calls.triggerBegin + 1 end",
+		"function trigger() calls.trigger = calls.trigger + 1 end",
+		"function triggerEnd(e) calls.triggerEnd = calls.triggerEnd + 1 end",
+	}, "\n")
+	local savedOk = Scripts.save("selftest_script", scriptSource)
+	check(savedOk == true and Scripts.exists("selftest_script") and Scripts.isBundled("selftest_script") == false, "script saved under active save root")
+	check(Scripts.isBundled("custom_draw") and Scripts.isBundled("kinematic_patrol"), "bundled sample scripts visible")
+	app:refreshScriptList()
+	app:loadPreset("Stack")
+	yieldFrame()
+	syncWorld()
+	app.running = false
+	check(app:mountScript("selftest_script") == true and app:scriptMounted("selftest_script"), "custom script mounts")
+	local rt = app.session.scriptRuntimes["selftest_script"]
+	check(rt ~= nil and rt.env.calls ~= nil, "script runtime and environment created")
+	check(rt.env.os == nil and rt.env.io == nil and rt.env.require == nil and rt.env.load == nil and rt.env.TLP2D == nil and rt.env.love == nil and rt.env.debug == nil, "script environment hides engine module and host capabilities")
+	check(rt.env._G == rt.env and rt.env.math ~= math, "script environment has private globals and library copies")
+	local runtime = app.session.scriptRuntimes["selftest_script"]
+	local callsBefore = runtime.env.calls.update
+	app.running = true
+	app:storeActiveSession()
+	app:update(1 / 60)
+	check(runtime.env.calls.update == callsBefore + 1, "update callback runs before world tick")
+	app.running = false
+	app:storeActiveSession()
+	local renderOk = pcall(function()
+		love.graphics.push("all")
+		app:dispatchScriptRender(app.session)
+		love.graphics.pop()
+	end)
+	check(renderOk and runtime.env.calls.render >= 1, "render callback draws through safe draw API")
+	local cb = runtime.env.calls
+	local bBegin, bStay, bEnd = cb.colliderBegin, cb.collider, cb.colliderEnd
+	local tBegin, tStay, tEnd = cb.triggerBegin, cb.trigger, cb.triggerEnd
+	app:dispatchScriptEvent(w, "colliderBegin", { worldID = w, bodyID1 = 1, colliderID1 = 1, bodyID2 = 2, colliderID2 = 2 })
+	app:dispatchScriptEvent(w, "collider", nil)
+	app:dispatchScriptEvent(w, "colliderEnd", { worldID = w, bodyID1 = 1, colliderID1 = 1, bodyID2 = 2, colliderID2 = 2 })
+	app:dispatchScriptEvent(w, "triggerBegin", { worldID = w, triggerID = 1, triggerBodyID = 1, colliderID = 1, otherBodyID = 2 })
+	app:dispatchScriptEvent(w, "trigger", nil)
+	app:dispatchScriptEvent(w, "triggerEnd", { worldID = w, triggerID = 1, triggerBodyID = 1, colliderID = 1, otherBodyID = 2 })
+	check(cb.colliderBegin == bBegin + 1 and cb.collider == bStay + 1 and cb.colliderEnd == bEnd + 1, "collider callbacks routed to script")
+	check(cb.triggerBegin == tBegin + 1 and cb.trigger == tStay + 1 and cb.triggerEnd == tEnd + 1, "trigger callbacks routed to script")
+	-- Real collision event wiring with the Bounce preset.
+	app:loadPreset("Bounce")
+	yieldFrame()
+	syncWorld()
+	app.running = false
+	app:mountScript("selftest_script")
+	local bounceRt = app.session.scriptRuntimes["selftest_script"]
+	for _ = 1, 120 do W.step(w, 1 / 60) end
+	check(bounceRt.env.calls.colliderBegin + bounceRt.env.calls.collider > 0, "world contact events reach mounted script")
+	-- Sandbox protection and failure isolation.
+	check(Scripts.save("selftest_mutate", "function update() math.floor = nil; TLP2D = {} end") == true, "mutation test script saved")
+	app:mountScript("selftest_mutate")
+	local mutRt = app.session.scriptRuntimes["selftest_mutate"]
+	app:dispatchScriptUpdate(app.session, 1 / 60)
+	check(type(math.floor) == "function" and type(T.version) == "string" and T.World ~= nil, "script cannot modify host libraries or engine module")
+	check(Scripts.save("selftest_error", "function update() error('boom') end") == true, "error test script saved")
+	app:mountScript("selftest_error")
+	local errRt = app.session.scriptRuntimes["selftest_error"]
+	app:dispatchScriptUpdate(app.session, 1 / 60)
+	check(errRt.disabled == true and errRt.lastError ~= nil and tostring(errRt.lastError):find("boom", 1, true) ~= nil, "callback error disables script and records error")
+	local errCalls = errRt.calls
+	app:dispatchScriptUpdate(app.session, 1 / 60)
+	check(errRt.calls == errCalls, "disabled script is not called again")
+	check(Scripts.save("selftest_budget", "function update() while true do end end") == true, "budget test script saved")
+	app:mountScript("selftest_budget")
+	local budgetRt = app.session.scriptRuntimes["selftest_budget"]
+	app:dispatchScriptUpdate(app.session, 1 / 60)
+	check(budgetRt.disabled == true and budgetRt.lastError ~= nil and tostring(budgetRt.lastError):find("budget", 1, true) ~= nil, "instruction budget stops infinite loops")
+	-- Editor: input, selection, undo/redo, save, mount, reload, delete.
+	app:loadPreset("Stack")
+	yieldFrame()
+	syncWorld()
+	app:openScriptEditor()
+	yieldFrame()
+	check(app.scriptEditorOpen and findHit("script_close") ~= nil and findHit("script_save") ~= nil and findHit("script_mount") ~= nil and findHit("script_new") ~= nil, "script editor shows toolbar and file list")
+	app:scriptEditorLoad("selftest_edit", "local a = 1")
+	app.scriptEditorOpen = true
+	yieldFrame()
+	local ed = app.scriptEditor
+	ed.cursorRow, ed.cursorCol = 1, #ed.lines[1] + 1
+	app:scriptInsertText("\nlocal b = 2")
+	check(#ed.lines == 2 and ed.lines[2] == "local b = 2" and ed.cursorRow == 2, "editor text insertion creates lines")
+	app:scriptUndo()
+	check(#ed.lines == 1, "editor undo restores previous lines")
+	app:scriptRedo()
+	check(#ed.lines == 2 and ed.lines[2] == "local b = 2", "editor redo restores edited lines")
+	app:scriptEditorKey("left")
+	app:scriptEditorKey("home")
+	check(ed.cursorCol == 1, "cursor movement to line start")
+	app:scriptBackspace()
+	check(#ed.lines == 1, "backspace at line start joins lines")
+	app:scriptEditorKey("return")
+	check(#ed.lines == 2, "return inserts a new line")
+	check(app:saveScript() == true and Scripts.exists("selftest_edit"), "editor saves script to disk")
+	check(app:saveAndMountScript() == true and app:scriptMounted("selftest_edit"), "editor save and mount")
+	app:closeScriptEditor()
+	yieldFrame()
+	check(not app.scriptEditorOpen, "script editor closes")
+	app:openScriptEditor("selftest_edit")
+	yieldFrame()
+	check(app.scriptEditorOpen and app.scriptEditor.name == "selftest_edit", "existing script reopens")
+	clickHit("script_delete")
+	yieldFrame()
+	check(not Scripts.exists("selftest_edit") and not app:scriptMounted("selftest_edit"), "editor deletes script and unmounts it")
+	clickHit("script_close")
+	yieldFrame()
+	check(not app.scriptEditorOpen, "script editor closes after delete")
+	check(app:mountScript("selftest_script") == true and app:scriptMounted("selftest_script"), "remount sample script for unload test")
+	app:openScriptEditor("selftest_script")
+	yieldFrame()
+	check(findHit("script_unmount") ~= nil, "editor contains unload button")
+	clickHit("script_unmount")
+	yieldFrame()
+	check(not app:scriptMounted("selftest_script"), "unload button unmounts script")
+	app:closeScriptEditor()
+	yieldFrame()
+	-- Slot persistence of mounted script names.
+	app:loadPreset("Stack")
+	yieldFrame()
+	syncWorld()
+	app.running = false
+	app:mountScript("custom_draw")
+	check(app:scriptMounted("custom_draw"), "sample drawing script mounts")
+	app:saveSlot(2)
+	check(Savedir.exists(Savedir.getRoot(), "playground_slot_2.scripts"), "slot writes mounted script list")
+	app:loadPreset("Pile")
+	yieldFrame()
+	syncWorld()
+	app:loadSlot(2)
+	yieldFrame()
+	syncWorld()
+	check(app:scriptMounted("custom_draw"), "slot restores mounted script")
+	app:unmountScript("custom_draw")
+	app:deleteSlot(2)
+	-- Object list filters and trigger rows.
+	app:loadPreset("Sensors")
+	yieldFrame()
+	syncWorld()
+	app.running = false
+	app:setObjectFilter("trigger")
+	app.leftScroll = 0
+	yieldFrame()
+	check(findHit("object_trigger_1") ~= nil and findHit("object_collider_1") == nil, "trigger filter shows trigger objects")
+	app:setObjectFilter("collider")
+	yieldFrame()
+	check(findHit("object_collider_1") ~= nil and findHit("object_trigger_1") == nil, "collider filter shows collider objects")
+	app:setObjectFilter("body")
+	yieldFrame()
+	check(findHit("object_body_1") ~= nil and findHit("object_collider_1") == nil, "body filter shows only bodies")
+	app:setObjectFilter("all")
+	yieldFrame()
+	check(findHit("object_body_1") ~= nil and findHit("object_collider_1") ~= nil and findHit("object_trigger_1") ~= nil, "all filter shows all object kinds")
+
+	-- Cleanup temporary scripts, layers and save files.
+	for _, name in ipairs({ "selftest_script", "selftest_mutate", "selftest_error", "selftest_budget" }) do
+		app:unmountScript(name, true)
+		Scripts.remove(name)
+	end
+	app:loadPreset("Stack")
+	yieldFrame()
+	syncWorld()
+	app.running = false
+	app:setObjectFilter("all")
+	app:setTool("move")
+	Layers.resetMatrix()
+	Layers.ensureEngine(T)
+	app:clearObjectLayers()
+	Savedir.init({ args = {} })
+	app:refreshUIMetrics()
+	app:selectTheme("light")
+	app:resetThemeDraft()
+	app:loadPreset("Stack")
+	yieldFrame()
+	syncWorld()
+	app.running = false
+	removeTree(baseRel)
+	return true
+end
 
 return SelfTest

@@ -6,7 +6,7 @@
 
 **A lightweight, zero-dependency 2D rigid-body physics engine written in pure Lua.**
 
-[![Version](https://img.shields.io/badge/version-0.11.0-2563eb.svg)](docs/CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.11.1-2563eb.svg)](docs/CHANGELOG.md)
 [![Lua](https://img.shields.io/badge/Lua-5.1%20%7C%205.2%20%7C%205.3%20%7C%205.4%20%7C%205.5%20%7C%20LuaJIT%20%7C%20Luau-2d79c7.svg)](#compatibility-and-verification)
 [![License](https://img.shields.io/badge/license-WTFPL-16a34a.svg)](LICENSE)
 [![Tests](https://img.shields.io/badge/tests-4788%20passing-22c55e.svg)](#compatibility-and-verification)
@@ -17,7 +17,17 @@
 
 ---
 
-TinyLuaPhysics2D ships as a single pure-Lua file and is designed for games and simulations that need a compact, embeddable physics core — including the sandboxed Lua environment of Crypt of the NecroDancer (WOS) mods — and runs on LuaJIT, Lua 5.1–5.5 and Luau. Current version: **0.11.0**, released under the [WTFPL](LICENSE).
+TinyLuaPhysics2D ships as a single pure-Lua file and is designed for games and simulations that need a compact, embeddable physics core — including the sandboxed Lua environment of Crypt of the NecroDancer (WOS) mods — and runs on LuaJIT, Lua 5.1–5.5 and Luau. Current version: **0.11.1**, released under the [WTFPL](LICENSE).
+
+## Try the Playground first
+
+The fastest way to explore the engine is the **standalone Windows desktop app**, which bundles the LOVE 11.5 runtime. No separate LOVE installation is required:
+
+- [`dist/TinyLuaPhysics2D-Playground-win64/TinyLuaPhysics2D-Playground.exe`](dist/TinyLuaPhysics2D-Playground-win64/TinyLuaPhysics2D-Playground.exe) — run the executable in this folder directly.
+- [`dist/TinyLuaPhysics2D-Playground-win64-v0.11.1.zip`](dist/TinyLuaPhysics2D-Playground-win64-v0.11.1.zip) — the same standalone folder as a downloadable ZIP.
+- On macOS/Linux, run `love love-playground` from the repository with LOVE 11.5.
+
+The Playground includes presets for stacks, joints, sensors and CCD; Move / Rotate / Push / Torque / Scale tools; hold-to-apply forces; a custom layer and collision matrix editor; a sandboxed script editor with `scripts/` and the callbacks `update`, `render`, `colliderBegin`, `collider`, `colliderEnd`, `triggerBegin`, `trigger`, `triggerEnd`; English/Simplified Chinese localization; themes with custom fonts and UI scaling; and a configurable save directory (`--save-dir`, redirect, reset and slot deletion). See [love-playground/README.md](love-playground/README.md) for controls and details. For embedding the library into your own game or mod, use the Lua engine quick start below.
 
 ## Features
 
@@ -42,7 +52,7 @@ TinyLuaPhysics2D ships as a single pure-Lua file and is designed for games and s
 - **Two APIs** — functional `TLP2D.World` calls and OO wrappers `WorldObject`, `BodyObject`, `ColliderObject`, `TriggerObject`, `JointObject` with safe finalizers where supported.
 - **Sandbox-safe** — automatic environment detection, zero global writes and only sandbox-whitelisted global reads on Lua 5.1–5.5, LuaJIT 2.0/2.1, Luau and the default WOS mod sandbox.
 - **Performance-oriented** — cached transforms, masses and combined contact data, numeric contact caches, warm starting, sleep-aware broadphase queries, lazily allocated CCD state, defensive getters and full LuaLS type annotations.
-- **Physics Playground** — bundled LOVE 11.5 desktop editor with a Joints preset, joint overlay, push/spin force controls, larger default typography, light/dark JSON themes, theme font/font-scale/UI-scale typography plus a global interface scale, font discovery from `fonts/`, an in-app theme designer and export, bundled English/Simplified Chinese localization, vector icons, multi-world sessions with simultaneous stepping, object naming/search, debug material labels, a configurable save directory (`--save-dir`, in-app redirect, reset, per-slot and bulk deletion) and a high-resolution physics timer. See [love-playground/README.md](love-playground/README.md).
+- **Physics Playground** — standalone Windows app (bundled LOVE 11.5, also runnable from source with LOVE 11.5) with a Joints preset, joint overlay, five editing tools (Move, Rotate, Push, Torque, Scale), hold-to-apply forces and torque with keyboard control, a layer manager and editable collision matrix, a sandboxed script runtime and editor (`scripts/`, eight callbacks per world), larger SemiBold typography, light/dark JSON themes with font selection/font scale/theme UI scale plus an independent global UI scale, font discovery from `fonts/`, an in-app theme designer and export, bundled English/Simplified Chinese localization, vector icons, multi-world sessions with simultaneous stepping, object naming/search, collider/trigger lists with type filters, debug material labels, a configurable save directory (`--save-dir`, in-app redirect, reset, per-slot/bulk deletion) and a high-resolution physics timer. See [love-playground/README.md](love-playground/README.md).
 
 ## Files
 
@@ -50,7 +60,9 @@ TinyLuaPhysics2D ships as a single pure-Lua file and is designed for games and s
 | --- | --- |
 | [`dist/TinyLuaPhysics2D.lua`](dist/TinyLuaPhysics2D.lua) | Standard single-file library (UTF-8, LF, no BOM). Load with `dofile("dist/TinyLuaPhysics2D.lua")`, or add `dist/?.lua` to `package.path` and use `require("TinyLuaPhysics2D")`. Works as a drop-in `TinyLuaPhysics2D.lua` in NecroDancer/WOS mods. |
 | [`dist/TinyLuaPhysics2DMinified.lua`](dist/TinyLuaPhysics2DMinified.lua) | Minified build generated by the build step with the VS Code Lua Minify extension (`luamin`). |
-| [`docs/API.md`](docs/API.md) | Complete API reference for 0.11.0. |
+| [`dist/TinyLuaPhysics2D-Playground-win64/`](dist/TinyLuaPhysics2D-Playground-win64) | Standalone Windows playground with fused LOVE 11.5 executable, engine builds, fonts, themes, locales and README. |
+| [`dist/TinyLuaPhysics2D-Playground-win64-v0.11.1.zip`](dist/TinyLuaPhysics2D-Playground-win64-v0.11.1.zip) | Release ZIP of the standalone Windows playground. |
+| [`docs/API.md`](docs/API.md) | Complete API reference for 0.11.1. |
 | [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) | Full benchmark tables across eight runtimes. |
 | [`docs/Banner.png`](docs/Banner.png) | Project banner used in this README (redrawn together with [`docs/Icon.png`](docs/Icon.png); the original artwork is kept as [`docs/Icon-legacy.png`](docs/Icon-legacy.png)). |
 
