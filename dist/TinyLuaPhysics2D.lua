@@ -1,4 +1,4 @@
--- TinyLuaPhysics2D v0.10.4
+-- TinyLuaPhysics2D v0.11.0
 -- A tiny 2D physics engine written in pure Lua, licensed under WTFPL.
 -- Original v0.3 by JagYayu; hardening and completion of unfinished modules.
 --
@@ -19,7 +19,7 @@ local physicsInternal = {}
 
 --- Semantic version of the library.
 ---@type string
-TLP2D.version = "0.10.4"
+TLP2D.version = "0.11.0"
 
 --#region Public type definitions
 
@@ -4435,6 +4435,10 @@ do
 			positionCorrectionMagnitude = 0,
 			colliderIDs = {},
 			triggerIDs = {},
+			jointIDs = {},
+			forceX = 0,
+			forceY = 0,
+			torque = 0,
 			broadphaseActive = false,
 			spatialHashDirty = false,
 		}
@@ -4792,6 +4796,27 @@ do
 		end
 	end
 
+	local function bodyApplyForces(bodyData, bodyCache, deltaTime)
+		if bodyData[BODY_DATA_TYPE] ~= TLP2D_Body_Type_Dynamic then
+			return
+		end
+		local forceX, forceY, torque = bodyCache.forceX, bodyCache.forceY, bodyCache.torque
+		if forceX ~= 0 or forceY ~= 0 or torque ~= 0 then
+			local _, invMass = bodyGetMass(bodyData, bodyCache)
+			local _, invAngularMass = bodyGetAngularMass(bodyData, bodyCache)
+			if invMass ~= 0 then
+				bodyData[BODY_DATA_LINEAR_VELOCITY_X] = bodyData[BODY_DATA_LINEAR_VELOCITY_X]
+					+ forceX * invMass * deltaTime
+				bodyData[BODY_DATA_LINEAR_VELOCITY_Y] = bodyData[BODY_DATA_LINEAR_VELOCITY_Y]
+					+ forceY * invMass * deltaTime
+			end
+			if invAngularMass ~= 0 and torque ~= 0 then
+				bodyData[BODY_DATA_ANGULAR_VELOCITY] = bodyData[BODY_DATA_ANGULAR_VELOCITY]
+					+ torque * invAngularMass * deltaTime
+			end
+		end
+	end
+
 	local function contactMaterial(colliderData)
 		local material = materials[colliderData[COLLIDER_DATA_MATERIAL]]
 		if not material then
@@ -5111,6 +5136,9 @@ do
 					end
 				end
 			end
+			if physicsInternal.jointsSolveVelocity then
+				physicsInternal.jointsSolveVelocity(worldData)
+			end
 			for b = 1, #bodyIDs do
 				local bodyID = bodyIDs[b]
 				local cache = bodyCaches[bodyID]
@@ -5234,6 +5262,9 @@ do
 					end
 				end
 			end
+			if physicsInternal.jointsSolvePosition then
+				physicsInternal.jointsSolvePosition(worldData)
+			end
 		end
 	end
 
@@ -5251,10 +5282,1514 @@ do
 	physicsInternal.bodyGetMass = bodyGetMass
 	physicsInternal.bodyGetAngularMass = bodyGetAngularMass
 	physicsInternal.bodyUpdate = bodyUpdate
+	physicsInternal.bodyApplyForces = bodyApplyForces
 	physicsInternal.prepareContacts = prepareContacts
 	physicsInternal.warmStartContacts = warmStartContacts
 	physicsInternal.solveVelocityIterations = solveVelocityIterations
 	physicsInternal.solvePositionIterations = solvePositionIterations
+end
+
+--#endregion
+--#region Joints and constraints
+
+--- Joint module: constraint type enum and solver data. Joints connect two
+--- bodies, or one body to a fixed world anchor (bodyID 0).
+---@class TLP2D.Joint
+TLP2D.Joint = {}
+
+--- Joint type identifiers accepted by World.createJoint.
+---@enum TLP2D.JointType
+TLP2D.Joint.Type = {
+	Distance = 1,
+	Revolute = 2,
+	Weld = 3,
+	Prismatic = 4,
+}
+
+local jointInternal = {}
+
+do
+	local JOINT_TYPE_DISTANCE = TLP2D.Joint.Type.Distance
+	local JOINT_TYPE_REVOLUTE = TLP2D.Joint.Type.Revolute
+	local JOINT_TYPE_WELD = TLP2D.Joint.Type.Weld
+	local JOINT_TYPE_PRISMATIC = TLP2D.Joint.Type.Prismatic
+
+	local function clamp(value, low, high)
+		if value < low then
+			return low
+		end
+		if value > high then
+			return high
+		end
+		return value
+	end
+
+	local function resetJointImpulses(joint)
+		joint.anchorX = 0
+		joint.anchorY = 0
+		joint.perpImpulse = 0
+		joint.angleImpulse = 0
+		joint.motorImpulse = 0
+		joint.limitImpulse = 0
+		joint.distanceImpulse = 0
+	end
+
+	local function jointWorldAnchor(bodyData, bodyID, localX, localY)
+		if bodyID == 0 then
+			return localX, localY
+		end
+		local rotation = bodyData[BODY_DATA_ROTATION]
+		local c, s = math_cos(rotation), math_sin(rotation)
+		return bodyData[BODY_DATA_POSITION_X] + localX * c - localY * s,
+			bodyData[BODY_DATA_POSITION_Y] + localX * s + localY * c
+	end
+
+	local function jointInvMasses(worldData, bodyID1, bodyID2)
+		local invMass1, invAngularMass1, invMass2, invAngularMass2 = 0, 0, 0, 0
+		local bodyData1, bodyData2
+		if bodyID1 ~= 0 then
+			bodyData1 = worldData.bodiesData[bodyID1]
+			local cache1 = worldData.bodyCaches[bodyID1]
+			if bodyData1 and cache1 and bodyData1[BODY_DATA_TYPE] == TLP2D_Body_Type_Dynamic then
+				local _, m = physicsInternal.bodyGetMass(bodyData1, cache1)
+				local _, am = physicsInternal.bodyGetAngularMass(bodyData1, cache1)
+				invMass1, invAngularMass1 = m, am
+			end
+		end
+		if bodyID2 ~= 0 then
+			bodyData2 = worldData.bodiesData[bodyID2]
+			local cache2 = worldData.bodyCaches[bodyID2]
+			if bodyData2 and cache2 and bodyData2[BODY_DATA_TYPE] == TLP2D_Body_Type_Dynamic then
+				local _, m = physicsInternal.bodyGetMass(bodyData2, cache2)
+				local _, am = physicsInternal.bodyGetAngularMass(bodyData2, cache2)
+				invMass2, invAngularMass2 = m, am
+			end
+		end
+		return invMass1, invAngularMass1, invMass2, invAngularMass2, bodyData1, bodyData2
+	end
+
+	local function jointApplyLinear(
+		body1,
+		body2,
+		invMass1,
+		invMass2,
+		invAngular1,
+		invAngular2,
+		r1x,
+		r1y,
+		r2x,
+		r2y,
+		px,
+		py
+	)
+		if body1 and (invMass1 ~= 0 or invAngular1 ~= 0) then
+			body1[BODY_DATA_LINEAR_VELOCITY_X] = body1[BODY_DATA_LINEAR_VELOCITY_X] - px * invMass1
+			body1[BODY_DATA_LINEAR_VELOCITY_Y] = body1[BODY_DATA_LINEAR_VELOCITY_Y] - py * invMass1
+			if invAngular1 ~= 0 then
+				body1[BODY_DATA_ANGULAR_VELOCITY] = body1[BODY_DATA_ANGULAR_VELOCITY]
+					- invAngular1 * (r1x * py - r1y * px)
+			end
+		end
+		if body2 and (invMass2 ~= 0 or invAngular2 ~= 0) then
+			body2[BODY_DATA_LINEAR_VELOCITY_X] = body2[BODY_DATA_LINEAR_VELOCITY_X] + px * invMass2
+			body2[BODY_DATA_LINEAR_VELOCITY_Y] = body2[BODY_DATA_LINEAR_VELOCITY_Y] + py * invMass2
+			if invAngular2 ~= 0 then
+				body2[BODY_DATA_ANGULAR_VELOCITY] = body2[BODY_DATA_ANGULAR_VELOCITY]
+					+ invAngular2 * (r2x * py - r2y * px)
+			end
+		end
+	end
+
+	local function jointApplyAngular(body1, body2, invAngular1, invAngular2, torque)
+		if body1 and invAngular1 ~= 0 then
+			body1[BODY_DATA_ANGULAR_VELOCITY] = body1[BODY_DATA_ANGULAR_VELOCITY] - torque * invAngular1
+		end
+		if body2 and invAngular2 ~= 0 then
+			body2[BODY_DATA_ANGULAR_VELOCITY] = body2[BODY_DATA_ANGULAR_VELOCITY] + torque * invAngular2
+		end
+	end
+
+	local function jointPrepare(worldData)
+		local stepIndex = worldData.stepIndex
+		local jointsData = worldData.jointsData
+		local jointIDs = worldData.jointIDs
+		local bodyCaches = worldData.bodyCaches
+		for j = 1, #jointIDs do
+			local joint = jointsData[jointIDs[j]]
+			if joint then
+				local bodyID1, bodyID2 = joint.bodyID1, joint.bodyID2
+				local invMass1, invAngular1, invMass2, invAngular2, bodyData1, bodyData2 =
+					jointInvMasses(worldData, bodyID1, bodyID2)
+				joint.data1, joint.data2 = bodyData1, bodyData2
+				joint.invMass1, joint.invAngular1 = invMass1, invAngular1
+				joint.invMass2, joint.invAngular2 = invMass2, invAngular2
+				local dynamic1 = bodyData1 ~= nil and bodyData1[BODY_DATA_TYPE] == TLP2D_Body_Type_Dynamic
+				local dynamic2 = bodyData2 ~= nil and bodyData2[BODY_DATA_TYPE] == TLP2D_Body_Type_Dynamic
+				local awake1 = dynamic1 and bodyCaches[bodyID1].awake == true
+				local awake2 = dynamic2 and bodyCaches[bodyID2].awake == true
+				local solve = (dynamic1 and awake1) or (dynamic2 and awake2)
+				joint.solve = solve == true
+				if not joint.solve then
+					joint.lastSolvedStep = -1
+				end
+				if joint.solve then
+					if joint.lastSolvedStep ~= stepIndex - 1 then
+						resetJointImpulses(joint)
+					end
+					local anchor1X, anchor1Y =
+						jointWorldAnchor(bodyData1, bodyID1, joint.localAnchor1X, joint.localAnchor1Y)
+					local anchor2X, anchor2Y =
+						jointWorldAnchor(bodyData2, bodyID2, joint.localAnchor2X, joint.localAnchor2Y)
+					local r1x, r1y, r2x, r2y = 0, 0, 0, 0
+					if bodyData1 then
+						r1x = anchor1X - bodyData1[BODY_DATA_POSITION_X]
+						r1y = anchor1Y - bodyData1[BODY_DATA_POSITION_Y]
+					end
+					if bodyData2 then
+						r2x = anchor2X - bodyData2[BODY_DATA_POSITION_X]
+						r2y = anchor2Y - bodyData2[BODY_DATA_POSITION_Y]
+					end
+					joint.anchor1X, joint.anchor1Y = anchor1X, anchor1Y
+					joint.anchor2X, joint.anchor2Y = anchor2X, anchor2Y
+					joint.r1x, joint.r1y, joint.r2x, joint.r2y = r1x, r1y, r2x, r2y
+					local angularMass = invAngular1 + invAngular2
+					joint.angularMass = angularMass > 1e-18 and 1 / angularMass or 0
+					local jointType = joint.type
+					if jointType == JOINT_TYPE_REVOLUTE or jointType == JOINT_TYPE_WELD then
+						local k11 = invMass1 + invMass2 + invAngular1 * r1y * r1y + invAngular2 * r2y * r2y
+						local k12 = -invAngular1 * r1x * r1y - invAngular2 * r2x * r2y
+						local k22 = invMass1 + invMass2 + invAngular1 * r1x * r1x + invAngular2 * r2x * r2x
+						local det = k11 * k22 - k12 * k12
+						joint.anchorK11, joint.anchorK12, joint.anchorK22 = k11, k12, k22
+						joint.anchorInvDet = det > 1e-18 and 1 / det or 0
+						if jointType == JOINT_TYPE_REVOLUTE then
+							local rot1 = bodyData1 and bodyData1[BODY_DATA_ROTATION] or 0
+							local rot2 = bodyData2 and bodyData2[BODY_DATA_ROTATION] or 0
+							joint.angle = rot2 - rot1 - joint.referenceAngle
+							if joint.limitEnabled then
+								if joint.lowerAngle == joint.upperAngle then
+									joint.limitMode = 1
+								elseif joint.angle <= joint.lowerAngle then
+									joint.limitMode = 2
+								elseif joint.angle >= joint.upperAngle then
+									joint.limitMode = 3
+								else
+									joint.limitMode = 0
+								end
+							else
+								joint.limitMode = 0
+							end
+						end
+					elseif jointType == JOINT_TYPE_DISTANCE then
+						local dx, dy = anchor2X - anchor1X, anchor2Y - anchor1Y
+						local length = math_sqrt(dx * dx + dy * dy)
+						local nx, ny = joint.distanceAxisX, joint.distanceAxisY
+						if length > 1e-9 then
+							nx, ny = dx / length, dy / length
+						else
+							nx, ny = 1, 0
+						end
+						joint.distanceAxisX, joint.distanceAxisY = nx, ny
+						joint.length = length
+						local c1 = r1x * ny - r1y * nx
+						local c2 = r2x * ny - r2y * nx
+						local k = invMass1 + invMass2 + invAngular1 * c1 * c1 + invAngular2 * c2 * c2
+						joint.distanceMass = k > 1e-18 and 1 / k or 0
+						if joint.minLength == joint.maxLength then
+							joint.distanceMode = 1
+						elseif length >= joint.maxLength - 1e-4 then
+							joint.distanceMode = 2
+						elseif length <= joint.minLength + 1e-4 then
+							joint.distanceMode = 3
+						else
+							joint.distanceMode = 0
+						end
+						joint.limitImpulse, joint.motorImpulse, joint.angleImpulse = 0, 0, 0
+						joint.perpImpulse = 0
+					elseif jointType == JOINT_TYPE_PRISMATIC then
+						local axisX, axisY = joint.localAxisX, joint.localAxisY
+						if bodyData1 then
+							local rotation = bodyData1[BODY_DATA_ROTATION]
+							local c, s = math_cos(rotation), math_sin(rotation)
+							axisX, axisY = axisX * c - axisY * s, axisX * s + axisY * c
+						end
+						joint.axisX, joint.axisY = axisX, axisY
+						local perpX, perpY = -axisY, axisX
+						local s1 = r1x * perpY - r1y * perpX
+						local s2 = r2x * perpY - r2y * perpX
+						local kPerp = invMass1 + invMass2 + invAngular1 * s1 * s1 + invAngular2 * s2 * s2
+						joint.perpMass = kPerp > 1e-18 and 1 / kPerp or 0
+						local a1 = r1x * axisY - r1y * axisX
+						local a2 = r2x * axisY - r2y * axisX
+						local kAxis = invMass1 + invMass2 + invAngular1 * a1 * a1 + invAngular2 * a2 * a2
+						joint.axisMass = kAxis > 1e-18 and 1 / kAxis or 0
+						joint.translation = (anchor2X - anchor1X) * axisX
+							+ (anchor2Y - anchor1Y) * axisY
+							- joint.referenceTranslation
+						if joint.limitEnabled then
+							if joint.lowerTranslation == joint.upperTranslation then
+								joint.limitMode = 1
+							elseif joint.translation <= joint.lowerTranslation then
+								joint.limitMode = 2
+							elseif joint.translation >= joint.upperTranslation then
+								joint.limitMode = 3
+							else
+								joint.limitMode = 0
+							end
+						else
+							joint.limitMode = 0
+						end
+					end
+					joint.lastSolvedStep = stepIndex
+				end
+			end
+		end
+	end
+
+	local function jointWarmStart(worldData)
+		local jointsData = worldData.jointsData
+		local jointIDs = worldData.jointIDs
+		for j = 1, #jointIDs do
+			local joint = jointsData[jointIDs[j]]
+			if joint and joint.solve then
+				local body1, body2 = joint.data1, joint.data2
+				local invMass1, invMass2 = joint.invMass1, joint.invMass2
+				local invAngular1, invAngular2 = joint.invAngular1, joint.invAngular2
+				local r1x, r1y, r2x, r2y = joint.r1x, joint.r1y, joint.r2x, joint.r2y
+				local jointType = joint.type
+				if jointType == JOINT_TYPE_REVOLUTE or jointType == JOINT_TYPE_WELD then
+					local ax, ay = joint.anchorX, joint.anchorY
+					if ax ~= 0 or ay ~= 0 then
+						jointApplyLinear(
+							body1,
+							body2,
+							invMass1,
+							invMass2,
+							invAngular1,
+							invAngular2,
+							r1x,
+							r1y,
+							r2x,
+							r2y,
+							ax,
+							ay
+						)
+					end
+					if jointType == JOINT_TYPE_WELD then
+						if joint.angleImpulse ~= 0 then
+							jointApplyAngular(body1, body2, invAngular1, invAngular2, joint.angleImpulse)
+						end
+					else
+						if joint.motorEnabled and joint.motorImpulse ~= 0 then
+							jointApplyAngular(body1, body2, invAngular1, invAngular2, joint.motorImpulse)
+						end
+						if joint.limitEnabled and joint.limitImpulse ~= 0 then
+							jointApplyAngular(body1, body2, invAngular1, invAngular2, joint.limitImpulse)
+						end
+					end
+				elseif jointType == JOINT_TYPE_DISTANCE then
+					if joint.distanceMode ~= 0 and joint.distanceImpulse ~= 0 then
+						local ix, iy =
+							joint.distanceAxisX * joint.distanceImpulse, joint.distanceAxisY * joint.distanceImpulse
+						jointApplyLinear(
+							body1,
+							body2,
+							invMass1,
+							invMass2,
+							invAngular1,
+							invAngular2,
+							r1x,
+							r1y,
+							r2x,
+							r2y,
+							ix,
+							iy
+						)
+					end
+				elseif jointType == JOINT_TYPE_PRISMATIC then
+					local axisX, axisY = joint.axisX, joint.axisY
+					local perpX, perpY = -axisY, axisX
+					if joint.perpImpulse ~= 0 then
+						jointApplyLinear(
+							body1,
+							body2,
+							invMass1,
+							invMass2,
+							invAngular1,
+							invAngular2,
+							r1x,
+							r1y,
+							r2x,
+							r2y,
+							perpX * joint.perpImpulse,
+							perpY * joint.perpImpulse
+						)
+					end
+					if joint.angleImpulse ~= 0 then
+						jointApplyAngular(body1, body2, invAngular1, invAngular2, joint.angleImpulse)
+					end
+					if joint.motorEnabled and joint.motorImpulse ~= 0 then
+						jointApplyLinear(
+							body1,
+							body2,
+							invMass1,
+							invMass2,
+							invAngular1,
+							invAngular2,
+							r1x,
+							r1y,
+							r2x,
+							r2y,
+							axisX * joint.motorImpulse,
+							axisY * joint.motorImpulse
+						)
+					end
+					if joint.limitEnabled and joint.limitImpulse ~= 0 then
+						jointApplyLinear(
+							body1,
+							body2,
+							invMass1,
+							invMass2,
+							invAngular1,
+							invAngular2,
+							r1x,
+							r1y,
+							r2x,
+							r2y,
+							axisX * joint.limitImpulse,
+							axisY * joint.limitImpulse
+						)
+					end
+				end
+			end
+		end
+	end
+
+	local function jointSolveRevolute(joint, deltaTime)
+		local body1, body2 = joint.data1, joint.data2
+		local invMass1, invMass2 = joint.invMass1, joint.invMass2
+		local invAngular1, invAngular2 = joint.invAngular1, joint.invAngular2
+		local r1x, r1y, r2x, r2y = joint.r1x, joint.r1y, joint.r2x, joint.r2y
+		local invDet = joint.anchorInvDet
+		if invDet ~= 0 then
+			local v1x = body1 and body1[BODY_DATA_LINEAR_VELOCITY_X] or 0
+			local v1y = body1 and body1[BODY_DATA_LINEAR_VELOCITY_Y] or 0
+			local w1 = body1 and body1[BODY_DATA_ANGULAR_VELOCITY] or 0
+			local v2x = body2 and body2[BODY_DATA_LINEAR_VELOCITY_X] or 0
+			local v2y = body2 and body2[BODY_DATA_LINEAR_VELOCITY_Y] or 0
+			local w2 = body2 and body2[BODY_DATA_ANGULAR_VELOCITY] or 0
+			local relvx = (v2x - w2 * r2y) - (v1x - w1 * r1y)
+			local relvy = (v2y + w2 * r2x) - (v1y + w1 * r1x)
+			local jx = -(relvx * joint.anchorK22 - relvy * joint.anchorK12) * invDet
+			local jy = -(relvy * joint.anchorK11 - relvx * joint.anchorK12) * invDet
+			joint.anchorX = joint.anchorX + jx
+			joint.anchorY = joint.anchorY + jy
+			jointApplyLinear(body1, body2, invMass1, invMass2, invAngular1, invAngular2, r1x, r1y, r2x, r2y, jx, jy)
+		end
+		local angularMass = joint.angularMass
+		if joint.motorEnabled and angularMass ~= 0 then
+			local w1 = body1 and body1[BODY_DATA_ANGULAR_VELOCITY] or 0
+			local w2 = body2 and body2[BODY_DATA_ANGULAR_VELOCITY] or 0
+			local j = (joint.motorSpeed - (w2 - w1)) * angularMass
+			local maxImpulse = joint.maxMotorTorque * deltaTime
+			local old = joint.motorImpulse
+			local newImpulse = clamp(old + j, -maxImpulse, maxImpulse)
+			local delta = newImpulse - old
+			joint.motorImpulse = newImpulse
+			if delta ~= 0 then
+				jointApplyAngular(body1, body2, invAngular1, invAngular2, delta)
+			end
+		end
+		if joint.limitEnabled and angularMass ~= 0 and joint.limitMode ~= 0 then
+			local w1 = body1 and body1[BODY_DATA_ANGULAR_VELOCITY] or 0
+			local w2 = body2 and body2[BODY_DATA_ANGULAR_VELOCITY] or 0
+			local j = -(w2 - w1) * angularMass
+			local old = joint.limitImpulse
+			local newImpulse = old + j
+			if joint.limitMode == 2 then
+				newImpulse = math_max(0, newImpulse)
+			elseif joint.limitMode == 3 then
+				newImpulse = math_min(0, newImpulse)
+			end
+			local delta = newImpulse - old
+			joint.limitImpulse = newImpulse
+			if delta ~= 0 then
+				jointApplyAngular(body1, body2, invAngular1, invAngular2, delta)
+			end
+		end
+	end
+
+	local function jointSolveWeld(joint)
+		local body1, body2 = joint.data1, joint.data2
+		local invMass1, invMass2 = joint.invMass1, joint.invMass2
+		local invAngular1, invAngular2 = joint.invAngular1, joint.invAngular2
+		local r1x, r1y, r2x, r2y = joint.r1x, joint.r1y, joint.r2x, joint.r2y
+		local invDet = joint.anchorInvDet
+		if invDet ~= 0 then
+			local v1x = body1 and body1[BODY_DATA_LINEAR_VELOCITY_X] or 0
+			local v1y = body1 and body1[BODY_DATA_LINEAR_VELOCITY_Y] or 0
+			local w1 = body1 and body1[BODY_DATA_ANGULAR_VELOCITY] or 0
+			local v2x = body2 and body2[BODY_DATA_LINEAR_VELOCITY_X] or 0
+			local v2y = body2 and body2[BODY_DATA_LINEAR_VELOCITY_Y] or 0
+			local w2 = body2 and body2[BODY_DATA_ANGULAR_VELOCITY] or 0
+			local relvx = (v2x - w2 * r2y) - (v1x - w1 * r1y)
+			local relvy = (v2y + w2 * r2x) - (v1y + w1 * r1x)
+			local jx = -(relvx * joint.anchorK22 - relvy * joint.anchorK12) * invDet
+			local jy = -(relvy * joint.anchorK11 - relvx * joint.anchorK12) * invDet
+			joint.anchorX = joint.anchorX + jx
+			joint.anchorY = joint.anchorY + jy
+			jointApplyLinear(body1, body2, invMass1, invMass2, invAngular1, invAngular2, r1x, r1y, r2x, r2y, jx, jy)
+		end
+		local angularMass = joint.angularMass
+		if angularMass ~= 0 then
+			local w1 = body1 and body1[BODY_DATA_ANGULAR_VELOCITY] or 0
+			local w2 = body2 and body2[BODY_DATA_ANGULAR_VELOCITY] or 0
+			local j = -(w2 - w1) * angularMass
+			joint.angleImpulse = joint.angleImpulse + j
+			jointApplyAngular(body1, body2, invAngular1, invAngular2, j)
+		end
+	end
+
+	local function jointSolveDistance(joint)
+		local mode = joint.distanceMode
+		if mode == 0 or joint.distanceMass == 0 then
+			return
+		end
+		local body1, body2 = joint.data1, joint.data2
+		local v1x = body1 and body1[BODY_DATA_LINEAR_VELOCITY_X] or 0
+		local v1y = body1 and body1[BODY_DATA_LINEAR_VELOCITY_Y] or 0
+		local w1 = body1 and body1[BODY_DATA_ANGULAR_VELOCITY] or 0
+		local v2x = body2 and body2[BODY_DATA_LINEAR_VELOCITY_X] or 0
+		local v2y = body2 and body2[BODY_DATA_LINEAR_VELOCITY_Y] or 0
+		local w2 = body2 and body2[BODY_DATA_ANGULAR_VELOCITY] or 0
+		local nx, ny = joint.distanceAxisX, joint.distanceAxisY
+		local relvx = (v2x - w2 * joint.r2y) - (v1x - w1 * joint.r1y)
+		local relvy = (v2y + w2 * joint.r2x) - (v1y + w1 * joint.r1x)
+		local j = -(relvx * nx + relvy * ny) * joint.distanceMass
+		local old = joint.distanceImpulse
+		local newImpulse = old + j
+		if mode == 2 then
+			newImpulse = math_min(0, newImpulse)
+		elseif mode == 3 then
+			newImpulse = math_max(0, newImpulse)
+		end
+		local delta = newImpulse - old
+		joint.distanceImpulse = newImpulse
+		if delta ~= 0 then
+			jointApplyLinear(
+				body1,
+				body2,
+				joint.invMass1,
+				joint.invMass2,
+				joint.invAngular1,
+				joint.invAngular2,
+				joint.r1x,
+				joint.r1y,
+				joint.r2x,
+				joint.r2y,
+				nx * delta,
+				ny * delta
+			)
+		end
+	end
+
+	local function jointSolvePrismatic(joint, deltaTime)
+		local body1, body2 = joint.data1, joint.data2
+		local invMass1, invMass2 = joint.invMass1, joint.invMass2
+		local invAngular1, invAngular2 = joint.invAngular1, joint.invAngular2
+		local r1x, r1y, r2x, r2y = joint.r1x, joint.r1y, joint.r2x, joint.r2y
+		local axisX, axisY = joint.axisX, joint.axisY
+		local perpX, perpY = -axisY, axisX
+		if joint.perpMass ~= 0 then
+			local v1x = body1 and body1[BODY_DATA_LINEAR_VELOCITY_X] or 0
+			local v1y = body1 and body1[BODY_DATA_LINEAR_VELOCITY_Y] or 0
+			local w1 = body1 and body1[BODY_DATA_ANGULAR_VELOCITY] or 0
+			local v2x = body2 and body2[BODY_DATA_LINEAR_VELOCITY_X] or 0
+			local v2y = body2 and body2[BODY_DATA_LINEAR_VELOCITY_Y] or 0
+			local w2 = body2 and body2[BODY_DATA_ANGULAR_VELOCITY] or 0
+			local relvx = (v2x - w2 * r2y) - (v1x - w1 * r1y)
+			local relvy = (v2y + w2 * r2x) - (v1y + w1 * r1x)
+			local j = -(relvx * perpX + relvy * perpY) * joint.perpMass
+			joint.perpImpulse = joint.perpImpulse + j
+			jointApplyLinear(
+				body1,
+				body2,
+				invMass1,
+				invMass2,
+				invAngular1,
+				invAngular2,
+				r1x,
+				r1y,
+				r2x,
+				r2y,
+				perpX * j,
+				perpY * j
+			)
+		end
+		if joint.angularMass ~= 0 then
+			local w1 = body1 and body1[BODY_DATA_ANGULAR_VELOCITY] or 0
+			local w2 = body2 and body2[BODY_DATA_ANGULAR_VELOCITY] or 0
+			local j = -(w2 - w1) * joint.angularMass
+			joint.angleImpulse = joint.angleImpulse + j
+			jointApplyAngular(body1, body2, invAngular1, invAngular2, j)
+		end
+		if joint.motorEnabled and joint.axisMass ~= 0 then
+			local v1x = body1 and body1[BODY_DATA_LINEAR_VELOCITY_X] or 0
+			local v1y = body1 and body1[BODY_DATA_LINEAR_VELOCITY_Y] or 0
+			local w1 = body1 and body1[BODY_DATA_ANGULAR_VELOCITY] or 0
+			local v2x = body2 and body2[BODY_DATA_LINEAR_VELOCITY_X] or 0
+			local v2y = body2 and body2[BODY_DATA_LINEAR_VELOCITY_Y] or 0
+			local w2 = body2 and body2[BODY_DATA_ANGULAR_VELOCITY] or 0
+			local relvx = (v2x - w2 * r2y) - (v1x - w1 * r1y)
+			local relvy = (v2y + w2 * r2x) - (v1y + w1 * r1x)
+			local vaxis = relvx * axisX + relvy * axisY
+			local j = (joint.motorSpeed - vaxis) * joint.axisMass
+			local maxImpulse = joint.maxMotorForce * deltaTime
+			local old = joint.motorImpulse
+			local newImpulse = clamp(old + j, -maxImpulse, maxImpulse)
+			local delta = newImpulse - old
+			joint.motorImpulse = newImpulse
+			if delta ~= 0 then
+				jointApplyLinear(
+					body1,
+					body2,
+					invMass1,
+					invMass2,
+					invAngular1,
+					invAngular2,
+					r1x,
+					r1y,
+					r2x,
+					r2y,
+					axisX * delta,
+					axisY * delta
+				)
+			end
+		end
+		if joint.limitEnabled and joint.axisMass ~= 0 and joint.limitMode ~= 0 then
+			local v1x = body1 and body1[BODY_DATA_LINEAR_VELOCITY_X] or 0
+			local v1y = body1 and body1[BODY_DATA_LINEAR_VELOCITY_Y] or 0
+			local w1 = body1 and body1[BODY_DATA_ANGULAR_VELOCITY] or 0
+			local v2x = body2 and body2[BODY_DATA_LINEAR_VELOCITY_X] or 0
+			local v2y = body2 and body2[BODY_DATA_LINEAR_VELOCITY_Y] or 0
+			local w2 = body2 and body2[BODY_DATA_ANGULAR_VELOCITY] or 0
+			local relvx = (v2x - w2 * r2y) - (v1x - w1 * r1y)
+			local relvy = (v2y + w2 * r2x) - (v1y + w1 * r1x)
+			local vaxis = relvx * axisX + relvy * axisY
+			local old = joint.limitImpulse
+			local j = -vaxis * joint.axisMass
+			local newImpulse = old + j
+			if joint.limitMode == 2 then
+				newImpulse = math_max(0, newImpulse)
+			elseif joint.limitMode == 3 then
+				newImpulse = math_min(0, newImpulse)
+			end
+			local delta = newImpulse - old
+			joint.limitImpulse = newImpulse
+			if delta ~= 0 then
+				jointApplyLinear(
+					body1,
+					body2,
+					invMass1,
+					invMass2,
+					invAngular1,
+					invAngular2,
+					r1x,
+					r1y,
+					r2x,
+					r2y,
+					axisX * delta,
+					axisY * delta
+				)
+			end
+		end
+	end
+
+	local function jointsSolveVelocity(worldData)
+		local deltaTime = worldData.lastStepDeltaTime
+		if not deltaTime then
+			deltaTime = worldData.fixedStep or (1 / 60)
+		end
+		local jointsData = worldData.jointsData
+		local jointIDs = worldData.jointIDs
+		for j = 1, #jointIDs do
+			local joint = jointsData[jointIDs[j]]
+			if joint and joint.solve then
+				local jointType = joint.type
+				if jointType == JOINT_TYPE_REVOLUTE then
+					jointSolveRevolute(joint, deltaTime)
+				elseif jointType == JOINT_TYPE_WELD then
+					jointSolveWeld(joint)
+				elseif jointType == JOINT_TYPE_DISTANCE then
+					jointSolveDistance(joint)
+				elseif jointType == JOINT_TYPE_PRISMATIC then
+					jointSolvePrismatic(joint, deltaTime)
+				end
+			end
+		end
+	end
+
+	local function jointPositionAnchor(joint, invMass1, invMass2, invAngular1, invAngular2, beta, lockAngle)
+		local body1, body2 = joint.data1, joint.data2
+		local a1x, a1y = jointWorldAnchor(body1, joint.bodyID1, joint.localAnchor1X, joint.localAnchor1Y)
+		local a2x, a2y = jointWorldAnchor(body2, joint.bodyID2, joint.localAnchor2X, joint.localAnchor2Y)
+		local r1x = body1 and (a1x - body1[BODY_DATA_POSITION_X]) or 0
+		local r1y = body1 and (a1y - body1[BODY_DATA_POSITION_Y]) or 0
+		local r2x = body2 and (a2x - body2[BODY_DATA_POSITION_X]) or 0
+		local r2y = body2 and (a2y - body2[BODY_DATA_POSITION_Y]) or 0
+		local cx, cy = a2x - a1x, a2y - a1y
+		local k11 = invMass1 + invMass2 + invAngular1 * r1y * r1y + invAngular2 * r2y * r2y
+		local k12 = -invAngular1 * r1x * r1y - invAngular2 * r2x * r2y
+		local k22 = invMass1 + invMass2 + invAngular1 * r1x * r1x + invAngular2 * r2x * r2x
+		local det = k11 * k22 - k12 * k12
+		local moved1, moved2 = false, false
+		if det > 1e-18 then
+			local invDet = 1 / det
+			local s = -beta
+			local px = (cx * k22 - cy * k12) * invDet * s
+			local py = (cy * k11 - cx * k12) * invDet * s
+			if body1 and (invMass1 ~= 0 or invAngular1 ~= 0) then
+				body1[BODY_DATA_POSITION_X] = body1[BODY_DATA_POSITION_X] - px * invMass1
+				body1[BODY_DATA_POSITION_Y] = body1[BODY_DATA_POSITION_Y] - py * invMass1
+				if invAngular1 ~= 0 then
+					body1[BODY_DATA_ROTATION] = body1[BODY_DATA_ROTATION] - invAngular1 * (r1x * py - r1y * px)
+				end
+				moved1 = true
+			end
+			if body2 and (invMass2 ~= 0 or invAngular2 ~= 0) then
+				body2[BODY_DATA_POSITION_X] = body2[BODY_DATA_POSITION_X] + px * invMass2
+				body2[BODY_DATA_POSITION_Y] = body2[BODY_DATA_POSITION_Y] + py * invMass2
+				if invAngular2 ~= 0 then
+					body2[BODY_DATA_ROTATION] = body2[BODY_DATA_ROTATION] + invAngular2 * (r2x * py - r2y * px)
+				end
+				moved2 = true
+			end
+		end
+		if lockAngle and (invAngular1 + invAngular2) > 1e-18 then
+			local relAngle = (body2 and body2[BODY_DATA_ROTATION] or 0)
+				- (body1 and body1[BODY_DATA_ROTATION] or 0)
+				- joint.referenceAngle
+			local delta = -relAngle * beta / (invAngular1 + invAngular2)
+			if body1 and invAngular1 ~= 0 then
+				body1[BODY_DATA_ROTATION] = body1[BODY_DATA_ROTATION] - delta * invAngular1
+				moved1 = true
+			end
+			if body2 and invAngular2 ~= 0 then
+				body2[BODY_DATA_ROTATION] = body2[BODY_DATA_ROTATION] + delta * invAngular2
+				moved2 = true
+			end
+		end
+		return moved1, moved2
+	end
+
+	local function jointPositionAngleLimit(joint, beta)
+		if not joint.limitEnabled then
+			return false, false
+		end
+		local body1, body2 = joint.data1, joint.data2
+		local invAngular1, invAngular2 = joint.invAngular1, joint.invAngular2
+		local total = invAngular1 + invAngular2
+		if total <= 1e-18 then
+			return false, false
+		end
+		local relAngle = (body2 and body2[BODY_DATA_ROTATION] or 0)
+			- (body1 and body1[BODY_DATA_ROTATION] or 0)
+			- joint.referenceAngle
+		local angleError = 0
+		if relAngle < joint.lowerAngle then
+			angleError = relAngle - joint.lowerAngle
+		elseif relAngle > joint.upperAngle then
+			angleError = relAngle - joint.upperAngle
+		end
+		if angleError == 0 then
+			return false, false
+		end
+		local delta = -angleError * beta / total
+		local moved1, moved2 = false, false
+		if body1 and invAngular1 ~= 0 then
+			body1[BODY_DATA_ROTATION] = body1[BODY_DATA_ROTATION] - delta * invAngular1
+			moved1 = true
+		end
+		if body2 and invAngular2 ~= 0 then
+			body2[BODY_DATA_ROTATION] = body2[BODY_DATA_ROTATION] + delta * invAngular2
+			moved2 = true
+		end
+		return moved1, moved2
+	end
+
+	local function jointSolvePosition(worldData)
+		local beta = worldData.positionCorrection or 0.8
+		local jointsData = worldData.jointsData
+		local jointIDs = worldData.jointIDs
+		for j = 1, #jointIDs do
+			local joint = jointsData[jointIDs[j]]
+			if joint and joint.solve then
+				local body1, body2 = joint.data1, joint.data2
+				local invMass1, invMass2 = joint.invMass1, joint.invMass2
+				local invAngular1, invAngular2 = joint.invAngular1, joint.invAngular2
+				local moved1, moved2 = false, false
+				local jointType = joint.type
+				if jointType == JOINT_TYPE_REVOLUTE or jointType == JOINT_TYPE_WELD then
+					moved1, moved2 = jointPositionAnchor(
+						joint,
+						invMass1,
+						invMass2,
+						invAngular1,
+						invAngular2,
+						beta,
+						jointType == JOINT_TYPE_WELD
+					)
+					if jointType == JOINT_TYPE_REVOLUTE then
+						local m1, m2 = jointPositionAngleLimit(joint, beta)
+						moved1 = moved1 or m1
+						moved2 = moved2 or m2
+					end
+				elseif jointType == JOINT_TYPE_DISTANCE then
+					local a1x, a1y = jointWorldAnchor(body1, joint.bodyID1, joint.localAnchor1X, joint.localAnchor1Y)
+					local a2x, a2y = jointWorldAnchor(body2, joint.bodyID2, joint.localAnchor2X, joint.localAnchor2Y)
+					local dx, dy = a2x - a1x, a2y - a1y
+					local length = math_sqrt(dx * dx + dy * dy)
+					local nx, ny = joint.distanceAxisX, joint.distanceAxisY
+					if length > 1e-9 then
+						nx, ny = dx / length, dy / length
+					else
+						nx, ny = 1, 0
+					end
+					local distanceError = 0
+					if length > joint.maxLength then
+						distanceError = length - joint.maxLength
+					elseif length < joint.minLength then
+						distanceError = length - joint.minLength
+					end
+					local totalInvMass = invMass1 + invMass2
+					if distanceError ~= 0 and totalInvMass > 1e-18 then
+						local c = distanceError * beta / totalInvMass
+						if body1 and invMass1 ~= 0 then
+							body1[BODY_DATA_POSITION_X] = body1[BODY_DATA_POSITION_X] + nx * c * invMass1
+							body1[BODY_DATA_POSITION_Y] = body1[BODY_DATA_POSITION_Y] + ny * c * invMass1
+							moved1 = true
+						end
+						if body2 and invMass2 ~= 0 then
+							body2[BODY_DATA_POSITION_X] = body2[BODY_DATA_POSITION_X] - nx * c * invMass2
+							body2[BODY_DATA_POSITION_Y] = body2[BODY_DATA_POSITION_Y] - ny * c * invMass2
+							moved2 = true
+						end
+					end
+				elseif jointType == JOINT_TYPE_PRISMATIC then
+					local a1x, a1y = jointWorldAnchor(body1, joint.bodyID1, joint.localAnchor1X, joint.localAnchor1Y)
+					local a2x, a2y = jointWorldAnchor(body2, joint.bodyID2, joint.localAnchor2X, joint.localAnchor2Y)
+					local r1x = body1 and (a1x - body1[BODY_DATA_POSITION_X]) or 0
+					local r1y = body1 and (a1y - body1[BODY_DATA_POSITION_Y]) or 0
+					local r2x = body2 and (a2x - body2[BODY_DATA_POSITION_X]) or 0
+					local r2y = body2 and (a2y - body2[BODY_DATA_POSITION_Y]) or 0
+					local axisX, axisY = joint.localAxisX, joint.localAxisY
+					if body1 then
+						local c, s = math_cos(body1[BODY_DATA_ROTATION]), math_sin(body1[BODY_DATA_ROTATION])
+						axisX, axisY = axisX * c - axisY * s, axisX * s + axisY * c
+					end
+					local perpX, perpY = -axisY, axisX
+					local dx, dy = a2x - a1x, a2y - a1y
+					local perpError = dx * perpX + dy * perpY
+					local s1 = r1x * perpY - r1y * perpX
+					local s2 = r2x * perpY - r2y * perpX
+					local k = invMass1 + invMass2 + invAngular1 * s1 * s1 + invAngular2 * s2 * s2
+					if k > 1e-18 and perpError ~= 0 then
+						local perpImpulse = -perpError * beta / k
+						local px, py = perpX * perpImpulse, perpY * perpImpulse
+						if body1 and (invMass1 ~= 0 or invAngular1 ~= 0) then
+							body1[BODY_DATA_POSITION_X] = body1[BODY_DATA_POSITION_X] - px * invMass1
+							body1[BODY_DATA_POSITION_Y] = body1[BODY_DATA_POSITION_Y] - py * invMass1
+							body1[BODY_DATA_ROTATION] = body1[BODY_DATA_ROTATION] - invAngular1 * (r1x * py - r1y * px)
+							moved1 = true
+						end
+						if body2 and (invMass2 ~= 0 or invAngular2 ~= 0) then
+							body2[BODY_DATA_POSITION_X] = body2[BODY_DATA_POSITION_X] + px * invMass2
+							body2[BODY_DATA_POSITION_Y] = body2[BODY_DATA_POSITION_Y] + py * invMass2
+							body2[BODY_DATA_ROTATION] = body2[BODY_DATA_ROTATION] + invAngular2 * (r2x * py - r2y * px)
+							moved2 = true
+						end
+					end
+					if joint.limitEnabled then
+						local translation = dx * axisX + dy * axisY - joint.referenceTranslation
+						local limitError = 0
+						if translation < joint.lowerTranslation then
+							limitError = translation - joint.lowerTranslation
+						elseif translation > joint.upperTranslation then
+							limitError = translation - joint.upperTranslation
+						end
+						local a1 = r1x * axisY - r1y * axisX
+						local a2 = r2x * axisY - r2y * axisX
+						local ka = invMass1 + invMass2 + invAngular1 * a1 * a1 + invAngular2 * a2 * a2
+						if ka > 1e-18 and limitError ~= 0 then
+							local limitImpulse = -limitError * beta / ka
+							local px, py = axisX * limitImpulse, axisY * limitImpulse
+							if body1 and (invMass1 ~= 0 or invAngular1 ~= 0) then
+								body1[BODY_DATA_POSITION_X] = body1[BODY_DATA_POSITION_X] - px * invMass1
+								body1[BODY_DATA_POSITION_Y] = body1[BODY_DATA_POSITION_Y] - py * invMass1
+								body1[BODY_DATA_ROTATION] = body1[BODY_DATA_ROTATION]
+									- invAngular1 * (r1x * py - r1y * px)
+								moved1 = true
+							end
+							if body2 and (invMass2 ~= 0 or invAngular2 ~= 0) then
+								body2[BODY_DATA_POSITION_X] = body2[BODY_DATA_POSITION_X] + px * invMass2
+								body2[BODY_DATA_POSITION_Y] = body2[BODY_DATA_POSITION_Y] + py * invMass2
+								body2[BODY_DATA_ROTATION] = body2[BODY_DATA_ROTATION]
+									+ invAngular2 * (r2x * py - r2y * px)
+								moved2 = true
+							end
+						end
+					end
+					local total = invAngular1 + invAngular2
+					if total > 1e-18 then
+						local relAngle = (body2 and body2[BODY_DATA_ROTATION] or 0)
+							- (body1 and body1[BODY_DATA_ROTATION] or 0)
+							- joint.referenceAngle
+						if relAngle ~= 0 then
+							local delta = -relAngle * beta / total
+							if body1 and invAngular1 ~= 0 then
+								body1[BODY_DATA_ROTATION] = body1[BODY_DATA_ROTATION] - delta * invAngular1
+								moved1 = true
+							end
+							if body2 and invAngular2 ~= 0 then
+								body2[BODY_DATA_ROTATION] = body2[BODY_DATA_ROTATION] + delta * invAngular2
+								moved2 = true
+							end
+						end
+					end
+				end
+				if moved1 then
+					physicsInternal.markBodyChildrenDirty(worldData.bodyCaches[joint.bodyID1])
+				end
+				if moved2 then
+					physicsInternal.markBodyChildrenDirty(worldData.bodyCaches[joint.bodyID2])
+				end
+			end
+		end
+	end
+
+	local function jointsAllowCollision(worldData, bodyID1, bodyID2)
+		if bodyID1 == bodyID2 then
+			return true
+		end
+		local bodyCaches = worldData.bodyCaches
+		local cache1 = bodyCaches[bodyID1]
+		local jointsData = worldData.jointsData
+		if not cache1 or not jointsData then
+			return true
+		end
+		local ids1 = cache1.jointIDs
+		if not ids1 then
+			return true
+		end
+		for i = 1, #ids1 do
+			local joint = jointsData[ids1[i]]
+			if joint and joint.collideConnected == false then
+				if
+					(joint.bodyID1 == bodyID1 and joint.bodyID2 == bodyID2)
+					or (joint.bodyID1 == bodyID2 and joint.bodyID2 == bodyID1)
+				then
+					return false
+				end
+			end
+		end
+		return true
+	end
+
+	local function jointWakeConnected(worldData, joint)
+		local bodyCaches = worldData.bodyCaches
+		local bodyID1, bodyID2 = joint.bodyID1, joint.bodyID2
+		if bodyID1 ~= 0 and bodyCaches[bodyID1] then
+			local bodyData = worldData.bodiesData[bodyID1]
+			if bodyData and bodyData[BODY_DATA_TYPE] == TLP2D_Body_Type_Dynamic then
+				bodyCaches[bodyID1].awake = true
+				bodyCaches[bodyID1].sleepTime = 0
+			end
+		end
+		if bodyID2 ~= 0 and bodyCaches[bodyID2] then
+			local bodyData = worldData.bodiesData[bodyID2]
+			if bodyData and bodyData[BODY_DATA_TYPE] == TLP2D_Body_Type_Dynamic then
+				bodyCaches[bodyID2].awake = true
+				bodyCaches[bodyID2].sleepTime = 0
+			end
+		end
+	end
+
+	local function installJoint(worldData, jointID, params)
+		local joint = {
+			id = jointID,
+			type = params.type,
+			bodyID1 = params.bodyID1,
+			bodyID2 = params.bodyID2,
+			localAnchor1X = params.localAnchor1X,
+			localAnchor1Y = params.localAnchor1Y,
+			localAnchor2X = params.localAnchor2X,
+			localAnchor2Y = params.localAnchor2Y,
+			collideConnected = params.collideConnected == true,
+			minLength = params.minLength,
+			maxLength = params.maxLength,
+			referenceAngle = params.referenceAngle,
+			limitEnabled = params.limitEnabled == true,
+			lowerAngle = params.lowerAngle,
+			upperAngle = params.upperAngle,
+			motorEnabled = params.motorEnabled == true,
+			motorSpeed = params.motorSpeed,
+			maxMotorTorque = params.maxMotorTorque,
+			localAxisX = params.localAxisX,
+			localAxisY = params.localAxisY,
+			referenceTranslation = params.referenceTranslation,
+			lowerTranslation = params.lowerTranslation,
+			upperTranslation = params.upperTranslation,
+			maxMotorForce = params.maxMotorForce,
+			lastSolvedStep = -1,
+			distanceAxisX = 1,
+			distanceAxisY = 0,
+			distanceMode = 0,
+			solve = false,
+			anchorX = 0,
+			anchorY = 0,
+			perpImpulse = 0,
+			angleImpulse = 0,
+			motorImpulse = 0,
+			limitImpulse = 0,
+			distanceImpulse = 0,
+			invMass1 = 0,
+			invMass2 = 0,
+			invAngular1 = 0,
+			invAngular2 = 0,
+			angularMass = 0,
+			anchorInvDet = 0,
+			distanceMass = 0,
+			perpMass = 0,
+			axisMass = 0,
+			r1x = 0,
+			r1y = 0,
+			r2x = 0,
+			r2y = 0,
+		}
+		worldData.jointsData[jointID] = joint
+		worldData.jointIDs[#worldData.jointIDs + 1] = jointID
+		local bodyCaches = worldData.bodyCaches
+		if params.bodyID1 ~= 0 and bodyCaches[params.bodyID1] then
+			local ids = bodyCaches[params.bodyID1].jointIDs
+			ids[#ids + 1] = jointID
+		end
+		if params.bodyID2 ~= 0 and bodyCaches[params.bodyID2] then
+			local ids = bodyCaches[params.bodyID2].jointIDs
+			ids[#ids + 1] = jointID
+		end
+		return joint
+	end
+
+	local function removeJoint(worldData, jointID)
+		local jointsData = worldData.jointsData
+		local joint = jointsData and jointsData[jointID]
+		if not joint then
+			return false
+		end
+		jointWakeConnected(worldData, joint)
+		local bodyCaches = worldData.bodyCaches
+		if joint.bodyID1 ~= 0 and bodyCaches[joint.bodyID1] and bodyCaches[joint.bodyID1].jointIDs then
+			TLP2D.Utils.listFastRemoveFirst(bodyCaches[joint.bodyID1].jointIDs, jointID)
+		end
+		if joint.bodyID2 ~= 0 and bodyCaches[joint.bodyID2] and bodyCaches[joint.bodyID2].jointIDs then
+			TLP2D.Utils.listFastRemoveFirst(bodyCaches[joint.bodyID2].jointIDs, jointID)
+		end
+		jointsData[jointID] = nil
+		TLP2D.Utils.listFastRemoveFirst(worldData.jointIDs, jointID)
+		return true
+	end
+
+	local VALID_TYPES = {
+		[JOINT_TYPE_DISTANCE] = true,
+		[JOINT_TYPE_REVOLUTE] = true,
+		[JOINT_TYPE_WELD] = true,
+		[JOINT_TYPE_PRISMATIC] = true,
+	}
+	local ALLOWED_OPTIONS = {
+		collideConnected = true,
+		anchor1X = true,
+		anchor1Y = true,
+		anchor2X = true,
+		anchor2Y = true,
+		length = true,
+		minLength = true,
+		maxLength = true,
+		enableLimit = true,
+		lowerAngle = true,
+		upperAngle = true,
+		enableMotor = true,
+		motorSpeed = true,
+		maxMotorTorque = true,
+		axisX = true,
+		axisY = true,
+		lowerTranslation = true,
+		upperTranslation = true,
+		maxMotorForce = true,
+	}
+
+	local function validateOptionsTable(options, jointType, level)
+		if options ~= nil and type(options) ~= "table" then
+			error("bad argument #5 'options': table expected got " .. type(options), level)
+		end
+		if options == nil then
+			return {}
+		end
+		for key in pairs(options) do
+			if not ALLOWED_OPTIONS[key] then
+				error("bad argument #5 'options': unknown option '" .. tostring(key) .. "'", level)
+			end
+		end
+		if jointType == JOINT_TYPE_WELD then
+			if
+				options.length ~= nil
+				or options.minLength ~= nil
+				or options.maxLength ~= nil
+				or options.enableLimit ~= nil
+				or options.lowerAngle ~= nil
+				or options.upperAngle ~= nil
+				or options.enableMotor ~= nil
+				or options.motorSpeed ~= nil
+				or options.maxMotorTorque ~= nil
+				or options.axisX ~= nil
+				or options.axisY ~= nil
+				or options.lowerTranslation ~= nil
+				or options.upperTranslation ~= nil
+				or options.maxMotorForce ~= nil
+			then
+				error("bad argument #5 'options': weld joints only accept anchors and collideConnected", level)
+			end
+		elseif jointType == JOINT_TYPE_DISTANCE then
+			if
+				options.enableLimit ~= nil
+				or options.lowerAngle ~= nil
+				or options.upperAngle ~= nil
+				or options.enableMotor ~= nil
+				or options.motorSpeed ~= nil
+				or options.maxMotorTorque ~= nil
+				or options.axisX ~= nil
+				or options.axisY ~= nil
+				or options.lowerTranslation ~= nil
+				or options.upperTranslation ~= nil
+				or options.maxMotorForce ~= nil
+			then
+				error(
+					"bad argument #5 'options': distance joints accept anchors, collideConnected, length, minLength and maxLength",
+					level
+				)
+			end
+		elseif jointType == JOINT_TYPE_REVOLUTE then
+			if
+				options.length ~= nil
+				or options.minLength ~= nil
+				or options.maxLength ~= nil
+				or options.axisX ~= nil
+				or options.axisY ~= nil
+				or options.lowerTranslation ~= nil
+				or options.upperTranslation ~= nil
+				or options.maxMotorForce ~= nil
+			then
+				error(
+					"bad argument #5 'options': revolute joints accept anchors, collideConnected, limit and motor options",
+					level
+				)
+			end
+		elseif jointType == JOINT_TYPE_PRISMATIC then
+			if
+				options.length ~= nil
+				or options.minLength ~= nil
+				or options.maxLength ~= nil
+				or options.lowerAngle ~= nil
+				or options.upperAngle ~= nil
+				or options.maxMotorTorque ~= nil
+			then
+				error(
+					"bad argument #5 'options': prismatic joints accept anchors, collideConnected, axis, limit and motor options",
+					level
+				)
+			end
+		end
+		return options
+	end
+
+	local function validationFail(level, message)
+		error(message, level)
+	end
+
+	local function optionNumber(options, key, default, level, allowNil)
+		local value = options[key]
+		if value == nil then
+			if allowNil then
+				return default
+			end
+			return default
+		end
+		if type(value) ~= "number" or not isNumber(value) then
+			validationFail(level, "bad argument #5 'options': '" .. key .. "' must be a finite number")
+		end
+		return value
+	end
+
+	local function optionBoolean(options, key, default, level)
+		local value = options[key]
+		if value == nil then
+			return default
+		end
+		if type(value) ~= "boolean" then
+			validationFail(level, "bad argument #5 'options': '" .. key .. "' must be a boolean")
+		end
+		return value
+	end
+
+	local function validateCreate(worldData, jointType, bodyID1, bodyID2, options, level)
+		if type(jointType) ~= "number" or not isInteger(jointType) or not VALID_TYPES[jointType] then
+			validationFail(level, "bad argument #2 'jointType': invalid joint type " .. tostring(jointType))
+		end
+		local function checkBody(value, argIndex, name)
+			if value == nil or value == 0 then
+				return 0
+			end
+			if type(value) ~= "number" or not isInteger(value) or value < 0 then
+				validationFail(level, "bad argument #" .. argIndex .. " '" .. name .. "': body ID, 0 or nil expected")
+			end
+			if not worldData.bodiesData[value] then
+				validationFail(
+					level,
+					"bad argument #" .. argIndex .. " '" .. name .. "': body " .. tostring(value) .. " not found"
+				)
+			end
+			return value
+		end
+		bodyID1 = checkBody(bodyID1, 3, "bodyID1")
+		bodyID2 = checkBody(bodyID2, 4, "bodyID2")
+		if bodyID1 == 0 and bodyID2 == 0 then
+			validationFail(level, "bad argument #3 'bodyID1': at least one joint endpoint must be a body")
+		end
+		if bodyID1 ~= 0 and bodyID1 == bodyID2 then
+			validationFail(level, "bad argument #4 'bodyID2': joint endpoints must be distinct")
+		end
+		options = validateOptionsTable(options, jointType, level)
+		local collideConnected = optionBoolean(options, "collideConnected", false, level)
+		local a1x, a1y = options.anchor1X, options.anchor1Y
+		local a2x, a2y = options.anchor2X, options.anchor2Y
+		if (a1x == nil) ~= (a1y == nil) then
+			validationFail(level, "bad argument #5 'options': anchor1X and anchor1Y must be provided together")
+		end
+		if (a2x == nil) ~= (a2y == nil) then
+			validationFail(level, "bad argument #5 'options': anchor2X and anchor2Y must be provided together")
+		end
+		if a1x == nil then
+			if bodyID1 == 0 then
+				validationFail(
+					level,
+					"bad argument #5 'options': anchor1X and anchor1Y are required for a world endpoint"
+				)
+			end
+			local body = worldData.bodiesData[bodyID1]
+			a1x, a1y = body[BODY_DATA_POSITION_X], body[BODY_DATA_POSITION_Y]
+		elseif type(a1x) ~= "number" or not isNumber(a1x) or type(a1y) ~= "number" or not isNumber(a1y) then
+			validationFail(level, "bad argument #5 'options': anchor1X and anchor1Y must be finite numbers")
+		end
+		if a2x == nil then
+			if bodyID2 == 0 then
+				validationFail(
+					level,
+					"bad argument #5 'options': anchor2X and anchor2Y are required for a world endpoint"
+				)
+			end
+			local body = worldData.bodiesData[bodyID2]
+			a2x, a2y = body[BODY_DATA_POSITION_X], body[BODY_DATA_POSITION_Y]
+		elseif type(a2x) ~= "number" or not isNumber(a2x) or type(a2y) ~= "number" or not isNumber(a2y) then
+			validationFail(level, "bad argument #5 'options': anchor2X and anchor2Y must be finite numbers")
+		end
+		local function toLocal(ax, ay, bodyID)
+			if bodyID == 0 then
+				return ax, ay
+			end
+			local body = worldData.bodiesData[bodyID]
+			local dx, dy = ax - body[BODY_DATA_POSITION_X], ay - body[BODY_DATA_POSITION_Y]
+			local rotation = body[BODY_DATA_ROTATION]
+			local c, s = math_cos(rotation), math_sin(rotation)
+			return dx * c + dy * s, -dx * s + dy * c
+		end
+		local l1x, l1y = toLocal(a1x, a1y, bodyID1)
+		local l2x, l2y = toLocal(a2x, a2y, bodyID2)
+		local rot1 = bodyID1 ~= 0 and worldData.bodiesData[bodyID1][BODY_DATA_ROTATION] or 0
+		local rot2 = bodyID2 ~= 0 and worldData.bodiesData[bodyID2][BODY_DATA_ROTATION] or 0
+		local params = {
+			type = jointType,
+			bodyID1 = bodyID1,
+			bodyID2 = bodyID2,
+			localAnchor1X = l1x,
+			localAnchor1Y = l1y,
+			localAnchor2X = l2x,
+			localAnchor2Y = l2y,
+			collideConnected = collideConnected,
+			minLength = 0,
+			maxLength = 0,
+			referenceAngle = rot2 - rot1,
+			limitEnabled = false,
+			lowerAngle = 0,
+			upperAngle = 0,
+			motorEnabled = false,
+			motorSpeed = 0,
+			maxMotorTorque = 0,
+			localAxisX = 1,
+			localAxisY = 0,
+			referenceTranslation = 0,
+			lowerTranslation = 0,
+			upperTranslation = 0,
+			maxMotorForce = 0,
+		}
+		if jointType == JOINT_TYPE_DISTANCE then
+			local dx, dy = a2x - a1x, a2y - a1y
+			local currentLength = math_sqrt(dx * dx + dy * dy)
+			local hasLength = options.length ~= nil
+			local hasMin = options.minLength ~= nil
+			local hasMax = options.maxLength ~= nil
+			if hasLength and (hasMin or hasMax) then
+				validationFail(level, "bad argument #5 'options': use either length or minLength/maxLength")
+			end
+			local minLength, maxLength
+			if hasLength then
+				local length = optionNumber(options, "length", currentLength, level)
+				if length < 0 then
+					validationFail(level, "bad argument #5 'options': length must be non-negative")
+				end
+				minLength, maxLength = length, length
+			elseif hasMin or hasMax then
+				if hasMin and not hasMax then
+					validationFail(
+						level,
+						"bad argument #5 'options': maxLength is required when minLength is used without length"
+					)
+				end
+				minLength = hasMin and optionNumber(options, "minLength", 0, level) or 0
+				maxLength = optionNumber(options, "maxLength", currentLength, level)
+				if minLength < 0 or maxLength < 0 then
+					validationFail(level, "bad argument #5 'options': distance limits must be non-negative")
+				end
+				if minLength > maxLength then
+					validationFail(level, "bad argument #5 'options': minLength must not exceed maxLength")
+				end
+			else
+				minLength, maxLength = currentLength, currentLength
+			end
+			params.minLength, params.maxLength = minLength, maxLength
+		elseif jointType == JOINT_TYPE_REVOLUTE then
+			params.limitEnabled = optionBoolean(options, "enableLimit", false, level)
+			params.lowerAngle = optionNumber(options, "lowerAngle", 0, level)
+			params.upperAngle = optionNumber(options, "upperAngle", 0, level)
+			if params.lowerAngle > params.upperAngle then
+				validationFail(level, "bad argument #5 'options': lowerAngle must not exceed upperAngle")
+			end
+			params.motorEnabled = optionBoolean(options, "enableMotor", false, level)
+			params.motorSpeed = optionNumber(options, "motorSpeed", 0, level)
+			params.maxMotorTorque = optionNumber(options, "maxMotorTorque", 0, level)
+			if params.maxMotorTorque < 0 then
+				validationFail(level, "bad argument #5 'options': maxMotorTorque must be non-negative")
+			end
+		elseif jointType == JOINT_TYPE_PRISMATIC then
+			local axisX, axisY = options.axisX, options.axisY
+			if (axisX == nil) ~= (axisY == nil) then
+				validationFail(level, "bad argument #5 'options': axisX and axisY must be provided together")
+			end
+			if axisX == nil then
+				axisX, axisY = 1, 0
+			elseif type(axisX) ~= "number" or not isNumber(axisX) or type(axisY) ~= "number" or not isNumber(axisY) then
+				validationFail(level, "bad argument #5 'options': axisX and axisY must be finite numbers")
+			end
+			local axisLength = math_sqrt(axisX * axisX + axisY * axisY)
+			if axisLength <= 1e-12 then
+				validationFail(level, "bad argument #5 'options': axis must be non-zero")
+			end
+			local worldAxisX, worldAxisY = axisX / axisLength, axisY / axisLength
+			params.localAxisX = worldAxisX * math_cos(rot1) + worldAxisY * math_sin(rot1)
+			params.localAxisY = -worldAxisX * math_sin(rot1) + worldAxisY * math_cos(rot1)
+			params.referenceTranslation = (a2x - a1x) * worldAxisX + (a2y - a1y) * worldAxisY
+			params.limitEnabled = optionBoolean(options, "enableLimit", false, level)
+			params.lowerTranslation = optionNumber(options, "lowerTranslation", 0, level)
+			params.upperTranslation = optionNumber(options, "upperTranslation", 0, level)
+			if params.lowerTranslation > params.upperTranslation then
+				validationFail(level, "bad argument #5 'options': lowerTranslation must not exceed upperTranslation")
+			end
+			params.motorEnabled = optionBoolean(options, "enableMotor", false, level)
+			params.motorSpeed = optionNumber(options, "motorSpeed", 0, level)
+			params.maxMotorForce = optionNumber(options, "maxMotorForce", 0, level)
+			if params.maxMotorForce < 0 then
+				validationFail(level, "bad argument #5 'options': maxMotorForce must be non-negative")
+			end
+		end
+		return params
+	end
+
+	local function validateSerializedParams(worldData, record, context)
+		if type(record) ~= "table" then
+			validationFail(0, context .. " must be a table")
+		end
+		local id = record.id
+		if not isInteger(id) or id < 1 then
+			validationFail(0, context .. " has an invalid id")
+		end
+		local jointType = record.type
+		if type(jointType) ~= "number" or not isInteger(jointType) or not VALID_TYPES[jointType] then
+			validationFail(0, context .. " has an invalid joint type")
+		end
+		local bodyID1, bodyID2 = record.bodyID1, record.bodyID2
+		if not isInteger(bodyID1) or bodyID1 < 0 or not isInteger(bodyID2) or bodyID2 < 0 then
+			validationFail(0, context .. " has invalid body IDs")
+		end
+		if bodyID1 == 0 and bodyID2 == 0 then
+			validationFail(0, context .. " needs at least one body endpoint")
+		end
+		if bodyID1 ~= 0 and bodyID1 == bodyID2 then
+			validationFail(0, context .. " endpoints must be distinct")
+		end
+		if bodyID1 ~= 0 and not worldData.bodiesData[bodyID1] then
+			validationFail(0, context .. " references unknown body " .. tostring(bodyID1))
+		end
+		if bodyID2 ~= 0 and not worldData.bodiesData[bodyID2] then
+			validationFail(0, context .. " references unknown body " .. tostring(bodyID2))
+		end
+		local function num(key)
+			local value = record[key]
+			if type(value) ~= "number" or not isNumber(value) then
+				validationFail(0, context .. " field '" .. key .. "' must be a finite number")
+			end
+			return value
+		end
+		local function bool(key, default)
+			local value = record[key]
+			if value == nil then
+				return default
+			end
+			if type(value) ~= "boolean" then
+				validationFail(0, context .. " field '" .. key .. "' must be a boolean")
+			end
+			return value
+		end
+		local params = {
+			id = id,
+			type = jointType,
+			bodyID1 = bodyID1,
+			bodyID2 = bodyID2,
+			localAnchor1X = num("localAnchor1X"),
+			localAnchor1Y = num("localAnchor1Y"),
+			localAnchor2X = num("localAnchor2X"),
+			localAnchor2Y = num("localAnchor2Y"),
+			collideConnected = bool("collideConnected", false),
+			minLength = 0,
+			maxLength = 0,
+			referenceAngle = num("referenceAngle"),
+			limitEnabled = false,
+			lowerAngle = 0,
+			upperAngle = 0,
+			motorEnabled = false,
+			motorSpeed = 0,
+			maxMotorTorque = 0,
+			localAxisX = 1,
+			localAxisY = 0,
+			referenceTranslation = 0,
+			lowerTranslation = 0,
+			upperTranslation = 0,
+			maxMotorForce = 0,
+		}
+		if jointType == JOINT_TYPE_DISTANCE then
+			params.minLength = num("minLength")
+			params.maxLength = num("maxLength")
+			if params.minLength < 0 or params.maxLength < 0 or params.minLength > params.maxLength then
+				validationFail(0, context .. " has invalid distance limits")
+			end
+		elseif jointType == JOINT_TYPE_REVOLUTE then
+			params.limitEnabled = bool("limitEnabled", false)
+			params.lowerAngle = num("lowerAngle")
+			params.upperAngle = num("upperAngle")
+			if params.lowerAngle > params.upperAngle then
+				validationFail(0, context .. " has invalid angle limits")
+			end
+			params.motorEnabled = bool("motorEnabled", false)
+			params.motorSpeed = num("motorSpeed")
+			params.maxMotorTorque = num("maxMotorTorque")
+			if params.maxMotorTorque < 0 then
+				validationFail(0, context .. " has a negative maxMotorTorque")
+			end
+		elseif jointType == JOINT_TYPE_PRISMATIC then
+			params.localAxisX = num("localAxisX")
+			params.localAxisY = num("localAxisY")
+			local axisLength = math_sqrt(params.localAxisX * params.localAxisX + params.localAxisY * params.localAxisY)
+			if axisLength <= 1e-12 then
+				validationFail(0, context .. " has a zero-length axis")
+			end
+			params.referenceTranslation = num("referenceTranslation")
+			params.limitEnabled = bool("limitEnabled", false)
+			params.lowerTranslation = num("lowerTranslation")
+			params.upperTranslation = num("upperTranslation")
+			if params.lowerTranslation > params.upperTranslation then
+				validationFail(0, context .. " has invalid translation limits")
+			end
+			params.motorEnabled = bool("motorEnabled", false)
+			params.motorSpeed = num("motorSpeed")
+			params.maxMotorForce = num("maxMotorForce")
+			if params.maxMotorForce < 0 then
+				validationFail(0, context .. " has a negative maxMotorForce")
+			end
+		end
+		return params
+	end
+
+	local function exportRecord(joint, context)
+		local function num(key)
+			local value = joint[key]
+			if type(value) ~= "number" or not isNumber(value) then
+				validationFail(0, context .. " field '" .. key .. "' is not a finite number")
+			end
+			return value
+		end
+		return {
+			id = joint.id,
+			type = joint.type,
+			bodyID1 = joint.bodyID1,
+			bodyID2 = joint.bodyID2,
+			collideConnected = joint.collideConnected == true,
+			localAnchor1X = num("localAnchor1X"),
+			localAnchor1Y = num("localAnchor1Y"),
+			localAnchor2X = num("localAnchor2X"),
+			localAnchor2Y = num("localAnchor2Y"),
+			minLength = num("minLength"),
+			maxLength = num("maxLength"),
+			referenceAngle = num("referenceAngle"),
+			limitEnabled = joint.limitEnabled == true,
+			lowerAngle = num("lowerAngle"),
+			upperAngle = num("upperAngle"),
+			motorEnabled = joint.motorEnabled == true,
+			motorSpeed = num("motorSpeed"),
+			maxMotorTorque = num("maxMotorTorque"),
+			localAxisX = num("localAxisX"),
+			localAxisY = num("localAxisY"),
+			referenceTranslation = num("referenceTranslation"),
+			lowerTranslation = num("lowerTranslation"),
+			upperTranslation = num("upperTranslation"),
+			maxMotorForce = num("maxMotorForce"),
+		}
+	end
+
+	jointInternal.Types = TLP2D.Joint.Type
+	jointInternal.VALID_TYPES = VALID_TYPES
+	jointInternal.validateCreate = validateCreate
+	jointInternal.validateSerializedParams = validateSerializedParams
+	jointInternal.install = installJoint
+	jointInternal.remove = removeJoint
+	jointInternal.exportRecord = exportRecord
+	jointInternal.wakeConnected = jointWakeConnected
+	jointInternal.jointWorldAnchor = jointWorldAnchor
+	jointInternal.jointInvMasses = jointInvMasses
+	jointInternal.validateOptionsTable = validateOptionsTable
+
+	physicsInternal.jointsAllowCollision = jointsAllowCollision
+	physicsInternal.jointsPrepare = jointPrepare
+	physicsInternal.jointsWarmStart = jointWarmStart
+	physicsInternal.jointsSolveVelocity = jointsSolveVelocity
+	physicsInternal.jointsSolvePosition = jointSolvePosition
+	physicsInternal.removeJoint = removeJoint
 end
 
 --#endregion
@@ -5271,12 +6806,14 @@ TLP2D.Serializer = {}
 
 --- Bit mask selecting which sections World.serialize writes and
 --- World.deserialize reads. Combine values with addition (for example
---- WorldFlags.World + WorldFlags.Bodies). The default for both calls is 15.
+--- WorldFlags.World + WorldFlags.Bodies). The default for both calls is 31.
 TLP2D.Serializer.WorldFlags = {
 	World = 1,
 	Bodies = 2,
 	Colliders = 4,
 	Triggers = 8,
+	Joints = 16,
+	All = 31,
 }
 
 local function serializerHasFlag(flags, bit)
@@ -5317,11 +6854,12 @@ local function serializerBuildWorldEnvelope(worldData, flags)
 		error(message, 0)
 	end
 	local envelope = {
-		version = 2,
+		version = 3,
 		flags = flags,
 		latestBodyID = worldData.bodyLatestID,
 		latestColliderID = worldData.colliderLatestID,
 		latestTriggerID = worldData.triggerLatestID,
+		latestJointID = worldData.jointLatestID or 0,
 	}
 	if serializerHasFlag(flags, 2) then
 		local bodyIDs = {}
@@ -5459,6 +6997,38 @@ local function serializerBuildWorldEnvelope(worldData, flags)
 		end
 		envelope.triggers = triggerRecords
 	end
+	if serializerHasFlag(flags, 16) then
+		local jointIDs = {}
+		for i = 1, #worldData.jointIDs do
+			jointIDs[#jointIDs + 1] = worldData.jointIDs[i]
+		end
+		table_sort(jointIDs)
+		local jointRecords = {}
+		local serialBodiesSet = worldData.serializableBodiesSet
+		local hasBodiesFlag = serializerHasFlag(flags, 2)
+		for index = 1, #jointIDs do
+			local jointID = jointIDs[index]
+			local joint = worldData.jointsData[jointID]
+			local context = "joint " .. tostring(jointID)
+			if not joint then
+				fail(context .. ": joint is missing its data")
+			end
+			if hasBodiesFlag then
+				if joint.bodyID1 ~= 0 and not serialBodiesSet[joint.bodyID1] then
+					fail(context .. " references non-serializable body " .. tostring(joint.bodyID1))
+				end
+				if joint.bodyID2 ~= 0 and not serialBodiesSet[joint.bodyID2] then
+					fail(context .. " references non-serializable body " .. tostring(joint.bodyID2))
+				end
+			end
+			local okExport, record = pcall(jointInternal.exportRecord, joint, context)
+			if not okExport then
+				fail(tostring(record))
+			end
+			jointRecords[#jointRecords + 1] = record
+		end
+		envelope.joints = jointRecords
+	end
 	if serializerHasFlag(flags, 1) then
 		local boundary
 		if worldData.boundary then
@@ -5494,11 +7064,13 @@ local function serializerCheckEnvelope(envelope)
 		error("serialized data must contain a table envelope", 0)
 	end
 	local flags = envelope.flags
-	if not isInteger(flags) or flags < 0 or flags > 15 then
-		error("serialized flags must be an integer between 0 and 15", 0)
-	end
-	if envelope.version ~= 2 then
+	local version = envelope.version
+	if version ~= 2 and version ~= 3 then
 		error("unsupported serialized data version " .. tostring(envelope.version), 0)
+	end
+	local maxFlags = version == 2 and 15 or 31
+	if not isInteger(flags) or flags < 0 or flags > maxFlags then
+		error("serialized flags must be an integer between 0 and " .. tostring(maxFlags), 0)
 	end
 	if not isInteger(envelope.latestBodyID) or envelope.latestBodyID < 0 then
 		error("serialized latestBodyID must be a non-negative integer", 0)
@@ -5509,6 +7081,13 @@ local function serializerCheckEnvelope(envelope)
 	if not isInteger(envelope.latestTriggerID) or envelope.latestTriggerID < 0 then
 		error("serialized latestTriggerID must be a non-negative integer", 0)
 	end
+	if version == 3 then
+		if not isInteger(envelope.latestJointID) or envelope.latestJointID < 0 then
+			error("serialized latestJointID must be a non-negative integer", 0)
+		end
+	elseif envelope.latestJointID ~= nil then
+		error("serialized latestJointID requires version 3 data", 0)
+	end
 	if serializerHasFlag(flags, 1) then
 		if type(envelope.world) ~= "table" then
 			error("serialized world settings must be a table", 0)
@@ -5516,9 +7095,9 @@ local function serializerCheckEnvelope(envelope)
 	elseif envelope.world ~= nil then
 		error("serialized world settings are present but the World flag is unset", 0)
 	end
-	local lists = { "bodies", "colliders", "triggers" }
-	local bits = { 2, 4, 8 }
-	for l = 1, 3 do
+	local lists = { "bodies", "colliders", "triggers", "joints" }
+	local bits = { 2, 4, 8, 16 }
+	for l = 1, 4 do
 		local list = envelope[lists[l]]
 		if serializerHasFlag(flags, bits[l]) then
 			if type(list) ~= "table" then
@@ -5606,18 +7185,20 @@ else
 end
 
 --- Validate an optional WorldFlags argument and return the default 15 when nil.
+--- Validate an optional WorldFlags argument and return the default 31 when nil.
 --- This internal helper lives on physicsInternal so it is not a public member.
 function physicsInternal.serializerValidateFlags(flags, argIndex, level)
 	if flags == nil then
-		return 15
+		return 31
 	end
-	if type(flags) ~= "number" or not isInteger(flags) or flags < 0 or flags > 15 then
-		error(string_format("bad argument #%d 'flags': integer between 0 and 15 expected", argIndex), level + 1)
+	if type(flags) ~= "number" or not isInteger(flags) or flags < 0 or flags > 31 then
+		error(string_format("bad argument #%d 'flags': integer between 0 and 31 expected", argIndex), level + 1)
 	end
 	return flags
 end
 
 --- Return true when every bit in mask is set in flags (flags are 0..15).
+--- Return true when every bit in mask is set in flags (flags are 0..31).
 physicsInternal.serializerHasFlag = serializerHasFlag
 
 --#endregion
@@ -6159,6 +7740,32 @@ function worldInternal.resetContacts(worldData)
 	worldData.contactCache = {}
 end
 
+function worldInternal.clearPendingForces(worldData)
+	local bodyCaches = worldData.bodyCaches
+	local bodyIDs = worldData.bodyIDs
+	for i = 1, #bodyIDs do
+		local cache = bodyCaches[bodyIDs[i]]
+		if cache then
+			cache.forceX = 0
+			cache.forceY = 0
+			cache.torque = 0
+		end
+	end
+end
+
+function worldInternal.deactivatePairContacts(worldData, bodyID1, bodyID2)
+	local contacts = worldData.contacts
+	for i = #contacts, 1, -1 do
+		local contact = contacts[i]
+		if
+			(contact.bodyID1 == bodyID1 and contact.bodyID2 == bodyID2)
+			or (contact.bodyID1 == bodyID2 and contact.bodyID2 == bodyID1)
+		then
+			worldInternal.deactivateContact(worldData, contact)
+		end
+	end
+end
+
 function worldInternal.resetBodyContacts(worldData, bodyID)
 	local contacts = worldData.contacts
 	for i = #contacts, 1, -1 do
@@ -6599,6 +8206,9 @@ function TLP2D.World.create(options)
 		triggersData = {},
 		triggerCaches = {},
 		triggerIDs = {},
+		jointLatestID = 0,
+		jointsData = {},
+		jointIDs = {},
 		serializableBodyIDs = {},
 		serializableBodiesSet = {},
 		serializableColliderIDs = {},
@@ -6669,6 +8279,8 @@ function TLP2D.World.clearBodies(worldID)
 	worldData.triggersData = {}
 	worldData.triggerCaches = {}
 	worldData.triggerIDs = {}
+	worldData.jointsData = {}
+	worldData.jointIDs = {}
 	worldData.serializableBodyIDs = {}
 	worldData.serializableBodiesSet = {}
 	worldData.serializableColliderIDs = {}
@@ -6773,6 +8385,15 @@ function TLP2D.World.destroyBody(worldID, bodyID)
 	end
 	local bodyCache = worldData.bodyCaches[bodyID]
 	if bodyCache then
+		if bodyCache.jointIDs then
+			local jointIDs = {}
+			for i = 1, #bodyCache.jointIDs do
+				jointIDs[i] = bodyCache.jointIDs[i]
+			end
+			for i = 1, #jointIDs do
+				physicsInternal.removeJoint(worldData, jointIDs[i])
+			end
+		end
 		local colliderIDs = {}
 		for i = 1, #bodyCache.colliderIDs do
 			colliderIDs[i] = bodyCache.colliderIDs[i]
@@ -8583,6 +10204,18 @@ function worldInternal.tryPair(worldData, colliderID, otherColliderID, stepIndex
 	local lowerColliderCache = colliderCaches[lowerID]
 	local higherColliderCache = colliderCaches[higherID]
 	if
+		not physicsInternal.jointsAllowCollision(
+			worldData,
+			lowerData[COLLIDER_DATA_BODY],
+			higherData[COLLIDER_DATA_BODY]
+		)
+	then
+		if record and record.active then
+			worldInternal.deactivateContact(worldData, record)
+		end
+		return
+	end
+	if
 		not physicsInternal.colliderIsAttachedShaped(lowerData, lowerColliderCache)
 		or not physicsInternal.colliderIsAttachedShaped(higherData, higherColliderCache)
 	then
@@ -8929,6 +10562,54 @@ function worldInternal.updateIslandsAndWake(worldData)
 				cache2.sleepBlocked = true
 				cache2.awake = true
 				cache2.sleepTime = 0
+			end
+		end
+	end
+	local jointsData = worldData.jointsData
+	local jointIDs = worldData.jointIDs
+	for j = 1, #jointIDs do
+		local joint = jointsData and jointsData[jointIDs[j]]
+		if joint then
+			local bodyID1, bodyID2 = joint.bodyID1, joint.bodyID2
+			local jd1 = bodyID1 ~= 0 and bodiesData[bodyID1] or nil
+			local jd2 = bodyID2 ~= 0 and bodiesData[bodyID2] or nil
+			local jc1 = bodyID1 ~= 0 and bodyCaches[bodyID1] or nil
+			local jc2 = bodyID2 ~= 0 and bodyCaches[bodyID2] or nil
+			local jt1 = jd1 and jd1[BODY_DATA_TYPE] or 0
+			local jt2 = jd2 and jd2[BODY_DATA_TYPE] or 0
+			local dyn1 = jt1 == TLP2D_Body_Type_Dynamic
+			local dyn2 = jt2 == TLP2D_Body_Type_Dynamic
+			if dyn1 and dyn2 then
+				worldInternal.unionIslands(worldData, bodyID1, bodyID2)
+				if joint.motorEnabled and jc1 and jc2 then
+					jc1.sleepBlocked, jc2.sleepBlocked = true, true
+					jc1.awake, jc2.awake = true, true
+					jc1.sleepTime, jc2.sleepTime = 0, 0
+				end
+			elseif dyn1 then
+				local movingKinematic = false
+				if jt2 == TLP2D_Body_Type_Kinematic and jd2 then
+					movingKinematic = jd2[BODY_DATA_LINEAR_VELOCITY_X] ~= 0
+						or jd2[BODY_DATA_LINEAR_VELOCITY_Y] ~= 0
+						or jd2[BODY_DATA_ANGULAR_VELOCITY] ~= 0
+				end
+				if jc1 and (joint.motorEnabled or movingKinematic) then
+					jc1.sleepBlocked = true
+					jc1.awake = true
+					jc1.sleepTime = 0
+				end
+			elseif dyn2 then
+				local movingKinematic = false
+				if jt1 == TLP2D_Body_Type_Kinematic and jd1 then
+					movingKinematic = jd1[BODY_DATA_LINEAR_VELOCITY_X] ~= 0
+						or jd1[BODY_DATA_LINEAR_VELOCITY_Y] ~= 0
+						or jd1[BODY_DATA_ANGULAR_VELOCITY] ~= 0
+				end
+				if jc2 and (joint.motorEnabled or movingKinematic) then
+					jc2.sleepBlocked = true
+					jc2.awake = true
+					jc2.sleepTime = 0
+				end
 			end
 		end
 	end
@@ -9661,6 +11342,7 @@ end
 
 function worldInternal.physicsStep(worldData, deltaTime)
 	worldData.stepIndex = worldData.stepIndex + 1
+	worldData.lastStepDeltaTime = deltaTime
 	local stepIndex = worldData.stepIndex
 	local bodiesData = worldData.bodiesData
 	local bodyCaches = worldData.bodyCaches
@@ -9680,6 +11362,9 @@ function worldInternal.physicsStep(worldData, deltaTime)
 		if bodyType == TLP2D_Body_Type_Dynamic then
 			bodyCache.positionCorrectionMagnitude = 0
 			bodyCache.sleepBlocked = false
+			if bodyCache.forceX ~= 0 or bodyCache.forceY ~= 0 or bodyCache.torque ~= 0 then
+				bodyCache.sleepBlocked = true
+			end
 			if bodyCache.awake then
 				if gravityDeltaX ~= 0 then
 					bodyData[BODY_DATA_LINEAR_VELOCITY_X] = bodyData[BODY_DATA_LINEAR_VELOCITY_X] + gravityDeltaX
@@ -9687,6 +11372,7 @@ function worldInternal.physicsStep(worldData, deltaTime)
 				if gravityDeltaY ~= 0 then
 					bodyData[BODY_DATA_LINEAR_VELOCITY_Y] = bodyData[BODY_DATA_LINEAR_VELOCITY_Y] + gravityDeltaY
 				end
+				physicsInternal.bodyApplyForces(bodyData, bodyCache, deltaTime)
 				physicsInternal.bodyUpdate(bodyData, bodyCache, deltaTime)
 			end
 		elseif bodyType == TLP2D_Body_Type_Kinematic then
@@ -9724,6 +11410,8 @@ function worldInternal.physicsStep(worldData, deltaTime)
 	worldInternal.updateIslandsAndWake(worldData)
 	physicsInternal.prepareContacts(worldData)
 	physicsInternal.warmStartContacts(worldData)
+	physicsInternal.jointsPrepare(worldData)
+	physicsInternal.jointsWarmStart(worldData)
 	physicsInternal.solveVelocityIterations(worldData)
 	physicsInternal.solvePositionIterations(worldData)
 	worldInternal.updateSleep(worldData, deltaTime)
@@ -9765,6 +11453,7 @@ function TLP2D.World.tick(worldID, deltaTime)
 	local fixedStep = worldData.fixedStep
 	if not fixedStep then
 		worldInternal.advance(worldData, deltaTime)
+		worldInternal.clearPendingForces(worldData)
 		return 1
 	end
 	local accumulator = worldData.accumulator + deltaTime
@@ -9782,6 +11471,9 @@ function TLP2D.World.tick(worldID, deltaTime)
 		end
 	end
 	worldData.accumulator = accumulator
+	if steps > 0 then
+		worldInternal.clearPendingForces(worldData)
+	end
 	return steps
 end
 
@@ -9797,6 +11489,7 @@ function TLP2D.World.step(worldID, deltaTime)
 	end
 	local worldData = worldInternal.getDataOrError(worldID)
 	worldInternal.advance(worldData, deltaTime)
+	worldInternal.clearPendingForces(worldData)
 end
 
 --- Get the number of active cached contacts, including sleeping contacts.
@@ -10322,6 +12015,58 @@ function worldInternal.restoreWorld(worldData, envelope, flags)
 	end
 	tempWorld.triggersData = newTriggersData
 	tempWorld.triggerCaches = newTriggerCaches
+	local newJointsData, newJointIDs = {}, {}
+	local maxJointID = 0
+	tempWorld.jointsData = newJointsData
+	tempWorld.jointIDs = newJointIDs
+	if hasFlag(flags, 16) then
+		local jointRecords = envelope.joints
+		if type(jointRecords) ~= "table" then
+			fail("joints must be an array")
+		end
+		for index = 1, #jointRecords do
+			local record = jointRecords[index]
+			local rawID = type(record) == "table" and record.id or nil
+			local context = "joint " .. tostring(rawID or index)
+			local ok, params = pcall(jointInternal.validateSerializedParams, tempWorld, record, context)
+			if not ok then
+				fail(tostring(params))
+			end
+			local jointID = params.id
+			if newJointsData[jointID] then
+				fail(context .. " is duplicated")
+			end
+			jointInternal.install(tempWorld, jointID, params)
+			if jointID > maxJointID then
+				maxJointID = jointID
+			end
+		end
+		if envelope.latestJointID < maxJointID then
+			fail("latestJointID is smaller than joint id " .. tostring(maxJointID))
+		end
+	else
+		local oldIDs = worldData.jointIDs or {}
+		local oldData = worldData.jointsData or {}
+		for i = 1, #oldIDs do
+			local jointID = oldIDs[i]
+			local sourceJoint = oldData[jointID]
+			if sourceJoint then
+				local context = "joint " .. tostring(jointID)
+				local okExport, record = pcall(jointInternal.exportRecord, sourceJoint, context)
+				if not okExport then
+					fail(tostring(record))
+				end
+				local ok, params = pcall(jointInternal.validateSerializedParams, tempWorld, record, context)
+				if not ok then
+					fail(tostring(params))
+				end
+				jointInternal.install(tempWorld, jointID, params)
+				if jointID > maxJointID then
+					maxJointID = jointID
+				end
+			end
+		end
+	end
 	table_sort(newBodyIDs)
 	table_sort(newColliderIDs)
 	table_sort(newTriggerIDs)
@@ -10402,6 +12147,15 @@ function worldInternal.restoreWorld(worldData, envelope, flags)
 	if (hasFlag(flags, 1) or hasFlag(flags, 8)) and latestTriggerID < maxTriggerID then
 		latestTriggerID = maxTriggerID
 	end
+	local latestJointID
+	if hasFlag(flags, 1) then
+		latestJointID = envelope.latestJointID or 0
+	else
+		latestJointID = worldData.jointLatestID or 0
+	end
+	if (hasFlag(flags, 1) or hasFlag(flags, 16)) and latestJointID < maxJointID then
+		latestJointID = maxJointID
+	end
 	worldData.bodiesData = newBodiesData
 	worldData.bodyCaches = newBodyCaches
 	worldData.bodyIDs = newBodyIDs
@@ -10411,9 +12165,12 @@ function worldInternal.restoreWorld(worldData, envelope, flags)
 	worldData.triggersData = newTriggersData
 	worldData.triggerCaches = newTriggerCaches
 	worldData.triggerIDs = newTriggerIDs
+	worldData.jointsData = newJointsData
+	worldData.jointIDs = newJointIDs
 	worldData.bodyLatestID = latestBodyID
 	worldData.colliderLatestID = latestColliderID
 	worldData.triggerLatestID = latestTriggerID
+	worldData.jointLatestID = latestJointID
 	worldData.serializableBodyIDs = newSerialBodyIDs
 	worldData.serializableBodiesSet = newSerialBodiesSet
 	worldData.serializableColliderIDs = newSerialColliderIDs
@@ -10471,9 +12228,9 @@ function worldInternal.restoreWorld(worldData, envelope, flags)
 end
 
 --- Serialize a world into a snapshot string using the active serializer backend.
---- Only bodies, colliders and triggers marked serializable are included.
+--- Only bodies, colliders, triggers and joints marked serializable are included.
 ---@param worldID TLP2D.WorldID World ID.
----@param flags? integer Bit mask matching TLP2D.Serializer.WorldFlags (default 15).
+---@param flags? integer Bit mask matching TLP2D.Serializer.WorldFlags (default 31).
 ---@return string buffer Serialized snapshot.
 function TLP2D.World.serialize(worldID, flags)
 	local worldData = worldInternal.getDataOrError(worldID)
@@ -10514,6 +12271,9 @@ function TLP2D.World.deserialize(worldID, buffer, flags)
 		if hasFlag(requestedFlags, 8) and not hasFlag(envelope.flags, 8) then
 			missing = missing + 8
 		end
+		if hasFlag(requestedFlags, 16) and not hasFlag(envelope.flags, 16) then
+			missing = missing + 16
+		end
 		if missing ~= 0 then
 			error(
 				"cannot deserialize world: snapshot was not saved with requested flags "
@@ -10529,6 +12289,490 @@ function TLP2D.World.deserialize(worldID, buffer, flags)
 	worldInternal.restoreWorld(worldData, envelope, effectiveFlags)
 end
 
+--#endregion
+--#region Forces and joints public API
+do
+	local JOINT_TYPE_DISTANCE = TLP2D.Joint.Type.Distance
+	local JOINT_TYPE_REVOLUTE = TLP2D.Joint.Type.Revolute
+	local JOINT_TYPE_PRISMATIC = TLP2D.Joint.Type.Prismatic
+
+	local function wakeWithForce(worldData, bodyID, bodyCache)
+		worldInternal.wakeBody(worldData, bodyID)
+		bodyCache.sleepBlocked = true
+	end
+
+	local function prepareImpulseBody(bodyData, bodyCache)
+		local _, invMass = physicsInternal.bodyGetMass(bodyData, bodyCache)
+		local _, invAngular = physicsInternal.bodyGetAngularMass(bodyData, bodyCache)
+		return invMass or 0, invAngular or 0
+	end
+
+	local function getJointOrError(worldID, jointID, extraLevel)
+		local worldData = worldInternal.getDataOrError(worldID, 1 + (extraLevel or 0))
+		local joint = worldData.jointsData and worldData.jointsData[jointID]
+		if not joint then
+			error(
+				string_format("bad argument #2 'jointID': joint %s not found", tostring(jointID)),
+				3 + (extraLevel or 0)
+			)
+		end
+		return joint, worldData
+	end
+
+	local function expectJointType(joint, jointType, typeName)
+		if joint.type ~= jointType then
+			error(
+				string_format("bad argument #2 'jointID': joint %s is not a %s joint", tostring(joint.id), typeName),
+				4
+			)
+		end
+	end
+
+	local function resetJointSolveState(joint)
+		joint.lastSolvedStep = -1
+	end
+
+	local function getJointBodyRotation(worldData, bodyID)
+		if bodyID == 0 then
+			return 0
+		end
+		return worldData.bodiesData[bodyID][BODY_DATA_ROTATION]
+	end
+
+	local function getJointBodyData(worldData, bodyID)
+		if bodyID == 0 then
+			return nil
+		end
+		return worldData.bodiesData[bodyID]
+	end
+
+	--- Apply a force to a dynamic body for the next physics step. Force is
+	--- accumulated and cleared after the next World.tick/World.step that runs
+	--- at least one physics step. Non-dynamic bodies are ignored.
+	function TLP2D.World.applyForce(worldID, bodyID, forceX, forceY)
+		assertFiniteNumber(forceX, 3, "forceX", 1)
+		assertFiniteNumber(forceY, 4, "forceY", 1)
+		local bodyData, worldData = worldInternal.getBodyDataOrError(worldID, bodyID)
+		if bodyData[BODY_DATA_TYPE] ~= TLP2D_Body_Type_Dynamic then
+			return
+		end
+		local cache = worldData.bodyCaches[bodyID]
+		cache.forceX = cache.forceX + forceX
+		cache.forceY = cache.forceY + forceY
+		if forceX ~= 0 or forceY ~= 0 then
+			wakeWithForce(worldData, bodyID, cache)
+		end
+	end
+
+	function TLP2D.World.applyTorque(worldID, bodyID, torque)
+		assertFiniteNumber(torque, 3, "torque", 1)
+		local bodyData, worldData = worldInternal.getBodyDataOrError(worldID, bodyID)
+		if bodyData[BODY_DATA_TYPE] ~= TLP2D_Body_Type_Dynamic then
+			return
+		end
+		local cache = worldData.bodyCaches[bodyID]
+		cache.torque = cache.torque + torque
+		if torque ~= 0 then
+			wakeWithForce(worldData, bodyID, cache)
+		end
+	end
+
+	function TLP2D.World.applyForceAtPoint(worldID, bodyID, forceX, forceY, pointX, pointY)
+		assertFiniteNumber(forceX, 3, "forceX", 1)
+		assertFiniteNumber(forceY, 4, "forceY", 1)
+		assertFiniteNumber(pointX, 5, "pointX", 1)
+		assertFiniteNumber(pointY, 6, "pointY", 1)
+		local bodyData, worldData = worldInternal.getBodyDataOrError(worldID, bodyID)
+		if bodyData[BODY_DATA_TYPE] ~= TLP2D_Body_Type_Dynamic then
+			return
+		end
+		local cache = worldData.bodyCaches[bodyID]
+		local rx = pointX - bodyData[BODY_DATA_POSITION_X]
+		local ry = pointY - bodyData[BODY_DATA_POSITION_Y]
+		local torque = rx * forceY - ry * forceX
+		cache.forceX = cache.forceX + forceX
+		cache.forceY = cache.forceY + forceY
+		cache.torque = cache.torque + torque
+		if forceX ~= 0 or forceY ~= 0 or torque ~= 0 then
+			wakeWithForce(worldData, bodyID, cache)
+		end
+	end
+
+	function TLP2D.World.applyImpulse(worldID, bodyID, impulseX, impulseY)
+		assertFiniteNumber(impulseX, 3, "impulseX", 1)
+		assertFiniteNumber(impulseY, 4, "impulseY", 1)
+		local bodyData, worldData = worldInternal.getBodyDataOrError(worldID, bodyID)
+		if bodyData[BODY_DATA_TYPE] ~= TLP2D_Body_Type_Dynamic then
+			return
+		end
+		if impulseX == 0 and impulseY == 0 then
+			return
+		end
+		local cache = worldData.bodyCaches[bodyID]
+		local invMass = prepareImpulseBody(bodyData, cache)
+		bodyData[BODY_DATA_LINEAR_VELOCITY_X] = bodyData[BODY_DATA_LINEAR_VELOCITY_X] + impulseX * invMass
+		bodyData[BODY_DATA_LINEAR_VELOCITY_Y] = bodyData[BODY_DATA_LINEAR_VELOCITY_Y] + impulseY * invMass
+		worldInternal.wakeBody(worldData, bodyID)
+	end
+
+	function TLP2D.World.applyAngularImpulse(worldID, bodyID, impulse)
+		assertFiniteNumber(impulse, 3, "impulse", 1)
+		local bodyData, worldData = worldInternal.getBodyDataOrError(worldID, bodyID)
+		if bodyData[BODY_DATA_TYPE] ~= TLP2D_Body_Type_Dynamic then
+			return
+		end
+		if impulse == 0 then
+			return
+		end
+		local cache = worldData.bodyCaches[bodyID]
+		local _, invAngular = prepareImpulseBody(bodyData, cache)
+		bodyData[BODY_DATA_ANGULAR_VELOCITY] = bodyData[BODY_DATA_ANGULAR_VELOCITY] + impulse * invAngular
+		worldInternal.wakeBody(worldData, bodyID)
+	end
+
+	function TLP2D.World.applyImpulseAtPoint(worldID, bodyID, impulseX, impulseY, pointX, pointY)
+		assertFiniteNumber(impulseX, 3, "impulseX", 1)
+		assertFiniteNumber(impulseY, 4, "impulseY", 1)
+		assertFiniteNumber(pointX, 5, "pointX", 1)
+		assertFiniteNumber(pointY, 6, "pointY", 1)
+		local bodyData, worldData = worldInternal.getBodyDataOrError(worldID, bodyID)
+		if bodyData[BODY_DATA_TYPE] ~= TLP2D_Body_Type_Dynamic then
+			return
+		end
+		local rx = pointX - bodyData[BODY_DATA_POSITION_X]
+		local ry = pointY - bodyData[BODY_DATA_POSITION_Y]
+		local torque = rx * impulseY - ry * impulseX
+		if impulseX == 0 and impulseY == 0 and torque == 0 then
+			return
+		end
+		local cache = worldData.bodyCaches[bodyID]
+		local invMass, invAngular = prepareImpulseBody(bodyData, cache)
+		bodyData[BODY_DATA_LINEAR_VELOCITY_X] = bodyData[BODY_DATA_LINEAR_VELOCITY_X] + impulseX * invMass
+		bodyData[BODY_DATA_LINEAR_VELOCITY_Y] = bodyData[BODY_DATA_LINEAR_VELOCITY_Y] + impulseY * invMass
+		bodyData[BODY_DATA_ANGULAR_VELOCITY] = bodyData[BODY_DATA_ANGULAR_VELOCITY] + torque * invAngular
+		worldInternal.wakeBody(worldData, bodyID)
+	end
+
+	function TLP2D.World.clearBodyForces(worldID, bodyID)
+		local _, worldData = worldInternal.getBodyDataOrError(worldID, bodyID)
+		local cache = worldData.bodyCaches[bodyID]
+		cache.forceX = 0
+		cache.forceY = 0
+		cache.torque = 0
+	end
+
+	function TLP2D.World.clearForces(worldID)
+		worldInternal.clearPendingForces(worldInternal.getDataOrError(worldID, 1))
+	end
+
+	function TLP2D.World.getBodyForce(worldID, bodyID)
+		local _, worldData = worldInternal.getBodyDataOrError(worldID, bodyID)
+		local cache = worldData.bodyCaches[bodyID]
+		return cache.forceX, cache.forceY
+	end
+
+	function TLP2D.World.getBodyTorque(worldID, bodyID)
+		local _, worldData = worldInternal.getBodyDataOrError(worldID, bodyID)
+		return worldData.bodyCaches[bodyID].torque
+	end
+
+	function TLP2D.World.createJoint(worldID, jointType, bodyID1, bodyID2, options)
+		local worldData = worldInternal.getDataOrError(worldID, 1)
+		local params = jointInternal.validateCreate(worldData, jointType, bodyID1, bodyID2, options, 4)
+		worldData.jointLatestID = worldData.jointLatestID + 1
+		local jointID = worldData.jointLatestID
+		local joint = jointInternal.install(worldData, jointID, params)
+		jointInternal.wakeConnected(worldData, joint)
+		if not joint.collideConnected and joint.bodyID1 ~= 0 and joint.bodyID2 ~= 0 then
+			worldInternal.deactivatePairContacts(worldData, joint.bodyID1, joint.bodyID2)
+		end
+		return jointID
+	end
+
+	function TLP2D.World.destroyJoint(worldID, jointID)
+		local joint, worldData = getJointOrError(worldID, jointID)
+		jointInternal.remove(worldData, joint.id)
+		if joint.bodyID1 ~= 0 and joint.bodyID2 ~= 0 then
+			worldInternal.deactivatePairContacts(worldData, joint.bodyID1, joint.bodyID2)
+		end
+	end
+
+	function TLP2D.World.hasJoint(worldID, jointID)
+		local worldData = worldInternal.getDataOrError(worldID, 1)
+		return worldData.jointsData[jointID] ~= nil
+	end
+
+	function TLP2D.World.getJointType(worldID, jointID)
+		local joint = getJointOrError(worldID, jointID)
+		return joint.type
+	end
+
+	function TLP2D.World.iterateJointIDs(worldID)
+		local worldData = worldInternal.getDataOrError(worldID, 1)
+		return ipairs(worldData.jointIDs)
+	end
+
+	function TLP2D.World.getJointBodies(worldID, jointID)
+		local joint = getJointOrError(worldID, jointID)
+		return joint.bodyID1, joint.bodyID2
+	end
+
+	function TLP2D.World.getJointAnchor1(worldID, jointID)
+		local joint, worldData = getJointOrError(worldID, jointID)
+		return jointInternal.jointWorldAnchor(
+			getJointBodyData(worldData, joint.bodyID1),
+			joint.bodyID1,
+			joint.localAnchor1X,
+			joint.localAnchor1Y
+		)
+	end
+
+	function TLP2D.World.getJointAnchor2(worldID, jointID)
+		local joint, worldData = getJointOrError(worldID, jointID)
+		return jointInternal.jointWorldAnchor(
+			getJointBodyData(worldData, joint.bodyID2),
+			joint.bodyID2,
+			joint.localAnchor2X,
+			joint.localAnchor2Y
+		)
+	end
+
+	function TLP2D.World.getJointCollideConnected(worldID, jointID)
+		local joint = getJointOrError(worldID, jointID)
+		return joint.collideConnected == true
+	end
+
+	function TLP2D.World.setJointCollideConnected(worldID, jointID, collideConnected)
+		if type(collideConnected) ~= "boolean" then
+			error("bad argument #3 'collideConnected': boolean expected got " .. type(collideConnected), 2)
+		end
+		local joint, worldData = getJointOrError(worldID, jointID)
+		joint.collideConnected = collideConnected
+		resetJointSolveState(joint)
+		jointInternal.wakeConnected(worldData, joint)
+		if not collideConnected and joint.bodyID1 ~= 0 and joint.bodyID2 ~= 0 then
+			worldInternal.deactivatePairContacts(worldData, joint.bodyID1, joint.bodyID2)
+		end
+	end
+
+	-- Distance joint accessors
+	function TLP2D.World.getDistanceJointLimits(worldID, jointID)
+		local joint = getJointOrError(worldID, jointID)
+		expectJointType(joint, JOINT_TYPE_DISTANCE, "distance")
+		return joint.minLength, joint.maxLength
+	end
+
+	function TLP2D.World.setDistanceJointLimits(worldID, jointID, minLength, maxLength)
+		assertFiniteNumber(minLength, 3, "minLength", 1)
+		assertFiniteNumber(maxLength, 4, "maxLength", 1)
+		if minLength < 0 or maxLength < 0 then
+			error("bad argument #3 'minLength': distance limits must be non-negative", 2)
+		end
+		if minLength > maxLength then
+			error("bad argument #3 'minLength': must not exceed maxLength", 2)
+		end
+		local joint, worldData = getJointOrError(worldID, jointID)
+		expectJointType(joint, JOINT_TYPE_DISTANCE, "distance")
+		joint.minLength = minLength
+		joint.maxLength = maxLength
+		resetJointSolveState(joint)
+		jointInternal.wakeConnected(worldData, joint)
+	end
+
+	-- Revolute joint accessors
+	function TLP2D.World.getRevoluteJointReferenceAngle(worldID, jointID)
+		local joint = getJointOrError(worldID, jointID)
+		expectJointType(joint, JOINT_TYPE_REVOLUTE, "revolute")
+		return joint.referenceAngle
+	end
+
+	function TLP2D.World.getRevoluteJointAngle(worldID, jointID)
+		local joint, worldData = getJointOrError(worldID, jointID)
+		expectJointType(joint, JOINT_TYPE_REVOLUTE, "revolute")
+		local rot1 = getJointBodyRotation(worldData, joint.bodyID1)
+		local rot2 = getJointBodyRotation(worldData, joint.bodyID2)
+		return rot2 - rot1 - joint.referenceAngle
+	end
+
+	function TLP2D.World.getRevoluteJointLimitEnabled(worldID, jointID)
+		local joint = getJointOrError(worldID, jointID)
+		expectJointType(joint, JOINT_TYPE_REVOLUTE, "revolute")
+		return joint.limitEnabled == true
+	end
+
+	function TLP2D.World.setRevoluteJointLimitEnabled(worldID, jointID, enabled)
+		if type(enabled) ~= "boolean" then
+			error("bad argument #3 'enabled': boolean expected got " .. type(enabled), 2)
+		end
+		local joint, worldData = getJointOrError(worldID, jointID)
+		expectJointType(joint, JOINT_TYPE_REVOLUTE, "revolute")
+		joint.limitEnabled = enabled
+		resetJointSolveState(joint)
+		jointInternal.wakeConnected(worldData, joint)
+	end
+
+	function TLP2D.World.getRevoluteJointLimits(worldID, jointID)
+		local joint = getJointOrError(worldID, jointID)
+		expectJointType(joint, JOINT_TYPE_REVOLUTE, "revolute")
+		return joint.lowerAngle, joint.upperAngle
+	end
+
+	function TLP2D.World.setRevoluteJointLimits(worldID, jointID, lowerAngle, upperAngle)
+		assertFiniteNumber(lowerAngle, 3, "lowerAngle", 1)
+		assertFiniteNumber(upperAngle, 4, "upperAngle", 1)
+		if lowerAngle > upperAngle then
+			error("bad argument #3 'lowerAngle': must not exceed upperAngle", 2)
+		end
+		local joint, worldData = getJointOrError(worldID, jointID)
+		expectJointType(joint, JOINT_TYPE_REVOLUTE, "revolute")
+		joint.lowerAngle = lowerAngle
+		joint.upperAngle = upperAngle
+		resetJointSolveState(joint)
+		jointInternal.wakeConnected(worldData, joint)
+	end
+
+	function TLP2D.World.getRevoluteJointMotorEnabled(worldID, jointID)
+		local joint = getJointOrError(worldID, jointID)
+		expectJointType(joint, JOINT_TYPE_REVOLUTE, "revolute")
+		return joint.motorEnabled == true
+	end
+
+	function TLP2D.World.setRevoluteJointMotorEnabled(worldID, jointID, enabled)
+		if type(enabled) ~= "boolean" then
+			error("bad argument #3 'enabled': boolean expected got " .. type(enabled), 2)
+		end
+		local joint, worldData = getJointOrError(worldID, jointID)
+		expectJointType(joint, JOINT_TYPE_REVOLUTE, "revolute")
+		joint.motorEnabled = enabled
+		resetJointSolveState(joint)
+		jointInternal.wakeConnected(worldData, joint)
+	end
+
+	function TLP2D.World.getRevoluteJointMotor(worldID, jointID)
+		local joint = getJointOrError(worldID, jointID)
+		expectJointType(joint, JOINT_TYPE_REVOLUTE, "revolute")
+		return joint.motorSpeed, joint.maxMotorTorque
+	end
+
+	function TLP2D.World.setRevoluteJointMotor(worldID, jointID, motorSpeed, maxMotorTorque)
+		assertFiniteNumber(motorSpeed, 3, "motorSpeed", 1)
+		assertFiniteNumber(maxMotorTorque, 4, "maxMotorTorque", 1)
+		if maxMotorTorque < 0 then
+			error("bad argument #4 'maxMotorTorque': must be non-negative", 2)
+		end
+		local joint, worldData = getJointOrError(worldID, jointID)
+		expectJointType(joint, JOINT_TYPE_REVOLUTE, "revolute")
+		joint.motorSpeed = motorSpeed
+		joint.maxMotorTorque = maxMotorTorque
+		resetJointSolveState(joint)
+		jointInternal.wakeConnected(worldData, joint)
+	end
+
+	-- Prismatic joint accessors
+	function TLP2D.World.getPrismaticJointAxis(worldID, jointID)
+		local joint, worldData = getJointOrError(worldID, jointID)
+		expectJointType(joint, JOINT_TYPE_PRISMATIC, "prismatic")
+		local rotation = getJointBodyRotation(worldData, joint.bodyID1)
+		local c, s = math_cos(rotation), math_sin(rotation)
+		return joint.localAxisX * c - joint.localAxisY * s, joint.localAxisX * s + joint.localAxisY * c
+	end
+
+	function TLP2D.World.getPrismaticJointTranslation(worldID, jointID)
+		local joint, worldData = getJointOrError(worldID, jointID)
+		expectJointType(joint, JOINT_TYPE_PRISMATIC, "prismatic")
+		local rotation = getJointBodyRotation(worldData, joint.bodyID1)
+		local c, s = math_cos(rotation), math_sin(rotation)
+		local axisX = joint.localAxisX * c - joint.localAxisY * s
+		local axisY = joint.localAxisX * s + joint.localAxisY * c
+		local a1x, a1y = jointInternal.jointWorldAnchor(
+			getJointBodyData(worldData, joint.bodyID1),
+			joint.bodyID1,
+			joint.localAnchor1X,
+			joint.localAnchor1Y
+		)
+		local a2x, a2y = jointInternal.jointWorldAnchor(
+			getJointBodyData(worldData, joint.bodyID2),
+			joint.bodyID2,
+			joint.localAnchor2X,
+			joint.localAnchor2Y
+		)
+		return (a2x - a1x) * axisX + (a2y - a1y) * axisY - joint.referenceTranslation
+	end
+
+	function TLP2D.World.getPrismaticJointLimitEnabled(worldID, jointID)
+		local joint = getJointOrError(worldID, jointID)
+		expectJointType(joint, JOINT_TYPE_PRISMATIC, "prismatic")
+		return joint.limitEnabled == true
+	end
+
+	function TLP2D.World.setPrismaticJointLimitEnabled(worldID, jointID, enabled)
+		if type(enabled) ~= "boolean" then
+			error("bad argument #3 'enabled': boolean expected got " .. type(enabled), 2)
+		end
+		local joint, worldData = getJointOrError(worldID, jointID)
+		expectJointType(joint, JOINT_TYPE_PRISMATIC, "prismatic")
+		joint.limitEnabled = enabled
+		resetJointSolveState(joint)
+		jointInternal.wakeConnected(worldData, joint)
+	end
+
+	function TLP2D.World.getPrismaticJointLimits(worldID, jointID)
+		local joint = getJointOrError(worldID, jointID)
+		expectJointType(joint, JOINT_TYPE_PRISMATIC, "prismatic")
+		return joint.lowerTranslation, joint.upperTranslation
+	end
+
+	function TLP2D.World.setPrismaticJointLimits(worldID, jointID, lowerTranslation, upperTranslation)
+		assertFiniteNumber(lowerTranslation, 3, "lowerTranslation", 1)
+		assertFiniteNumber(upperTranslation, 4, "upperTranslation", 1)
+		if lowerTranslation > upperTranslation then
+			error("bad argument #3 'lowerTranslation': must not exceed upperTranslation", 2)
+		end
+		local joint, worldData = getJointOrError(worldID, jointID)
+		expectJointType(joint, JOINT_TYPE_PRISMATIC, "prismatic")
+		joint.lowerTranslation = lowerTranslation
+		joint.upperTranslation = upperTranslation
+		resetJointSolveState(joint)
+		jointInternal.wakeConnected(worldData, joint)
+	end
+
+	function TLP2D.World.getPrismaticJointMotorEnabled(worldID, jointID)
+		local joint = getJointOrError(worldID, jointID)
+		expectJointType(joint, JOINT_TYPE_PRISMATIC, "prismatic")
+		return joint.motorEnabled == true
+	end
+
+	function TLP2D.World.setPrismaticJointMotorEnabled(worldID, jointID, enabled)
+		if type(enabled) ~= "boolean" then
+			error("bad argument #3 'enabled': boolean expected got " .. type(enabled), 2)
+		end
+		local joint, worldData = getJointOrError(worldID, jointID)
+		expectJointType(joint, JOINT_TYPE_PRISMATIC, "prismatic")
+		joint.motorEnabled = enabled
+		resetJointSolveState(joint)
+		jointInternal.wakeConnected(worldData, joint)
+	end
+
+	function TLP2D.World.getPrismaticJointMotor(worldID, jointID)
+		local joint = getJointOrError(worldID, jointID)
+		expectJointType(joint, JOINT_TYPE_PRISMATIC, "prismatic")
+		return joint.motorSpeed, joint.maxMotorForce
+	end
+
+	function TLP2D.World.setPrismaticJointMotor(worldID, jointID, motorSpeed, maxMotorForce)
+		assertFiniteNumber(motorSpeed, 3, "motorSpeed", 1)
+		assertFiniteNumber(maxMotorForce, 4, "maxMotorForce", 1)
+		if maxMotorForce < 0 then
+			error("bad argument #4 'maxMotorForce': must be non-negative", 2)
+		end
+		local joint, worldData = getJointOrError(worldID, jointID)
+		expectJointType(joint, JOINT_TYPE_PRISMATIC, "prismatic")
+		joint.motorSpeed = motorSpeed
+		joint.maxMotorForce = maxMotorForce
+		resetJointSolveState(joint)
+		jointInternal.wakeConnected(worldData, joint)
+	end
+end
 --#endregion
 --#region Object Oriented
 
@@ -10614,7 +12858,9 @@ if setObjectMetatable then
 	TLP2D.WorldObject = {}
 	local function invalidateChildren(worldObject)
 		local bodies, colliders, triggers = worldObject._bodies, worldObject._colliders, worldObject._triggers
+		local joints = worldObject._joints or {}
 		worldObject._bodies, worldObject._colliders, worldObject._triggers = {}, {}, {}
+		worldObject._joints = {}
 		for i = 1, #bodies do
 			bodies[i]._bodyID = 0
 		end
@@ -10623,6 +12869,9 @@ if setObjectMetatable then
 		end
 		for i = 1, #triggers do
 			triggers[i]._triggerID = 0
+		end
+		for i = 1, #joints do
+			joints[i]._jointID = 0
 		end
 	end
 	local function newWorldBody(worldObject, bodyType)
@@ -10674,6 +12923,16 @@ if setObjectMetatable then
 				table.remove(triggers, i)
 			end
 		end
+		local joints = worldObject._joints
+		if joints then
+			for i = #joints, 1, -1 do
+				local wrapper = joints[i]
+				if not wrapper:exists() then
+					wrapper._jointID = 0
+					table.remove(joints, i)
+				end
+			end
+		end
 	end
 	local function validateBodyObjectArgument(worldObject, bodyObject)
 		if bodyObject ~= nil and (type(bodyObject) ~= "table" or bodyObject._world ~= worldObject) then
@@ -10683,7 +12942,7 @@ if setObjectMetatable then
 	function TLP2D.WorldObject.new(options)
 		local worldID = TLP2D.World.create(options)
 		return setObjectMetatable(
-			{ _worldID = worldID, _bodies = {}, _colliders = {}, _triggers = {} },
+			{ _worldID = worldID, _bodies = {}, _colliders = {}, _triggers = {}, _joints = {} },
 			TLP2D.WorldObject,
 			finalizeWorldObject
 		)
@@ -10888,6 +13147,233 @@ if setObjectMetatable then
 		end
 		return trigger
 	end
+	--- Clear all pending forces and torques in this world.
+	function TLP2D.WorldObject:clearForces()
+		return TLP2D.World.clearForces(self._worldID)
+	end
+	--- Create a joint between two body wrappers or a body and a world anchor.
+	--- Pass nil for either body to attach that endpoint to a fixed world anchor.
+	function TLP2D.WorldObject:createJoint(jointType, bodyObject1, bodyObject2, options)
+		local function bodyID(bodyObject)
+			if bodyObject == nil then
+				return nil
+			end
+			if type(bodyObject) ~= "table" or bodyObject._world ~= self or bodyObject._bodyID == 0 then
+				error("bad argument #2 'bodyObject': BodyObject of the same world or nil expected", 3)
+			end
+			return bodyObject._bodyID
+		end
+		local id1 = bodyID(bodyObject1)
+		local id2 = bodyID(bodyObject2)
+		local jointID = TLP2D.World.createJoint(self._worldID, jointType, id1, id2, options)
+		local object = setObjectMetatable({ _world = self, _jointID = jointID }, TLP2D.JointObject, nil)
+		self._joints[#self._joints + 1] = object
+		return object
+	end
+	function TLP2D.WorldObject:getJointCount()
+		local worldID = self._worldID
+		if worldID == 0 or not TLP2D.World.exists(worldID) then
+			return 0
+		end
+		local count = 0
+		for _ in TLP2D.World.iterateJointIDs(worldID) do
+			count = count + 1
+		end
+		return count
+	end
+	function TLP2D.WorldObject:iterateJoints()
+		pruneDeadChildren(self)
+		return ipairs(self._joints)
+	end
+	function TLP2D.WorldObject:hasJoint(jointID)
+		if self._worldID == 0 or not TLP2D.World.exists(self._worldID) then
+			return false
+		end
+		return TLP2D.World.hasJoint(self._worldID, jointID)
+	end
+	--#endregion
+
+	--#region Joint Object
+	TLP2D.JointObject = {}
+	function TLP2D.JointObject:getID()
+		return self._jointID
+	end
+	function TLP2D.JointObject:getWorld()
+		return self._world
+	end
+	function TLP2D.JointObject:exists()
+		local jointID = self._jointID
+		if jointID == 0 then
+			return false
+		end
+		local worldObject = self._world
+		if not worldObject then
+			return false
+		end
+		local worldID = worldObject._worldID
+		if worldID == 0 or not TLP2D.World.exists(worldID) then
+			return false
+		end
+		return TLP2D.World.hasJoint(worldID, jointID)
+	end
+	function TLP2D.JointObject:delete()
+		local jointID = self._jointID
+		if jointID == 0 then
+			return false
+		end
+		self._jointID = 0
+		local worldObject = self._world
+		if worldObject then
+			removeWrapper(worldObject._joints, self)
+			local worldID = worldObject._worldID
+			if worldID ~= 0 and TLP2D.World.exists(worldID) and TLP2D.World.hasJoint(worldID, jointID) then
+				TLP2D.World.destroyJoint(worldID, jointID)
+			end
+		end
+		return true
+	end
+	function TLP2D.JointObject:getType()
+		return TLP2D.World.getJointType(self._world._worldID, self._jointID)
+	end
+	function TLP2D.JointObject:getBody1()
+		local bodyID = TLP2D.World.getJointBodies(self._world._worldID, self._jointID)
+		if bodyID == 0 then
+			return nil
+		end
+		local bodies = self._world._bodies
+		for i = 1, #bodies do
+			local body = bodies[i]
+			if body._bodyID == bodyID and body:exists() then
+				return body
+			end
+		end
+		return nil
+	end
+	function TLP2D.JointObject:getBody2()
+		local _, bodyID = TLP2D.World.getJointBodies(self._world._worldID, self._jointID)
+		if bodyID == 0 then
+			return nil
+		end
+		local bodies = self._world._bodies
+		for i = 1, #bodies do
+			local body = bodies[i]
+			if body._bodyID == bodyID and body:exists() then
+				return body
+			end
+		end
+		return nil
+	end
+	function TLP2D.JointObject:getAnchor1()
+		return TLP2D.World.getJointAnchor1(self._world._worldID, self._jointID)
+	end
+	function TLP2D.JointObject:getAnchor2()
+		return TLP2D.World.getJointAnchor2(self._world._worldID, self._jointID)
+	end
+	function TLP2D.JointObject:getCollideConnected()
+		return TLP2D.World.getJointCollideConnected(self._world._worldID, self._jointID)
+	end
+	function TLP2D.JointObject:setCollideConnected(collideConnected)
+		return TLP2D.World.setJointCollideConnected(self._world._worldID, self._jointID, collideConnected)
+	end
+	function TLP2D.JointObject:getLimits()
+		local worldID, jointID = self._world._worldID, self._jointID
+		local jointType = TLP2D.World.getJointType(worldID, jointID)
+		if jointType == TLP2D.Joint.Type.Distance then
+			return TLP2D.World.getDistanceJointLimits(worldID, jointID)
+		elseif jointType == TLP2D.Joint.Type.Revolute then
+			return TLP2D.World.getRevoluteJointLimits(worldID, jointID)
+		elseif jointType == TLP2D.Joint.Type.Prismatic then
+			return TLP2D.World.getPrismaticJointLimits(worldID, jointID)
+		end
+		error("joint " .. tostring(jointID) .. " is a weld joint and has no limits", 2)
+	end
+	function TLP2D.JointObject:setLimits(lower, upper)
+		local worldID, jointID = self._world._worldID, self._jointID
+		local jointType = TLP2D.World.getJointType(worldID, jointID)
+		if jointType == TLP2D.Joint.Type.Distance then
+			return TLP2D.World.setDistanceJointLimits(worldID, jointID, lower, upper)
+		elseif jointType == TLP2D.Joint.Type.Revolute then
+			return TLP2D.World.setRevoluteJointLimits(worldID, jointID, lower, upper)
+		elseif jointType == TLP2D.Joint.Type.Prismatic then
+			return TLP2D.World.setPrismaticJointLimits(worldID, jointID, lower, upper)
+		end
+		error("joint " .. tostring(jointID) .. " is a weld joint and has no limits", 2)
+	end
+	function TLP2D.JointObject:isLimitEnabled()
+		local worldID, jointID = self._world._worldID, self._jointID
+		local jointType = TLP2D.World.getJointType(worldID, jointID)
+		if jointType == TLP2D.Joint.Type.Revolute then
+			return TLP2D.World.getRevoluteJointLimitEnabled(worldID, jointID)
+		elseif jointType == TLP2D.Joint.Type.Prismatic then
+			return TLP2D.World.getPrismaticJointLimitEnabled(worldID, jointID)
+		end
+		return jointType == TLP2D.Joint.Type.Distance
+	end
+	function TLP2D.JointObject:setLimitEnabled(enabled)
+		local worldID, jointID = self._world._worldID, self._jointID
+		local jointType = TLP2D.World.getJointType(worldID, jointID)
+		if jointType == TLP2D.Joint.Type.Revolute then
+			return TLP2D.World.setRevoluteJointLimitEnabled(worldID, jointID, enabled)
+		elseif jointType == TLP2D.Joint.Type.Prismatic then
+			return TLP2D.World.setPrismaticJointLimitEnabled(worldID, jointID, enabled)
+		end
+		if jointType == TLP2D.Joint.Type.Distance then
+			return
+		end
+		error("joint " .. tostring(jointID) .. " is a weld joint and has no limit switch", 2)
+	end
+	function TLP2D.JointObject:isMotorEnabled()
+		local worldID, jointID = self._world._worldID, self._jointID
+		local jointType = TLP2D.World.getJointType(worldID, jointID)
+		if jointType == TLP2D.Joint.Type.Revolute then
+			return TLP2D.World.getRevoluteJointMotorEnabled(worldID, jointID)
+		elseif jointType == TLP2D.Joint.Type.Prismatic then
+			return TLP2D.World.getPrismaticJointMotorEnabled(worldID, jointID)
+		end
+		return false
+	end
+	function TLP2D.JointObject:setMotorEnabled(enabled)
+		local worldID, jointID = self._world._worldID, self._jointID
+		local jointType = TLP2D.World.getJointType(worldID, jointID)
+		if jointType == TLP2D.Joint.Type.Revolute then
+			return TLP2D.World.setRevoluteJointMotorEnabled(worldID, jointID, enabled)
+		elseif jointType == TLP2D.Joint.Type.Prismatic then
+			return TLP2D.World.setPrismaticJointMotorEnabled(worldID, jointID, enabled)
+		end
+		error("joint " .. tostring(jointID) .. " is not a motor joint", 2)
+	end
+	function TLP2D.JointObject:getMotor()
+		local worldID, jointID = self._world._worldID, self._jointID
+		local jointType = TLP2D.World.getJointType(worldID, jointID)
+		if jointType == TLP2D.Joint.Type.Revolute then
+			return TLP2D.World.getRevoluteJointMotor(worldID, jointID)
+		elseif jointType == TLP2D.Joint.Type.Prismatic then
+			return TLP2D.World.getPrismaticJointMotor(worldID, jointID)
+		end
+		error("joint " .. tostring(jointID) .. " is not a motor joint", 2)
+	end
+	function TLP2D.JointObject:setMotor(speed, maxForceOrTorque)
+		local worldID, jointID = self._world._worldID, self._jointID
+		local jointType = TLP2D.World.getJointType(worldID, jointID)
+		if jointType == TLP2D.Joint.Type.Revolute then
+			return TLP2D.World.setRevoluteJointMotor(worldID, jointID, speed, maxForceOrTorque)
+		elseif jointType == TLP2D.Joint.Type.Prismatic then
+			return TLP2D.World.setPrismaticJointMotor(worldID, jointID, speed, maxForceOrTorque)
+		end
+		error("joint " .. tostring(jointID) .. " is not a motor joint", 2)
+	end
+	function TLP2D.JointObject:getAngle()
+		return TLP2D.World.getRevoluteJointAngle(self._world._worldID, self._jointID)
+	end
+	function TLP2D.JointObject:getReferenceAngle()
+		return TLP2D.World.getRevoluteJointReferenceAngle(self._world._worldID, self._jointID)
+	end
+	function TLP2D.JointObject:getTranslation()
+		return TLP2D.World.getPrismaticJointTranslation(self._world._worldID, self._jointID)
+	end
+	function TLP2D.JointObject:getAxis()
+		return TLP2D.World.getPrismaticJointAxis(self._world._worldID, self._jointID)
+	end
 	--#endregion
 
 	--#region Body Object
@@ -10930,6 +13416,33 @@ if setObjectMetatable then
 	end
 	function TLP2D.BodyObject:changeAngularVelocity(deltaAngularVelocity)
 		return TLP2D.World.changeBodyAngularVelocity(self._world._worldID, self._bodyID, deltaAngularVelocity)
+	end
+	function TLP2D.BodyObject:applyForce(forceX, forceY)
+		return TLP2D.World.applyForce(self._world._worldID, self._bodyID, forceX, forceY)
+	end
+	function TLP2D.BodyObject:applyTorque(torque)
+		return TLP2D.World.applyTorque(self._world._worldID, self._bodyID, torque)
+	end
+	function TLP2D.BodyObject:applyForceAtPoint(forceX, forceY, pointX, pointY)
+		return TLP2D.World.applyForceAtPoint(self._world._worldID, self._bodyID, forceX, forceY, pointX, pointY)
+	end
+	function TLP2D.BodyObject:applyImpulse(impulseX, impulseY)
+		return TLP2D.World.applyImpulse(self._world._worldID, self._bodyID, impulseX, impulseY)
+	end
+	function TLP2D.BodyObject:applyAngularImpulse(impulse)
+		return TLP2D.World.applyAngularImpulse(self._world._worldID, self._bodyID, impulse)
+	end
+	function TLP2D.BodyObject:applyImpulseAtPoint(impulseX, impulseY, pointX, pointY)
+		return TLP2D.World.applyImpulseAtPoint(self._world._worldID, self._bodyID, impulseX, impulseY, pointX, pointY)
+	end
+	function TLP2D.BodyObject:clearForces()
+		return TLP2D.World.clearBodyForces(self._world._worldID, self._bodyID)
+	end
+	function TLP2D.BodyObject:getForce()
+		return TLP2D.World.getBodyForce(self._world._worldID, self._bodyID)
+	end
+	function TLP2D.BodyObject:getTorque()
+		return TLP2D.World.getBodyTorque(self._world._worldID, self._bodyID)
 	end
 	function TLP2D.BodyObject:getAABB()
 		return TLP2D.World.getBodyAABB(self._world._worldID, self._bodyID)

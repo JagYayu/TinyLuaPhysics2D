@@ -324,5 +324,18 @@
   "Save slots and exported themes are written to the active folder. The folder is remembered in playground_settings.json. Use --save-dir=<path> at launch to override it for one session.": "Save slots and exported themes are written to the active folder. The folder is remembered in playground_settings.json. Use --save-dir=<path> at launch to override it for one session.",
   "Changes preview live. Export writes theme/<id>.json in the active save folder.": "Changes preview live. Export writes theme/<id>.json in the active save folder.",
   "Each slot writes world settings, entities and material/shape/layer registries into the active save folder. Loading restores the registries and selected world sections.": "Each slot writes world settings, entities and material/shape/layer registries into the active save folder. Loading restores the registries and selected world sections.",
-  "Fonts": "Fonts"
+  "Fonts": "Fonts",
+  "Joints": "Joints",
+  "FORCES": "FORCES",
+  "Push right": "Push right",
+  "Push up": "Push up",
+  "Spin": "Spin",
+  "Select a dynamic body to apply forces.": "Select a dynamic body to apply forces.",
+  "Push failed: %s": "Push failed: %s",
+  "Spin failed: %s": "Spin failed: %s",
+  "Applied push to Body #%d.": "Applied push to Body #%d.",
+  "Applied spin to Body #%d.": "Applied spin to Body #%d.",
+  "Distance, revolute motor, prismatic slider and weld joints.": "Distance, revolute motor, prismatic slider and weld joints.",
+  "Bodies %d   Colliders %d   Triggers %d   Joints %d   Contacts %d   Awake %d": "Bodies %d   Colliders %d   Triggers %d   Joints %d   Contacts %d   Awake %d",
+  "Bodies %d   Colliders %d   Triggers %d   Joints %d": "Bodies %d   Colliders %d   Triggers %d   Joints %d"
 }

@@ -8,8 +8,9 @@ It also includes larger default typography, light and dark JSON themes with an
 in-app theme designer, font/font-scale/UI-scale controls per theme and a global
 interface scale, font discovery from `fonts/`, bundled English and Simplified
 Chinese localization, a vector icon set, multi-world sessions, object renaming
-and search, a configurable save directory with slot deletion and debug material
-labels.
+and search, a configurable save directory with slot deletion, debug material
+labels, a Joints preset with joint overlays and Inspector push/spin force
+controls for Dynamic bodies.
 
 The playground contains **no copy of the engine**. At startup `engine.lua`
 resolves `../dist/TinyLuaPhysics2D.lua` (standard build) or
@@ -79,7 +80,7 @@ vector icon set in `icons.lua`.
 - **Top bar** — Run/Pause, Step, Reset scene, Move/Rotate tools, time scale,
   engine build switch, Fit view and the language toggle (EN / 中文).
 - **Left panel** — scene presets (`Stack`, `Pyramid`, `Pile`, `Bounce`,
-  `Sensors`, `CCD`), creation buttons, and the body/collider/trigger list. The
+  `Joints`, `Sensors`, `CCD`), creation buttons, and the body/collider/trigger list. The
   **Worlds** section creates, duplicates, switches, renames, runs/pauses or
   closes sessions; a warning appears when more than two sessions are open or
   running. The **Search objects** field filters the lists by custom or default
@@ -91,15 +92,17 @@ vector icon set in `icons.lua`.
   - **Inspector** — edit the selected body, collider or trigger: type, transform,
     velocity, CCD and serializable flags, sleep state, shape, material, layer or
     hybrid layer mask, local transform, and a custom **Name** (up to 48 UTF-8
-    characters).
+    characters). A selected Dynamic body also shows a **Forces** section with
+    Push right, Push up and Spin buttons that apply preset impulses.
   - **World** — solver and timestep tuning (gravity, velocity/position
     iterations, substeps, position correction, penetration slop, restitution
     threshold, fixed timestep, sleeping thresholds, boundary, broadphase mode,
     grid size, maximum hash cells, Wake all / Sleep all).
-  - **Debug** — overlay toggles (including **Materials**, which labels every
-    collider with its material name), performance numbers (FPS, high-resolution
-    physics ms/step, bodies/colliders/triggers/contacts/awake count), event
-    counters and reset.
+  - **Debug** — overlay toggles (including **Joints**, which draws joint anchors and
+    type markers, and **Materials**, which labels every collider with its material
+    name), performance numbers (FPS, high-resolution physics ms/step,
+    bodies/colliders/triggers/joints/contacts/awake count), event counters and
+    reset.
   - **Theme** — browse loaded themes; edit the theme name/ID; choose a discovered
     font, font scale (0.75–2.0) and theme UI scale (0.75–1.5); rescan `fonts/`;
     set the independent global interface scale; edit all interface and viewport
@@ -107,8 +110,8 @@ vector icon set in `icons.lua`.
     `<save directory>/theme/<id>.json`.
   - **Save** — shows the active save directory and writable state; redirect via
     the folder field, browse for a folder, apply or reset to the LOVE default;
-    choose `WorldFlags` sections; save/load three snapshot slots (world,
-    registries and a `.names` sidecar); delete one slot or all saves with
+    choose `WorldFlags` sections (including `Joints`); save/load three snapshot
+    slots (world, registries and a `.names` sidecar); delete one slot or all saves with
     two-click confirmation; open the save folder in the system file manager.
 
 ### Controls
@@ -130,8 +133,12 @@ vector icon set in `icons.lua`.
 | `Enter` / `Tab` in a field | Commit the edited value (`Escape` cancels) |
 
 Presets are designed to show specific engine features: stacking stability and
-sleeping (Stack/Pyramid/Pile), restitution (Bounce), trigger begin/stay/end and
+sleeping (Stack/Pyramid/Pile), restitution (Bounce), Distance/Revolute/Prismatic/
+Weld joints with motors and limits (Joints), trigger begin/stay/end and
 kinematic overlap (Sensors), and CCD swept collisions through a thin wall (CCD).
+The Joints preset contains seven bodies and four joints: a pendulum circle on a
+Distance joint anchored to the ceiling, a motorized revolute wheel, a motorized
+prismatic slider, and a welded pair resting on the floor.
 
 ## Files
 
@@ -152,15 +159,17 @@ kinematic overlap (Sensors), and CCD swept collisions through a thin wall (CCD).
 
 ## Automated checks
 
-Both builds pass 45 smoke checks and **1627 selftest checks** (including JSON and
+Both builds pass 45 smoke checks and **1695 selftest checks** (including JSON and
 theme round-trips/export, theme typography and live font/font-scale/UI-scale
 application, font discovery and fallback, configurable save directories with
 redirect/CLI-override/corrupt-config fallback, slot and bulk deletion, Bounce
 rebound, every icon painting pixels, Latin and CJK glyph coverage, live theme
 switching, language switching and UTF-8 text fitting, the save-directory opener,
 object renaming/search, saved names, multi-world sessions and simultaneous
-stepping, session warnings, debug material labels, active-field double-click
-regression, DPI-aware hit visibility and all panel/tab interactions).
+stepping, session warnings, debug material labels, the Joints preset motion and
+joint overlay, Inspector push/spin buttons, joint save flags and session
+duplication, active-field double-click regression, DPI-aware hit visibility and
+all panel/tab interactions).
 
 Headless runs from the repository root (Windows commands shown):
 

@@ -6,6 +6,18 @@ All notable versions of TinyLuaPhysics2D. The library is a single pure-Lua file 
 
 Maintenance: TinyLuaPhysics was originally created and maintained by JagYayu (v0.3). Since v0.4.0, TinyLuaPhysics2D has been directed and maintained by JagYayu, with AI assisting in implementation, testing, documentation, and benchmarking.
 
+## 0.11.0
+
+### Added
+
+- **Forces, torques and impulses on bodies.** `World.applyForce`, `applyTorque`, `applyForceAtPoint`, `applyImpulse`, `applyAngularImpulse`, `applyImpulseAtPoint`, `clearBodyForces`, `clearForces`, `getBodyForce` and `getBodyTorque`, mirrored by `BodyObject` methods (`applyForce`, `applyTorque`, `applyForceAtPoint`, `applyImpulse`, `applyAngularImpulse`, `applyImpulseAtPoint`, `clearForces`, `getForce`, `getTorque`) and `WorldObject:clearForces`. Forces and torques are Box2D-style accumulators applied each physics substep after gravity and cleared after the next top-level `World.tick`/`World.step` that advances at least one step; impulses apply immediately. Nonzero forces/impulses wake Dynamic bodies and pending force/torque blocks sleep. Pending values are transient and are not serialized.
+- **Joints and constraints.** New `TLP2D.Joint.Type` with `Distance` (rod or min/max rope), `Revolute` (hinge with angle limits and motor), `Weld` (locks relative position and angle) and `Prismatic` (slider with translation limits and motor). Supports two bodies or a fixed world anchor (`nil`/`0` body ID), world-space creation anchors stored locally, `collideConnected` (default false suppresses collider contacts between the connected pair while triggers still work), wake/island propagation, active motors blocking sleep, and cascade removal when a body is destroyed or `clearBodies` is called. Public API: `World.createJoint`, `destroyJoint`, `hasJoint`, `getJointType`, `iterateJointIDs`, `getJointBodies`, `getJointAnchor1/2`, `getCollideConnected`/`setCollideConnected`, distance/revolute/prismatic limit and motor accessors, plus `JointObject`, `WorldObject:createJoint/hasJoint/getJointCount/iterateJoints` and `clearBodies` cascade behavior. Joint IDs stay monotonic.
+- **Serialization v3.** World snapshots now include `latestJointID` and a validated `joints` section. `Serializer.WorldFlags` adds `Joints = 16` and `All = 31` (now the default). Version-2 snapshots without joints are still accepted; restoring without the `Joints` flag preserves and validates existing live joints against restored bodies. Forces/torques are not serialized.
+- **Physics Playground integration.** Added a Joints preset (distance pendulum, revolute motor wheel, prismatic slider, welded pair on floor), joint rendering with a Debug toggle, joint count in the HUD/Debug/Save flags, Inspector force buttons (Push right, Push up, Spin) for selected Dynamic bodies, save-slot/duplicate support for joints and localized strings (English and Simplified Chinese). The LOVE selftest now covers 1695 checks.
+
+### Changed
+
+- Engine test suite expanded to 4788 tests across 27 test files (18 runtime/build configurations), including new forces, joints, OO v0.11 and serialization coverage. Version bumped to 0.11.0; rockspec renamed to `tinyluaphysics2d-0.11.0-1.rockspec`.
 ## 0.10.4
 
 ### Fixed

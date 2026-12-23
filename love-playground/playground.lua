@@ -102,11 +102,11 @@ function App.new(options)
 	self.T = Engine.load(self.engineName)
 	self.debug = {
 		grid = true, aabb = false, contacts = true, normals = false,
-		featureIDs = false, triggers = true, sleep = true, ccd = false, velocities = false, materials = false,
+		featureIDs = false, triggers = true, joints = true, sleep = true, ccd = false, velocities = false, materials = false,
 	}
 	self.tool = "move"
 	self.rightTab = "inspector"
-	self.saveFlags = { world = true, bodies = true, colliders = true, triggers = true }
+	self.saveFlags = { world = true, bodies = true, colliders = true, triggers = true, joints = true }
 	self.drag = nil
 	self.pan = nil
 
@@ -292,7 +292,7 @@ end
 function App:duplicateSession()
 	local srcWorld = self.worldID
 	local srcSession = self.session
-	local ok, buffer = pcall(self.T.World.serialize, srcWorld, 15)
+	local ok, buffer = pcall(self.T.World.serialize, srcWorld, 31)
 	if not ok then self:addLog(I18n.t("Duplicate failed: %s", tostring(buffer)), UI.theme.red); return false end
 	local copies = { body = {}, collider = {}, trigger = {} }
 	for kind, map in pairs(srcSession.names) do
@@ -301,7 +301,7 @@ function App:duplicateSession()
 	local presetName = self.currentPreset
 	local baseName = srcSession.name
 	local newSession = self:createSession(presetName, baseName .. " " .. I18n.t("copy"))
-	local okLoad, err = pcall(self.T.World.deserialize, self.worldID, buffer, 15)
+	local okLoad, err = pcall(self.T.World.deserialize, self.worldID, buffer, 31)
 	if not okLoad then
 		self:addLog(I18n.t("Duplicate load failed: %s", tostring(err)), UI.theme.red)
 	else
@@ -730,6 +730,11 @@ function App:refreshStats()
 	stats.bodyCount = #self.bodyList
 	stats.colliderCount = #self.colliderList
 	stats.triggerCount = #self.triggerList
+	local jointCount = 0
+	if w and W.exists(w) then
+		for _ in W.iterateJointIDs(w) do jointCount = jointCount + 1 end
+	end
+	stats.jointCount = jointCount
 	stats.fps = love.timer.getFPS()
 	stats.physicsMs = self.lastPhysicsMs or 0
 	if w and W.exists(w) then
@@ -1148,6 +1153,49 @@ function App:addTriggerToSelectedBody()
 	return trigId
 end
 
+function App:selectedDynamicBody()
+	local W, w, T = self.T.World, self.worldID, self.T
+	if self.selection.kind ~= "body" or not self.selection.id then return nil end
+	local bodyID = self.selection.id
+	if not w or not W.exists(w) or not W.hasBody(w, bodyID) then return nil end
+	if W.getBodyType(w, bodyID) ~= T.Body.Type.Dynamic then return nil end
+	return bodyID
+end
+
+function App:pushSelectedBody(impulseX, impulseY)
+	local W, w = self.T.World, self.worldID
+	local bodyID = self:selectedDynamicBody()
+	if not bodyID then
+		self:addLog(I18n.t("Select a dynamic body to apply forces."), UI.theme.yellow)
+		return false
+	end
+	local ok, err = pcall(W.applyImpulse, w, bodyID, impulseX, impulseY)
+	if not ok then
+		self:addLog(I18n.t("Push failed: %s", tostring(err)), UI.theme.red)
+		return false
+	end
+	self:addLog(I18n.t("Applied push to Body #%d.", bodyID), UI.theme.accent)
+	self:refreshStats()
+	return true
+end
+
+function App:spinSelectedBody(angularImpulse)
+	local W, w = self.T.World, self.worldID
+	local bodyID = self:selectedDynamicBody()
+	if not bodyID then
+		self:addLog(I18n.t("Select a dynamic body to apply forces."), UI.theme.yellow)
+		return false
+	end
+	local ok, err = pcall(W.applyAngularImpulse, w, bodyID, angularImpulse)
+	if not ok then
+		self:addLog(I18n.t("Spin failed: %s", tostring(err)), UI.theme.red)
+		return false
+	end
+	self:addLog(I18n.t("Applied spin to Body #%d.", bodyID), UI.theme.accent)
+	self:refreshStats()
+	return true
+end
+
 function App:deleteSelection()
 	local T, W, w = self.T, self.T.World, self.worldID
 	local kind, id = self.selection.kind, self.selection.id
@@ -1493,6 +1541,7 @@ function App:getSaveFlags()
 	if self.saveFlags.bodies then flags = flags + 2 end
 	if self.saveFlags.colliders then flags = flags + 4 end
 	if self.saveFlags.triggers then flags = flags + 8 end
+	if self.saveFlags.joints then flags = flags + 16 end
 	return flags
 end
 
@@ -1986,6 +2035,33 @@ Presets.Bounce = {
 		end
 	end,
 }
+Presets.Joints = {
+	name = "Joints",
+	description = "Distance, revolute motor, prismatic slider and weld joints.",
+	camera = { x = 0, y = 4.8, zoom = 38 },
+	settings = { gravityX = 0, gravityY = -10, gridSize = 2, maximumCells = 4096, broadphase = "hybrid", velocityIterations = 8, positionIterations = 4 },
+	build = function(app)
+		local T, W, w = app.T, app.T.World, app.worldID
+		local floor = app:makeBody(T.Body.Type.Static, 0, 0, 0)
+		app:attachCollider(floor, T.Shape.Type.Rectangle, { 22, 2 }, "Stone", 0, 0, 0, "World")
+		local ceiling = app:makeBody(T.Body.Type.Static, 0, 8.5, 0)
+		app:attachCollider(ceiling, T.Shape.Type.Rectangle, { 16, 0.5 }, "Stone", 0, 0, 0, "World")
+		local bob = app:makeBody(T.Body.Type.Dynamic, -5, 6.5, 0)
+		app:attachCollider(bob, T.Shape.Type.Circle, 0.6, "Rubber", 0, 0, 0, nil)
+		W.createJoint(w, T.Joint.Type.Distance, nil, bob, { anchor1X = -5, anchor1Y = 8.25, anchor2X = -5, anchor2Y = 6.5, length = 1.75 })
+		local wheel = app:makeBody(T.Body.Type.Dynamic, -1.5, 5.2, 0)
+		app:attachCollider(wheel, T.Shape.Type.Rectangle, { 1.6, 0.45 }, "Wood", 0, 0, 0, nil)
+		W.createJoint(w, T.Joint.Type.Revolute, nil, wheel, { anchor1X = -1.5, anchor1Y = 5.2, anchor2X = -1.5, anchor2Y = 5.2, enableMotor = true, motorSpeed = 2, maxMotorTorque = 25 })
+		local slider = app:makeBody(T.Body.Type.Dynamic, 2, 5.5, 0)
+		app:attachCollider(slider, T.Shape.Type.Rectangle, { 0.9, 0.9 }, "Plastic", 0, 0, 0, nil)
+		W.createJoint(w, T.Joint.Type.Prismatic, nil, slider, { anchor1X = 2, anchor1Y = 5.5, anchor2X = 2, anchor2Y = 5.5, axisX = 1, axisY = 0, enableLimit = true, lowerTranslation = -2, upperTranslation = 2, enableMotor = true, motorSpeed = 0.8, maxMotorForce = 25 })
+		local weldA = app:makeBody(T.Body.Type.Dynamic, 5.2, 6.5, 0)
+		app:attachCollider(weldA, T.Shape.Type.Rectangle, { 1, 1 }, "Wood", 0, 0, 0, nil)
+		local weldB = app:makeBody(T.Body.Type.Dynamic, 6.4, 6.5, 0)
+		app:attachCollider(weldB, T.Shape.Type.Rectangle, { 1, 1 }, "Plastic", 0, 0, 0, nil)
+		W.createJoint(w, T.Joint.Type.Weld, weldA, weldB, { anchor1X = 5.8, anchor1Y = 6.5, anchor2X = 5.8, anchor2Y = 6.5 })
+	end,
+}
 Presets.Sensors = {
 	name = "Sensors",
 	description = "Triggers with layer masks detect falling Player and Enemy bodies.",
@@ -2039,7 +2115,7 @@ Presets.CCD = {
 		W.setBodyVelocity(w, right, 0, -60)
 	end,
 }
-App.presetOrder = { "Stack", "Pyramid", "Pile", "Bounce", "Sensors", "CCD" }
+App.presetOrder = { "Stack", "Pyramid", "Pile", "Bounce", "Joints", "Sensors", "CCD" }
 App.presets = Presets
 
 return App

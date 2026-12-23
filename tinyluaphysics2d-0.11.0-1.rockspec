@@ -1,11 +1,11 @@
 rockspec_format = "3.0"
 
 package = "tinyluaphysics2d"
-version = "0.10.4-1"
+version = "0.11.0-1"
 
 source = {
-	url = "https://github.com/JagYayu/TinyLuaPhysics2D/archive/refs/tags/v0.10.4.tar.gz",
-	dir = "TinyLuaPhysics2D-0.10.4",
+	url = "https://github.com/JagYayu/TinyLuaPhysics2D/archive/refs/tags/v0.11.0.tar.gz",
+	dir = "TinyLuaPhysics2D-0.11.0",
 }
 
 description = {
@@ -18,7 +18,9 @@ hybrid bit/string masks; collision and trigger events; SAT collision detection;
 persistent contact manifolds with warm starting; a fixed timestep; sleeping
 islands; a hybrid broadphase combining a dynamic AABB tree with a spatial hash
 (both configurable); exact continuous collision detection (CCD); versioned
-world/registry serialization; and optional object-oriented wrappers.
+world/registry serialization; forces, torques and impulses; distance/rope,
+revolute/hinge, weld and prismatic joints with limits and motors; and optional
+object-oriented wrappers.
 
 It is designed to run in embedded and sandboxed environments: no global writes,
 no external dependencies, and compatibility with Lua 5.1-5.5, LuaJIT 2.x, Luau
@@ -40,3 +42,4 @@ build = {
 		TinyLuaPhysics2D = "dist/TinyLuaPhysics2D.lua",
 	},
 }
+

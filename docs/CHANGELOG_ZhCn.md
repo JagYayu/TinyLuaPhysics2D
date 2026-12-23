@@ -6,6 +6,18 @@ TinyLuaPhysics2D 的重要版本记录。本库是单个纯 Lua 文件，无外�
 
 维护说明：TinyLuaPhysics 最初由 JagYayu 创建并维护（v0.3）。自 v0.4.0 起，TinyLuaPhysics2D 由 JagYayu 主导并维护，AI 协助完成实现、测试、文档与基准测试工作。
 
+## 0.11.0
+
+### 新增
+
+- **刚体力、力矩与冲量。** 新增 `World.applyForce`、`applyTorque`、`applyForceAtPoint`、`applyImpulse`、`applyAngularImpulse`、`applyImpulseAtPoint`、`clearBodyForces`、`clearForces`、`getBodyForce`、`getBodyTorque`，以及对应的 `BodyObject` 方法（`applyForce`、`applyTorque`、`applyForceAtPoint`、`applyImpulse`、`applyAngularImpulse`、`applyImpulseAtPoint`、`clearForces`、`getForce`、`getTorque`）和 `WorldObject:clearForces`。力和力矩采用 Box2D 风格累加器，在每个物理子步重力之后施加，并在下一次实际推进至少一步的顶层 `World.tick`/`World.step` 后清零；冲量立即生效。非零力/冲量会唤醒 Dynamic 刚体，待处理力/力矩会阻止休眠；它们属于瞬态状态，不参与序列化。
+- **关节与约束。** 新增 `TLP2D.Joint.Type`：`Distance`（刚性杆或最小/最大绳索）、`Revolute`（带角度限制与马达的铰链）、`Weld`（锁定相对位置与角度）、`Prismatic`（带位移限制与马达的滑动关节）。支持连接两个刚体或固定世界锚点（刚体 ID 为 `nil`/`0`），创建时用世界坐标锚点并转为局部坐标；`collideConnected` 默认 false，抑制相连碰撞体之间的接触（触发器不受影响）；支持唤醒/岛屿传播、启用的马达阻止休眠、销毁刚体或 `clearBodies` 时级联删除。公共 API 包括 `World.createJoint`、`destroyJoint`、`hasJoint`、`getJointType`、`iterateJointIDs`、`getJointBodies`、`getJointAnchor1/2`、`get/setJointCollideConnected`，距离/铰链/滑动关节的限制与马达访问器，以及 `JointObject`、`WorldObject:createJoint/hasJoint/getJointCount/iterateJoints`。关节 ID 保持单调递增。
+- **序列化版本 3。** 世界快照新增 `latestJointID` 与经过校验的 `joints` 区段。`Serializer.WorldFlags` 增加 `Joints = 16` 与 `All = 31`（现为默认值）。仍可读取不含关节的版本 2 快照；恢复时若不含 `Joints` 标志，会保留现有存活关节并针对恢复后的刚体校验。力/力矩不序列化。
+- **Physics Playground 集成。** 新增 Joints 预设（距离摆、铰链马达轮、滑动关节滑块、焊接刚体对）、关节渲染与调试开关、HUD/调试/存档标志中的关节计数、Inspector 中对选中 Dynamic 刚体的施力按钮（右推、上推、旋转），存档与复制会话支持关节，并更新英文和简体中文本地化。LOVE 自测现覆盖 1695 项检查。
+
+### 变更
+
+- 引擎测试扩展到 4788 项、27 个测试文件（18 种运行时/构建组合），新增力、关节、OO v0.11 与序列化覆盖。版本升至 0.11.0，rockspec 重命名为 `tinyluaphysics2d-0.11.0-1.rockspec`。
 ## 0.10.4
 
 ### 修复

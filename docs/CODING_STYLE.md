@@ -336,15 +336,29 @@ over recomputing values in hot loops.
   integer-only filter fast path free of table allocations; switch to the hybrid
   path only once any string mask is used. Layer masks are validated/cloned before
   assignment; collider mask setters clear contacts for that collider.
-- Serialization: world snapshots are version-2 tables with `flags`,
-  `latestBodyID/ColliderID/TriggerID`, world settings, bodies, colliders and
-  triggers (materials by name, layer masks, CCD, awake/sleepTime, serializable
-  flags). `World.serialize(worldID, flags?)` / `World.deserialize(worldID, buffer,
+- Serialization: world snapshots are version-3 tables with `flags`,
+  `latestBodyID/ColliderID/TriggerID/JointID`, world settings, bodies, colliders,
+  triggers and joints (materials by name, layer masks, CCD, awake/sleepTime,
+  serializable flags, joint body references/options/stored local anchors).
+  Version-2 snapshots without joints are still accepted; adding `Joints = 16`
+  raised `All` to 31 and made it the default. Pending forces and torques are
+  transient and are never serialized. `World.serialize(worldID, flags?)` / `World.deserialize(worldID, buffer,
   flags?)` use `Serializer.WorldFlags` bits; an omitted section preserves target
   entities/settings, a selected section replaces them, and kept entities are
   revalidated against restored bodies. Decode and validate the whole envelope
   before mutating, then swap atomically. `Material`/`Shape`/`Layer` snapshots are
   separate merges with conflict detection and no partial mutation.
+- Forces and joints: force/torque accumulators live on the body cache, are
+  validated before the body lookup, wake/blocks sleep while nonzero only for
+  Dynamic bodies, apply each physics substep after gravity and before drag /
+  integration, and are cleared only after a top-level `World.tick`/`World.step`
+  that advanced at least one step. Impulses are immediate. Joints store
+  world-space creation anchors as body-local anchor pairs, live in
+  `worldData.jointsData/jointIDs` with monotonic IDs, join island/wake graph,
+  warm-start sequential impulses in velocity/position iterations, and suppress
+  collider contacts between connected bodies when `collideConnected` is false.
+  Destroying a body or clearing bodies cascades to joints. Keep all joint
+  options validated fully before mutating.
 - `TLP2D.Serializer` only exposes `type` and `WorldFlags`; backend codecs live in
   the flat `physicsInternal.serializerEncodeWorld`/`serializerDecodeWorld`
   functions. Default text serialization never executes code and only handles
@@ -394,8 +408,8 @@ over recomputing values in hot loops.
   `--selftest --engine=standard|minified` (set `APPDATA` to a writable workspace
   directory under the sandbox). The playground reads `dist/` directly, so no
  copy/sync step is needed after building. Keep smoke at 45 checks and selftest
-  at 1627 checks. When adding public World/Body/Collider/Trigger APIs, expose OO
-  wrappers and playground controls if applicable.
+  at 1695 checks. When adding public World/Body/Collider/Trigger/Joint APIs, expose
+  OO wrappers and playground controls if applicable.
 - New API changes require updating `.tools/dev/tests/` suites (`test_collider.lua`,
   `test_trigger.lua`, `test_layer.lua`, `test_event.lua`, `test_serialize_v07.lua`,
   `test_registry_v07.lua`, `test_ccd.lua` or new focused files), the API docs

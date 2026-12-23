@@ -538,6 +538,15 @@ local function drawInspector(app, layout, x, y, w)
 			app:refreshStats()
 		end, { variant = "secondary", small = true, name = "sleep_body" })
 		y = y + size.controlSm + space.md
+		if bodyType == T.Body.Type.Dynamic then
+			y = section(ui, "FORCES", x, y)
+			local fgap = UI.px(4)
+			local fw = math.floor((w - fgap * 2) / 3)
+			ui:button("Push right", x, y, fw, size.controlSm, function() app:pushSelectedBody(8, 0) end, { variant = "secondary", small = true, name = "body_push_right", padX = 4 })
+			ui:button("Push up", x + fw + fgap, y, fw, size.controlSm, function() app:pushSelectedBody(0, 8) end, { variant = "secondary", small = true, name = "body_push_up", padX = 4 })
+			ui:button("Spin", x + (fw + fgap) * 2, y, fw, size.controlSm, function() app:spinSelectedBody(3) end, { variant = "secondary", small = true, name = "body_spin", padX = 4 })
+			y = y + size.controlSm + space.md
+		end
 		y = section(ui, "FLAGS", x, y)
 		ui:toggle("CCD continuous collision", x, y, w, W.getBodyCCD(wid, id), function() app:setFieldValue("body", id, "ccd", tostring(not W.getBodyCCD(wid, id))) end)
 		y = y + size.toggle + UI.px(2)
@@ -700,6 +709,7 @@ local function drawDebugTab(app, layout, x, y, w)
 		{ "featureIDs", "Feature IDs" }, { "triggers", "Triggers" },
 		{ "sleep", "Sleep markers" }, { "ccd", "CCD sweeps" },
 		{ "velocities", "Velocity arrows" }, { "materials", "Materials" },
+		{ "joints", "Joints" },
 	}
 	local gap = UI.px(8)
 	local colW = math.floor((w - gap) * 0.5)
@@ -717,7 +727,7 @@ local function drawDebugTab(app, layout, x, y, w)
 	local lineStep = ui.fonts.small:getHeight() + UI.px(4)
 	ui:print(t("FPS %d   physics %.3f ms   last steps %d", stats.fps or 0, stats.physicsMs or 0, stats.lastSteps or 0), x, y, theme.text, "small", true)
 	y = y + lineStep
-	ui:print(t("Bodies %d   Colliders %d   Triggers %d", stats.bodyCount or 0, stats.colliderCount or 0, stats.triggerCount or 0), x, y, theme.text, "small", true)
+	ui:print(t("Bodies %d   Colliders %d   Triggers %d   Joints %d", stats.bodyCount or 0, stats.colliderCount or 0, stats.triggerCount or 0, stats.jointCount or 0), x, y, theme.text, "small", true)
 	y = y + lineStep
 	ui:print(t("Contacts %d   Awake bodies %d", stats.contactCount or 0, stats.awakeCount or 0), x, y, theme.text, "small", true)
 	y = y + lineStep + UI.px(4)
@@ -770,7 +780,7 @@ local function drawSaveTab(app, layout, x, y, w)
 	y = section(ui, "WORLD FLAGS", x, y)
 	local flagGap = UI.px(8)
 	local colW = math.floor((w - flagGap) * 0.5)
-	local flags = { { "world", "World settings" }, { "bodies", "Bodies" }, { "colliders", "Colliders" }, { "triggers", "Triggers" } }
+	local flags = { { "world", "World settings" }, { "bodies", "Bodies" }, { "colliders", "Colliders" }, { "triggers", "Triggers" }, { "joints", "Joints" } }
 	for i = 1, #flags do
 		local item = flags[i]
 		local col = (i - 1) % 2
@@ -779,7 +789,7 @@ local function drawSaveTab(app, layout, x, y, w)
 		local by = y + row * (size.toggle + UI.px(2))
 		ui:toggle(item[2], bx, by, colW, app.saveFlags[item[1]], function() app.saveFlags[item[1]] = not app.saveFlags[item[1]] end, { small = true })
 	end
-	y = y + 2 * (size.toggle + UI.px(2)) + UI.px(2)
+	y = y + math.ceil(#flags / 2) * (size.toggle + UI.px(2)) + UI.px(2)
 
 	y = section(ui, "SNAPSHOT SLOTS", x, y)
 	local anySaved = false

@@ -456,6 +456,52 @@ local function drawBoundary(app)
 	app.ui:print("World boundary", x1 + px(6), y1 + px(4), V.boundary, "small")
 end
 
+local function drawJoints(app)
+	if not app.debug.joints then return end
+	local T, W, wid = app.T, app.T.World, app.worldID
+	if not wid or not W.exists(wid) then return end
+	local JointType = T.Joint.Type
+	local r = px(4)
+	local function drawAnchor(sx, sy)
+		setColor(V.hudSurface, 1)
+		love.graphics.circle("fill", sx, sy, r)
+		setColor(V.handleBorder, 1)
+		love.graphics.setLineWidth(lines.normal)
+		love.graphics.circle("line", sx, sy, r)
+	end
+	for _, jointID in W.iterateJointIDs(wid) do
+		local ax, ay = W.getJointAnchor1(wid, jointID)
+		local bx, by = W.getJointAnchor2(wid, jointID)
+		local sx1, sy1 = Render.worldToScreen(app, ax, ay)
+		local sx2, sy2 = Render.worldToScreen(app, bx, by)
+		local jointType = W.getJointType(wid, jointID)
+		local color = V.selectionHalo
+		if jointType == JointType.Revolute then color = V.dynamic
+		elseif jointType == JointType.Prismatic then color = V.kinematic
+		elseif jointType == JointType.Weld then color = V.contactActive end
+		setColor(color, 0.95)
+		love.graphics.setLineWidth(lines.normal)
+		love.graphics.line(sx1, sy1, sx2, sy2)
+		local mx, my = (sx1 + sx2) * 0.5, (sy1 + sy2) * 0.5
+		if jointType == JointType.Weld then
+			setColor(color, 1)
+			love.graphics.rectangle("fill", mx - r, my - r, r * 2, r * 2)
+		elseif jointType == JointType.Revolute then
+			setColor(color, 1)
+			love.graphics.circle("fill", mx, my, r)
+		elseif jointType == JointType.Prismatic then
+			setColor(color, 1)
+			love.graphics.rectangle("fill", mx - r * 1.5, my - r * 0.6, r * 3, r * 1.2)
+		else
+			setColor(color, 1)
+			love.graphics.setLineWidth(lines.normal)
+			love.graphics.circle("line", mx, my, r)
+		end
+		drawAnchor(sx1, sy1)
+		drawAnchor(sx2, sy2)
+	end
+end
+
 local function drawMaterialLabels(app, v)
 	if not app.debug.materials then return end
 	local T, W, wid = app.T, app.T.World, app.worldID
@@ -515,7 +561,7 @@ local function drawHUD(app, v)
 	local statsMaxW = panelX + panelW - pad - statsX
 	ui:print(ui:fitText(statsText, "small", statsMaxW, true), statsX, contentY + math.floor((pillH - smallH) * 0.5), V.hudSecondary, "small", true)
 	local row2Y = contentY + pillH + px(4)
-	local row2 = t("Bodies %d   Colliders %d   Triggers %d   Contacts %d   Awake %d", stats.bodyCount or 0, stats.colliderCount or 0, stats.triggerCount or 0, stats.contactCount or 0, stats.awakeCount or 0)
+	local row2 = t("Bodies %d   Colliders %d   Triggers %d   Joints %d   Contacts %d   Awake %d", stats.bodyCount or 0, stats.colliderCount or 0, stats.triggerCount or 0, stats.jointCount or 0, stats.contactCount or 0, stats.awakeCount or 0)
 	ui:print(ui:fitText(row2, "small", panelW - pad * 2, true), contentX, row2Y, V.hudMuted, "small", true)
 	local row3Y = row2Y + smallH + px(2)
 	local row3 = t("Tool %s  |  World %s  |  Camera (%.2f, %.2f)  |  Zoom %.1f  |  %.2fx", app.tool == "rotate" and t("Rotate") or t("Move"), app.session and app.session.name or "-", app.camera.x, app.camera.y, app.camera.zoom, app.timeScale)
@@ -593,6 +639,7 @@ function Render.drawViewport(app)
 	drawBodyMarkers(app)
 	drawDebugAABBs(app)
 	drawContacts(app)
+	drawJoints(app)
 	drawMaterialLabels(app, v)
 	drawHUD(app, v)
 	love.graphics.setScissor()

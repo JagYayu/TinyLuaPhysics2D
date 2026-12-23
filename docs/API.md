@@ -2,7 +2,7 @@
 
 **English** | [简体中文](API_ZhCn.md) · [README](../README.md) · [Benchmarks](BENCHMARKS.md) · [Changelog](CHANGELOG.md)
 
-Reference for TinyLuaPhysics2D **0.10.4**. The library is a single pure-Lua file with no external dependencies. Every public module lives on the table returned by `require` (or the global `TLP2D` when the file is loaded directly).
+Reference for TinyLuaPhysics2D **0.11.0**. The library is a single pure-Lua file with no external dependencies. Every public module lives on the table returned by `require` (or the global `TLP2D` when the file is loaded directly).
 
 ## 1. Conventions and types
 
@@ -53,7 +53,7 @@ Reference for TinyLuaPhysics2D **0.10.4**. The library is a single pure-Lua file
 
 | Field | Type | Description |
 |---|---|---|
-| `TLP2D.version` | string | Library semantic version, currently `"0.10.4"`. |
+| `TLP2D.version` | string | Library semantic version, currently `"0.11.0"`. |
 | `TLP2D.Object` | boolean | True when the OO API is available (all supported runtimes). |
 | `TLP2D.Vector` | table | Scalar vector math helpers (section 3). |
 | `TLP2D.Utils` | table | Array/copy/codec utilities (section 4). |
@@ -64,12 +64,13 @@ Reference for TinyLuaPhysics2D **0.10.4**. The library is a single pure-Lua file
 | `TLP2D.Shape` | table | Shape enum and predefined polygon registry (section 9). |
 | `TLP2D.Layer` | table | Collision/trigger layer registry (section 10). |
 | `TLP2D.Body` | table | `Body.Type` enum (section 11). |
+| `TLP2D.Joint` | table | `Joint.Type` enum (Distance/Revolute/Weld/Prismatic; section 14). |
 | `TLP2D.Collider` | table | `Collider.DefaultMaterial` (section 11). |
 | `TLP2D.Trigger` | table | Marker table for trigger types (section 11). |
 | `TLP2D.Event` | table | Six global collision/trigger callbacks (section 12). |
 | `TLP2D.Serializer` | table | `Serializer.type` and `Serializer.WorldFlags` (section 13). |
-| `TLP2D.World` | table | Worlds, entities, solver settings, stepping, events support and serialization (section 14). |
-| `TLP2D.WorldObject`, `BodyObject`, `ColliderObject`, `TriggerObject` | tables | OO wrappers (section 15). |
+| `TLP2D.World` | table | Worlds, entities, forces, joints, solver settings, stepping, events support and serialization (section 14). |
+| `TLP2D.WorldObject`, `BodyObject`, `ColliderObject`, `TriggerObject`, `JointObject` | tables | OO wrappers (section 15). |
 
 ## 3. TLP2D.Vector
 
@@ -303,14 +304,14 @@ end
 `TLP2D.Serializer` exposes two public fields:
 
 - `Serializer.type`: `"LJBuffer"` on LuaJIT 2.1 when `string.buffer` is available, on LuaJIT-WOS with `require("system.utils.serial.LJBuffer")`, and otherwise `"Default"`. The Default backend is a safe deterministic Lua-literal codec that never calls `load`/`loadstring`; it parses with depth limits and validates the whole snapshot.
-- `Serializer.WorldFlags`: `{ World = 1, Bodies = 2, Colliders = 4, Triggers = 8 }`, used by `World.serialize`/`World.deserialize`.
+- `Serializer.WorldFlags`: `{ World = 1, Bodies = 2, Colliders = 4, Triggers = 8, Joints = 16, All = 31 }`, used by `World.serialize`/`World.deserialize`; the default is `All` (31).
 
-World snapshot format (version 2; both backends encode the same logical structure):
+World snapshot format (version 3; both backends encode the same logical structure, and version-2 snapshots without joints are still accepted):
 
 ```lua
 {
-	version = 2, flags = 15,
-	latestBodyID = 0, latestColliderID = 0, latestTriggerID = 0,
+	version = 3, flags = 31,
+	latestBodyID = 0, latestColliderID = 0, latestTriggerID = 0, latestJointID = 0,
 	world = { velocityIterations, positionIterations, positionCorrection, penetrationSlop,
 		restitutionThreshold, subSteps, fixedStep = true/false, maxSubSteps, accumulator,
 		gravityX, gravityY, sleepingEnabled, sleepLinearThreshold, sleepAngularThreshold,
@@ -321,12 +322,17 @@ World snapshot format (version 2; both backends encode the same logical structur
 		material = "Wood" or 0, layerMask = integer|hybrid table, serializable = true }, ... },
 	triggers = { { id, bodyID, localX, localY, localRotation, shape, shapeData,
 		layerMask = ..., serializable = true }, ... },
+	joints = { { id, type, bodyID1, bodyID2, collideConnected,
+		localAnchor1X, localAnchor1Y, localAnchor2X, localAnchor2Y,
+		minLength, maxLength, referenceAngle, limitEnabled, lowerAngle, upperAngle,
+		motorEnabled, motorSpeed, maxMotorTorque, localAxisX, localAxisY,
+		referenceTranslation, lowerTranslation, upperTranslation, maxMotorForce }, ... },
 }
 ```
 
 - Only serializable entities (default true; `serializable = false` excludes them) are written. Colliders/triggers are stored by material **name** (0 only for a shapeless collider). Custom materials, predefined polygon names and layer names are not embedded inside the world snapshot: register/merge them first (`Material.deserialize`, `Shape.deserialize`, `Layer.deserialize` or their registration APIs).
 - A body excluded while its collider/trigger is included produces a snapshot that fails validation (orphan reference) on deserialize; toggle children off as well.
-- `World.serialize(worldID, flags?)` writes only the sections selected by `flags` (default 15, all). `World.deserialize(worldID, buffer, flags?)` requires the snapshot to contain every bit requested in `flags`; omitted `flags` uses the snapshot's own flags.
+- `World.serialize(worldID, flags?)` writes only the sections selected by `flags` (default 31, all). `World.deserialize(worldID, buffer, flags?)` requires the snapshot to contain every bit requested in `flags`; omitted `flags` uses the snapshot's own flags. If `Joints` (16) is omitted from a restore, existing live joints are preserved and validated against the restored bodies (following the collider/trigger convention); if the bodies they reference were removed the restore fails atomically. Pending forces and torques are transient and are never serialized. Joint IDs remain monotonic across restore.
 
 ## 14. TLP2D.World
 
@@ -384,6 +390,65 @@ World snapshot format (version 2; both backends encode the same logical structur
 | `World.getBodySerializable(worldID, bodyID)` / `setBodySerializable(worldID, bodyID, serializable)` | boolean / — | Whether the body is included in `World.serialize`. |
 
 Position/rotation/velocity/CCD/material/shape/body-binding setters wake the affected Dynamic body (or all Dynamic bodies when applied to a Static/Kinematic body).
+
+### Forces and impulses
+
+| Function | Returns | Description |
+|---|---|---|
+| `World.applyForce(worldID, bodyID, forceX, forceY)` | — | Accumulate a world-space force on a Dynamic body (no-op after validation for Static/Kinematic). Nonzero force wakes the body and blocks sleep while pending. |
+| `World.applyTorque(worldID, bodyID, torque)` | — | Accumulate a torque (angular impulse per second). Nonzero torque wakes the body. |
+| `World.applyForceAtPoint(worldID, bodyID, forceX, forceY, pointX, pointY)` | — | Accumulate force and the torque from its world-space application point: `(pointX - x) * forceY - (pointY - y) * forceX`. |
+| `World.applyImpulse(worldID, bodyID, impulseX, impulseY)` | — | Immediately add linear impulse (`dv = impulse * inverseMass`). Nonzero impulse wakes the body. |
+| `World.applyAngularImpulse(worldID, bodyID, angularImpulse)` | — | Immediately add angular velocity (`dw = angularImpulse * inverseAngularMass`). Nonzero impulse wakes the body. |
+| `World.applyImpulseAtPoint(worldID, bodyID, impulseX, impulseY, pointX, pointY)` | — | Apply linear and angular impulse immediately at a world-space point. |
+| `World.clearBodyForces(worldID, bodyID)` | — | Clear pending force and torque on one body. |
+| `World.clearForces(worldID)` | — | Clear pending force and torque on every body in the world. |
+| `World.getBodyForce(worldID, bodyID)` | `forceX, forceY` | Pending accumulated force (zero for Static/Kinematic). |
+| `World.getBodyTorque(worldID, bodyID)` | number | Pending accumulated torque. |
+
+Forces and torques are Box2D-style accumulators: each physics substep applies gravity, then the accumulated force/torque (`force * dt`, torque * dt with `dt` the substep size), then drag and integration. They are cleared at the end of the next top-level `World.tick` or `World.step` that actually advances at least one step; a tick that runs zero fixed steps (`tick` returns 0) or `step` with `dt <= 0` retains them. Impulses are immediate and are not cleared. Pending forces/torques are transient state and are not serialized. All arguments are validated as finite numbers before the body lookup; non-Dynamic bodies are validated then ignored.
+
+### Joints and constraints
+
+`TLP2D.Joint.Type` contains `Distance = 1` (rigid rod or min/max rope), `Revolute = 2` (hinge with limits and motor), `Weld = 3` (locks relative position and angle) and `Prismatic = 4` (slider along one axis with limits and motor). Joints connect two distinct bodies, or one body to a fixed world anchor when the other body ID is `nil` or `0`.
+
+| Function | Returns | Description |
+|---|---|---|
+| `World.createJoint(worldID, jointType, bodyID1, bodyID2, options?)` | `jointID` | Create a joint with a monotonic ID. At least one endpoint must be a body; endpoints must be distinct; both `nil`/`0` is rejected. Anchors are supplied in **world coordinates** and converted to body-local coordinates; body-side anchors default to the body origin, world-side anchors are required. `collideConnected` defaults to `false`. |
+| `World.destroyJoint(worldID, jointID)` | — | Destroy a joint; wakes connected bodies. |
+| `World.hasJoint(worldID, jointID)` | boolean | Whether a live joint exists. |
+| `World.getJointType(worldID, jointID)` | `JointType` | Joint type enum. |
+| `World.iterateJointIDs(worldID)` | iterator, list, index | Generic-for triple over live joint IDs (`for _, jointID in World.iterateJointIDs(worldID) do`). |
+| `World.getJointBodies(worldID, jointID)` | `bodyID1, bodyID2` | Connected body IDs; `0` denotes the world. |
+| `World.getJointAnchor1/2(worldID, jointID)` | `x, y` | Current world-space anchor positions. |
+| `World.getJointCollideConnected(worldID, jointID)` / `setJointCollideConnected(worldID, jointID, boolean)` | boolean / — | Whether colliders of the two connected bodies may still collide. Setting `false` drops cached contacts for the pair. |
+
+Options accepted by `World.createJoint`:
+
+- Common: `anchor1X`, `anchor1Y`, `anchor2X`, `anchor2Y` (finite world coordinates; paired), `collideConnected` (boolean, default `false`).
+- **Distance**: `length` (non-negative fixed rod length) OR `minLength`/`maxLength` (non-negative; `maxLength` required when `minLength` is given, `minLength <= maxLength`); supplying `length` together with `minLength`/`maxLength` is rejected. With no length options the current anchor distance is used. Give only `maxLength` for a rope (`minLength` defaults to 0).
+- **Revolute**: `enableLimit` (default false), `lowerAngle`/`upperAngle` (radians relative to the creation pose, `lowerAngle <= upperAngle`, defaults 0), `enableMotor` (default false), `motorSpeed` (rad/s, default 0), `maxMotorTorque` (non-negative, default 0).
+- **Weld**: locks both relative translation and relative angle at the creation pose.
+- **Prismatic**: `axisX`/`axisY` (world-space direction, both or none; normalized; default `1, 0`; zero length rejected; stored in body1's local frame), `enableLimit` (default false), `lowerTranslation`/`upperTranslation` (defaults 0, `lowerTranslation <= upperTranslation`), `enableMotor` (default false), `motorSpeed` (default 0), `maxMotorForce` (non-negative, default 0). Translation is 0 at creation.
+
+| Function | Returns | Description |
+|---|---|---|
+| `World.getDistanceJointLimits(worldID, jointID)` / `setDistanceJointLimits(worldID, jointID, minLength, maxLength)` | `minLength, maxLength` / — | Distance constraints; equal values form a rigid rod, a range forms a rope/limit. |
+| `World.getRevoluteJointReferenceAngle(worldID, jointID)` | number | Relative reference angle captured at creation. |
+| `World.getRevoluteJointAngle(worldID, jointID)` | number | Current joint angle relative to the reference angle. |
+| `World.getRevoluteJointLimitEnabled` / `setRevoluteJointLimitEnabled(worldID, jointID, boolean)` | boolean / — | Angle-limit switch. |
+| `World.getRevoluteJointLimits` / `setRevoluteJointLimits(worldID, jointID, lowerAngle, upperAngle)` | `lowerAngle, upperAngle` / — | Angle limits in radians (relative); `lowerAngle <= upperAngle`. |
+| `World.getRevoluteJointMotorEnabled` / `setRevoluteJointMotorEnabled(worldID, jointID, boolean)` | boolean / — | Revolute motor switch. |
+| `World.getRevoluteJointMotor` / `setRevoluteJointMotor(worldID, jointID, motorSpeed, maxMotorTorque)` | `motorSpeed, maxMotorTorque` / — | Motor target angular speed (rad/s) and non-negative torque limit. |
+| `World.getPrismaticJointAxis(worldID, jointID)` | `axisX, axisY` | Current world-space slider axis. |
+| `World.getPrismaticJointTranslation(worldID, jointID)` | number | Current translation along the axis relative to the creation pose. |
+| `World.getPrismaticJointLimitEnabled` / `setPrismaticJointLimitEnabled(worldID, jointID, boolean)` | boolean / — | Translation-limit switch. |
+| `World.getPrismaticJointLimits` / `setPrismaticJointLimits(worldID, jointID, lowerTranslation, upperTranslation)` | `lowerTranslation, upperTranslation` / — | Translation limits; `lowerTranslation <= upperTranslation`. |
+| `World.getPrismaticJointMotorEnabled` / `setPrismaticJointMotorEnabled(worldID, jointID, boolean)` | boolean / — | Prismatic motor switch. |
+| `World.getPrismaticJointMotor` / `setPrismaticJointMotor(worldID, jointID, motorSpeed, maxMotorForce)` | `motorSpeed, maxMotorForce` / — | Motor target linear speed and non-negative force limit. |
+
+All setters validate their arguments before mutating the joint, wake connected Dynamic bodies and reset accumulated joint impulses. Type-specific accessors raise for the wrong joint type (for example `joint 3 is not a prismatic joint`). Joints participate in island connectivity and wake propagation; active motors block sleep, and moving Kinematic bodies wake jointed Dynamic bodies. Jointed pairs suppress collider-vs-collider contacts while `collideConnected` is false (triggers are unaffected). Destroying a body or clearing bodies cascades to its joints; joint IDs stay monotonic. See section 13 for the `Joints` serialization flag.
+
 
 ### Colliders
 
@@ -515,7 +580,7 @@ TLP2D.World.deserialize(worldID, bodiesOnly)
 
 ## 15. Object-oriented API
 
-`TLP2D.Object` is true on every supported runtime. `WorldObject`, `BodyObject`, `ColliderObject` and `TriggerObject` are lightweight tables holding IDs that delegate to `TLP2D.World`; behavior and errors are identical to the functional API. Use `:method(...)` syntax.
+`TLP2D.Object` is true on every supported runtime. `WorldObject`, `BodyObject`, `ColliderObject`, `TriggerObject` and `JointObject` are lightweight tables holding IDs that delegate to `TLP2D.World`; behavior and errors are identical to the functional API. Use `:method(...)` syntax.
 
 ```lua
 local world = TLP2D.WorldObject.new({ gridSize = 2 })
@@ -535,17 +600,17 @@ world:delete()
 ### Wrapper lifecycle
 
 - `WorldObject.new(options?)` creates a new world and returns its wrapper. `world:getID()` returns the world ID; `world:exists()`; `world:delete()` destroys the world and marks it invalid.
-- A `WorldObject` owns lists of its `BodyObject`, `ColliderObject` and `TriggerObject` wrappers. `world:newStaticBody()`, `newKinematicBody()`, `newDynamicBody()`, `newCollider(bodyObject?)`, and `newTrigger(bodyObject?)` return wrappers. Passing a `bodyObject` attaches the new collider/trigger (must be a live `BodyObject` of the same world). `body:createCollider()` / `body:createTrigger()` create and attach in one call.
-- `world:deserialize(buffer, flags?)` invalidates existing wrappers (raw counts/IDs are restored from the snapshot); fetch fresh wrappers with `iterateBodies`/`iterateColliders`/`iterateTriggers`.
+- A `WorldObject` owns lists of its `BodyObject`, `ColliderObject`, `TriggerObject` and `JointObject` wrappers. `world:newStaticBody()`, `newKinematicBody()`, `newDynamicBody()`, `newCollider(bodyObject?)`, and `newTrigger(bodyObject?)` return wrappers. Passing a `bodyObject` attaches the new collider/trigger (must be a live `BodyObject` of the same world). `body:createCollider()` / `body:createTrigger()` create and attach in one call.
+- `world:deserialize(buffer, flags?)` invalidates existing wrappers including joint wrappers (raw counts/IDs are restored from the snapshot); fetch fresh wrappers with `iterateBodies`/`iterateColliders`/`iterateTriggers`/`iterateJoints`.
 - Destroyed wrappers report `:exists() == false` and raise through subsequent operations. `iterateColliders`/`iterateTriggers` prune dead wrappers. On Lua 5.2+ and Lua 5.1/LuaJIT/WOS, unused wrappers are finalized safely where the runtime supports finalizers; Luau does not run finalizers, so call `:delete()`/`world:delete()` deterministically.
 
 ### Shared WorldObject methods
 
-Bound explicitly to the functional API (same arguments after the implicit `self`): `tick`, `step`, `getID`, `exists`, `delete`, `clearBodies`, `getVelocityIterations`, `setVelocityIterations`, `getSubSteps`, `setSubSteps`, `getPositionIterations`, `setPositionIterations`, `getPositionCorrection`, `setPositionCorrection`, `getPenetrationSlop`, `setPenetrationSlop`, `getRestitutionThreshold`, `setRestitutionThreshold`, `setFixedStep`, `getFixedStep`, `getGravity`, `setGravity`, `getSleepingEnabled`, `setSleepingEnabled`, `getSleepSettings`, `setSleepSettings`, `getBoundary`, `setBoundary`, `getGridSize`, `setGridSize`, `getSpatialHashMapMaximumCells`, `setSpatialHashMapMaximumCells`, `getBroadphase`, `setBroadphase`, `getContactCount`, `getContacts`, `serialize`, `deserialize`, `getBodyCount`, `iterateBodies`, `getColliderCount`, `iterateColliders`, `getTriggerCount`, `iterateTriggers`, `newStaticBody`, `newKinematicBody`, `newDynamicBody`, `newCollider`, `newTrigger`.
+Bound explicitly to the functional API (same arguments after the implicit `self`): `tick`, `step`, `getID`, `exists`, `delete`, `clearBodies`, `getVelocityIterations`, `setVelocityIterations`, `getSubSteps`, `setSubSteps`, `getPositionIterations`, `setPositionIterations`, `getPositionCorrection`, `setPositionCorrection`, `getPenetrationSlop`, `setPenetrationSlop`, `getRestitutionThreshold`, `setRestitutionThreshold`, `setFixedStep`, `getFixedStep`, `getGravity`, `setGravity`, `getSleepingEnabled`, `setSleepingEnabled`, `getSleepSettings`, `setSleepSettings`, `getBoundary`, `setBoundary`, `getGridSize`, `setGridSize`, `getSpatialHashMapMaximumCells`, `setSpatialHashMapMaximumCells`, `getBroadphase`, `setBroadphase`, `getContactCount`, `getContacts`, `serialize`, `deserialize`, `getBodyCount`, `iterateBodies`, `getColliderCount`, `iterateColliders`, `getTriggerCount`, `iterateTriggers`, `newStaticBody`, `newKinematicBody`, `newDynamicBody`, `newCollider`, `newTrigger`, `createJoint`, `hasJoint`, `getJointCount`, `iterateJoints`, `clearForces`.
 
 ### BodyObject methods
 
-`getID`, `getWorld`, `exists`, `delete`, `getType`, `getPosition`, `setPosition`, `changePosition`, `getVelocity`, `setVelocity`, `changeVelocity`, `getRotation`, `setRotation`, `changeRotation`, `getAngularVelocity`, `setAngularVelocity`, `changeAngularVelocity`, `getAABB`, `getMass`, `getAngularMass`, `isAwake`, `wake`, `sleep`, `getCCD`, `setCCD`, `isSerializable`, `setSerializable`, `createCollider`, `createTrigger`.
+`getID`, `getWorld`, `exists`, `delete`, `getType`, `getPosition`, `setPosition`, `changePosition`, `getVelocity`, `setVelocity`, `changeVelocity`, `getRotation`, `setRotation`, `changeRotation`, `getAngularVelocity`, `setAngularVelocity`, `changeAngularVelocity`, `applyForce`, `applyTorque`, `applyForceAtPoint`, `applyImpulse`, `applyAngularImpulse`, `applyImpulseAtPoint`, `clearForces`, `getForce`, `getTorque`, `getAABB`, `getMass`, `getAngularMass`, `isAwake`, `wake`, `sleep`, `getCCD`, `setCCD`, `isSerializable`, `setSerializable`, `createCollider`, `createTrigger`.
 
 `getWorld()` returns the owning `WorldObject`; `createCollider`/`createTrigger` return collider/trigger wrappers attached to this body.
 
@@ -554,6 +619,12 @@ Bound explicitly to the functional API (same arguments after the implicit `self`
 ColliderObject: `getID`, `getWorld`, `exists`, `delete`, `getBody`, `setBody(bodyObject?, localX?, localY?, localRotation?)`, `getLocalPosition`, `setLocalPosition`, `getLocalRotation`, `setLocalRotation`, `getShape`, `setShape`, `getShapeData`, `setShapeCircle`, `setShapeRectangle`, `setShapePolygon`, `getRadius`, `getVertices`, `getRadiusOrVertices`, `getAABB`, `getMaterial`, `setMaterial`, `getLayer`, `setLayer`, `getLayerMask`, `setLayerMask`, `isSerializable`, `setSerializable`.
 
 TriggerObject: the same except material methods: `getID`, `getWorld`, `exists`, `delete`, `getBody`, `setBody`, `getLocalPosition`, `setLocalPosition`, `getLocalRotation`, `setLocalRotation`, `getShape`, `setShape`, `getShapeData`, `setShapeCircle`, `setShapeRectangle`, `setShapePolygon`, `getRadius`, `getVertices`, `getRadiusOrVertices`, `getAABB`, `getLayer`, `setLayer`, `getLayerMask`, `setLayerMask`, `isSerializable`, `setSerializable`.
+
+### JointObject methods
+
+`getID`, `getWorld`, `exists`, `delete`, `getType`, `getBody1`, `getBody2`, `getAnchor1`, `getAnchor2`, `getCollideConnected`, `setCollideConnected`, `getLimits`, `setLimits`, `isLimitEnabled`, `setLimitEnabled`, `isMotorEnabled`, `setMotorEnabled`, `getMotor`, `setMotor`, `getAngle`, `getReferenceAngle`, `getTranslation`, `getAxis`.
+
+`world:createJoint(jointType, bodyObject1, bodyObject2, options?)` accepts a live `BodyObject` of the same world or `nil` for a world endpoint (both nil rejected); invalid wrappers raise `bad argument #2 'bodyObject': BodyObject of the same world or nil expected`. `world:iterateJoints()` returns an `ipairs` list of `JointObject` wrappers (`for _, joint in world:iterateJoints() do`); `world:hasJoint(jointID)`, `world:getJointCount()` and `joint:delete()` mirror the functional API. `joint:getBody1/2()` return the cached wrapper or nil for a world endpoint. `getLimits/setLimits`, `isLimitEnabled/setLimitEnabled`, `isMotorEnabled/setMotorEnabled` and `getMotor/setMotor` dispatch by joint type; weld joints raise for limits and non-motor joints raise for motor accessors.
 
 `getBody()` returns the owning `BodyObject` or nil; `setBody` accepts a `BodyObject` of the same world or nil (detach); invalid type/world raises `bad argument #1 'bodyObject': BodyObject of the same world or nil expected`. `ColliderObject:setBody` forwards optional local transform values. `WorldObject:newCollider(bodyObject?)` and `WorldObject:newTrigger(bodyObject?)` validate the body argument before creating anything and are the only world-level collider/trigger factories (`WorldObject.createCollider` and `WorldObject.createTrigger` do not exist).
 
@@ -584,13 +655,14 @@ TriggerObject: the same except material methods: `getID`, `getWorld`, `exists`, 
 ### Known limitations
 
 - 2D only; convex polygons only (no concave polygon decomposition); circles, rectangles and convex polygons as collider/trigger shapes.
-- No joints/constraints (distance, revolute, etc.), no collision sensors beyond triggers (triggers create events, not forces), no per-collider sleep/CCD overrides, no soft bodies or friction against the world boundary (boundary is frictionless).
+- Joints are rigid constraints (Distance/Revolute/Weld/Prismatic), not breakable or soft springs/soft bodies; there is no gear/rack-and-pinion/pulley joint, no collision sensors beyond triggers (triggers create events, not forces), no per-collider sleep/CCD overrides, and no friction against the world boundary (boundary is frictionless).
+- Joint options are world-space anchors at creation; changing body position/rotation afterwards moves the connected anchors as expected (use the joint accessors to query current world anchors). Joint motors and limits use sequential impulses with warm starting and participate in island sleeping.
 - Events are global six-callback hooks (not per-world/per-pair subscriptions); trigger overlap uses strict shape tests and collider/trigger layer masks, and triggers do not collide with each other.
 - No continuous collision between two bodies unless at least one involved body has CCD enabled; CCD sweep uses body motion from the last integration and stops at first impact per substep.
 - World snapshots store materials by name and do not embed material/shape/layer registries; restore requires those registries to contain the referenced entries first.
 - Serializer.Default encodes finite numbers/booleans/strings/tables only; arbitrary userdata/functions cannot be serialized.
 
-## 17. Migration notes (0.6.x → 0.10.4)
+## 17. Migration notes (0.6.x → 0.11.0)
 
 - Bodies no longer carry shapes or materials. Create a collider (`World.createCollider(worldID)`), set its shape/material/layer, and attach it with `World.setColliderBody(worldID, colliderID, bodyID, ...)`. Body factories take only `worldID` and create the body at `(0, 0)`; set pose via `setBodyPosition`/`setBodyRotation`. Old `setBodyShape*`, `getBodyShape*`, `setBodyMaterial`, `getBodyMaterial`, `getBodyData`, `getBodyRadius`, `getBodyVertices`, `getBodyShapeRadiusOrVertices` were removed.
 - `TLP2D.Body.DefaultMaterial` → `TLP2D.Collider.DefaultMaterial`. `Material.reset(true)` removes built-in materials and makes the default material nil (create/register materials before stepping shaped Dynamic colliders).
@@ -601,6 +673,7 @@ TriggerObject: the same except material methods: `getID`, `getWorld`, `exists`, 
 - Trigger and layer APIs, `TLP2D.Event` callbacks, hybrid broadphase (`hybrid` default) and per-body CCD (`getCCD`/`setCCD`) are new. See [CHANGELOG.md](CHANGELOG.md) for 0.7.0–0.10.0 details.
 - In 0.10.1, `WorldObject:createCollider` / `createTrigger` were removed; use `WorldObject:newCollider` / `newTrigger` (BodyObject keeps `createCollider` / `createTrigger`). OO methods are now explicitly defined instead of generated at load time, nested `physicsInternal.*` helper tables were flattened, and the standard distribution file is formatted by StyLua.
 - In 0.10.2, the Physics Playground UI was rebuilt on a DPI-aware design-token system and the active-field double-click crash was fixed; the engine physics API is unchanged. See [CHANGELOG.md](CHANGELOG.md) and [love-playground/DESIGN.md](../love-playground/DESIGN.md).
+- In 0.11.0, bodies and joints expose forces/impulses (`World.applyForce`, `applyTorque`, `applyForceAtPoint`, `applyImpulse`, `applyAngularImpulse`, `applyImpulseAtPoint`, `clearBodyForces`, `clearForces`, `getBodyForce`, `getBodyTorque`) and four joints (`TLP2D.Joint.Type`: Distance, Revolute, Weld, Prismatic) with `World.createJoint`/`destroyJoint`/accessors, `JointObject` and BodyObject force methods. Snapshots are now version 3 with `WorldFlags.Joints = 16` (default flags 31 = all); old v2 snapshots are accepted. `World.clearBodies` and `destroyBody` cascade to joints. The headline for 0.11.0 is additive; the Physics Playground adds a Joints preset, joint overlay, push/spin controls and joint save/duplicate support. See [CHANGELOG.md](CHANGELOG.md).
 - In 0.10.4, combined contact restitution is the **maximum** of the two collider materials (previously the minimum), so Bouncy (`0.95`) rebounds strongly off Stone (`0.1`) in either order; update tests or gameplay expectations that relied on the minimum rule. The Physics Playground gained larger default typography, theme typography/scale and global UI scale, font discovery from `fonts/`, configurable save directories with slot/bulk deletion, and the Bounce preset fix. See [CHANGELOG.md](CHANGELOG.md).
 - In 0.10.3, the engine layer-mask fast path falls back to hybrid handling for table masks (fixing a crash when hybrid masks were enabled with only integer layers), and the Physics Playground gained themes, localization, icons, multi-world sessions, object naming/search and debug material labels. The engine API is unchanged. See [CHANGELOG.md](CHANGELOG.md).
 
@@ -616,3 +689,6 @@ TriggerObject: the same except material methods: `getID`, `getWorld`, `exists`, 
 | Layer filtering | `Layer.register`, `World.setColliderLayer/LayerMask`, `setTriggerLayer/LayerMask` |
 | CCD bullet | `World.setBodyCCD(worldID, bodyID, true)` |
 | Registry migration | `Material/Shape/Layer.serialize` + `.deserialize` before `World.deserialize` |
+| Push / rotate a dynamic body | `World.applyImpulse(w, body, ix, iy)` / `World.applyAngularImpulse(w, body, ai)` (or BodyObject methods) |
+| Continuous force per step | `World.applyForce` / `applyTorque` before `World.step` (cleared after the step) |
+| Connect two bodies | `World.createJoint(w, TLP2D.Joint.Type.Revolute, bodyA, bodyB, { anchor1X=..., anchor1Y=..., anchor2X=..., anchor2Y=..., enableMotor=true, motorSpeed=2, maxMotorTorque=10 })` |

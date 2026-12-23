@@ -2,7 +2,7 @@
 
 [English](API.md) | **简体中文** · [README](../README_ZhCn.md) · [基准测试](BENCHMARKS_ZhCn.md) · [更新日志](CHANGELOG_ZhCn.md)
 
-本参考对应 TinyLuaPhysics2D **0.10.4**。本库是单文件纯 Lua 实现，无外部依赖。所有公开模块都挂在 `require` 返回的表上（直接加载文件时即全局 `TLP2D`）。
+本参考对应 TinyLuaPhysics2D **0.11.0**。本库是单文件纯 Lua 实现，无外部依赖。所有公开模块都挂在 `require` 返回的表上（直接加载文件时即全局 `TLP2D`）。
 
 ## 1. 约定与类型
 
@@ -53,7 +53,7 @@
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
-| `TLP2D.version` | string | 语义版本号，当前 `"0.10.4"` |
+| `TLP2D.version` | string | 语义版本号，当前 `"0.11.0"` |
 | `TLP2D.Object` | boolean | OO API 是否可用（所有支持的运行时均为 true） |
 | `TLP2D.Vector` | table | 标量向量数学（第 3 节） |
 | `TLP2D.Utils` | table | 数组/复制/编码工具（第 4 节） |
@@ -64,12 +64,13 @@
 | `TLP2D.Shape` | table | 形状枚举与预定义多边形注册表（第 9 节） |
 | `TLP2D.Layer` | table | 碰撞/触发层注册表（第 10 节） |
 | `TLP2D.Body` | table | `Body.Type` 枚举（第 11 节） |
+| `TLP2D.Joint` | table | `Joint.Type` 枚举（Distance/Revolute/Weld/Prismatic；第 14 节） |
 | `TLP2D.Collider` | table | `Collider.DefaultMaterial`（第 11 节） |
 | `TLP2D.Trigger` | table | 触发器类型标记表（第 11 节） |
 | `TLP2D.Event` | table | 六个全局碰撞/触发回调（第 12 节） |
 | `TLP2D.Serializer` | table | `Serializer.type` 与 `Serializer.WorldFlags`（第 13 节） |
 | `TLP2D.World` | table | 世界、实体、求解器设置、步进与序列化（第 14 节） |
-| `TLP2D.WorldObject`, `BodyObject`, `ColliderObject`, `TriggerObject` | table | OO 包装（第 15 节） |
+| `TLP2D.WorldObject`, `BodyObject`, `ColliderObject`, `TriggerObject`, `JointObject` | tables | OO 包装（第 15 节） |
 
 ## 3. TLP2D.Vector
 
@@ -303,14 +304,14 @@ end
 `TLP2D.Serializer` 暴露两个公开字段：
 
 - `Serializer.type`：LuaJIT 2.1 且 `string.buffer` 可用、或 LuaJIT-WOS 可 `require("system.utils.serial.LJBuffer")` 时为 `"LJBuffer"`，否则为 `"Default"`。Default 是安全确定性 Lua 字面量编解码器，不调用 `load`/`loadstring`，解析有深度限制并校验整个快照。
-- `Serializer.WorldFlags`：`{ World = 1, Bodies = 2, Colliders = 4, Triggers = 8 }`，供 `World.serialize`/`World.deserialize` 使用。
+- `Serializer.WorldFlags`：`{ World = 1, Bodies = 2, Colliders = 4, Triggers = 8, Joints = 16, All = 31 }`，供 `World.serialize`/`World.deserialize` 使用；默认值为 `All`（31）。
 
-世界快照格式（版本 2；两后端编码同一逻辑结构）：
+世界快照格式（版本 3；两后端编码同一逻辑结构，仍兼容读取不含关节的版本 2 快照）：
 
 ```lua
 {
-	version = 2, flags = 15,
-	latestBodyID = 0, latestColliderID = 0, latestTriggerID = 0,
+	version = 3, flags = 31,
+	latestBodyID = 0, latestColliderID = 0, latestTriggerID = 0, latestJointID = 0,
 	world = { velocityIterations, positionIterations, positionCorrection, penetrationSlop,
 		restitutionThreshold, subSteps, fixedStep = true/false, maxSubSteps, accumulator,
 		gravityX, gravityY, sleepingEnabled, sleepLinearThreshold, sleepAngularThreshold,
@@ -321,12 +322,17 @@ end
 		material = "Wood" 或 0, layerMask = 整数|混合表, serializable = true }, ... },
 	triggers = { { id, bodyID, localX, localY, localRotation, shape, shapeData,
 		layerMask = ..., serializable = true }, ... },
+	joints = { { id, type, bodyID1, bodyID2, collideConnected,
+		localAnchor1X, localAnchor1Y, localAnchor2X, localAnchor2Y,
+		minLength, maxLength, referenceAngle, limitEnabled, lowerAngle, upperAngle,
+		motorEnabled, motorSpeed, maxMotorTorque, localAxisX, localAxisY,
+		referenceTranslation, lowerTranslation, upperTranslation, maxMotorForce }, ... },
 }
 ```
 
 - 只写入可序列化实体（默认 true；`serializable = false` 排除）。碰撞体/触发器按材质**名称**保存（只有无形状碰撞体允许 0）。自定义材质、预定义多边形名称和层名不内嵌于世界快照：请先注册/合并（`Material.deserialize`、`Shape.deserialize`、`Layer.deserialize` 或注册 API）。
 - 若刚体被排除但其碰撞体/触发器仍包含，生成的快照会在反序列化校验时因孤立引用失败；请一并关闭其子实体。
-- `World.serialize(worldID, flags?)` 只写 `flags` 选中的区段（默认 15 全部）。`World.deserialize(worldID, buffer, flags?)` 要求快照包含请求的所有位；省略 `flags` 时使用快照自身标志。
+- `World.serialize(worldID, flags?)` 只写 `flags` 选中的区段（默认 31 全部）。`World.deserialize(worldID, buffer, flags?)` 要求快照包含请求的所有位；省略 `flags` 时使用快照自身标志。若恢复时未选择 `Joints`（16），现有存活关节会保留并针对恢复后的刚体校验（与碰撞体/触发器约定一致）；若其引用的刚体被移除，恢复会原子地失败。待处理的力/力矩属于瞬态，不会序列化。恢复后关节 ID 仍保持单调。
 
 ## 14. TLP2D.World
 
@@ -384,6 +390,65 @@ end
 | `World.getBodySerializable` / `setBodySerializable` | boolean / — | 是否被 `World.serialize` 包含 |
 
 位置/旋转/速度/CCD/材质/形状/绑定 setter 会唤醒受影响的 Dynamic 刚体（作用于 Static/Kinematic 刚体时唤醒所有 Dynamic 刚体）。
+
+### 力与冲量
+
+| 函数 | 返回 | 说明 |
+|---|---|---|
+| `World.applyForce(worldID, bodyID, forceX, forceY)` | — | 对 Dynamic 刚体累积世界空间力（参数校验后对 Static/Kinematic 为空操作）。非零力唤醒刚体并在待处理期间阻止休眠。 |
+| `World.applyTorque(worldID, bodyID, torque)` | — | 累积力矩（每秒角冲量）。非零力矩唤醒刚体。 |
+| `World.applyForceAtPoint(worldID, bodyID, forceX, forceY, pointX, pointY)` | — | 累积力及作用点产生的力矩：`(pointX - x) * forceY - (pointY - y) * forceX`。 |
+| `World.applyImpulse(worldID, bodyID, impulseX, impulseY)` | — | 立即施加线冲量（`dv = impulse * inverseMass`）。非零冲量唤醒刚体。 |
+| `World.applyAngularImpulse(worldID, bodyID, angularImpulse)` | — | 立即施加角冲量（`dw = angularImpulse * inverseAngularMass`）。非零冲量唤醒刚体。 |
+| `World.applyImpulseAtPoint(worldID, bodyID, impulseX, impulseY, pointX, pointY)` | — | 在世界空间点立即施加线冲量与角冲量。 |
+| `World.clearBodyForces(worldID, bodyID)` | — | 清除单个刚体的待处理力与力矩。 |
+| `World.clearForces(worldID)` | — | 清除世界中所有刚体的待处理力与力矩。 |
+| `World.getBodyForce(worldID, bodyID)` | `forceX, forceY` | 当前累积力（Static/Kinematic 为 0）。 |
+| `World.getBodyTorque(worldID, bodyID)` | number | 当前累积力矩。 |
+
+力与力矩采用 Box2D 风格的累加器：每个物理子步先施加重力，再施加累积力/力矩（力 × dt、力矩 × dt，dt 为子步时长），然后做阻力与积分。它们在下一次实际推进至少一步的顶层 `World.tick`/`World.step` 结束时清零；`tick` 未执行固定步（返回 0）或 `step` 的 `dt <= 0` 时保留。冲量立即生效且不会清零。待处理的力/力矩属于瞬态状态，不会序列化。所有参数先校验为有限数再查找刚体；非 Dynamic 刚体校验后忽略。
+
+### 关节与约束
+
+`TLP2D.Joint.Type` 包含 `Distance = 1`（刚性杆或最小/最大绳索）、`Revolute = 2`（带限制和马达的铰链）、`Weld = 3`（锁定相对位置与角度）、`Prismatic = 4`（沿单轴的滑动关节，带限制和马达）。关节连接两个不同刚体；另一端为 `nil` 或 `0` 时表示连接到固定世界锚点。
+
+| 函数 | 返回 | 说明 |
+|---|---|---|
+| `World.createJoint(worldID, jointType, bodyID1, bodyID2, options?)` | `jointID` | 创建单调递增 ID 的关节。至少有一个端点是刚体、两端不同、不能两端都是 `nil`/`0`。锚点用**世界坐标**传入并转换为刚体局部坐标；刚体端锚点默认刚体原点，世界端必填。`collideConnected` 默认 `false`。 |
+| `World.destroyJoint(worldID, jointID)` | — | 销毁关节并唤醒相连刚体。 |
+| `World.hasJoint(worldID, jointID)` | boolean | 存活关节是否存在。 |
+| `World.getJointType(worldID, jointID)` | `JointType` | 关节类型枚举。 |
+| `World.iterateJointIDs(worldID)` | iterator, list, index | 遍历存活关节 ID 的泛型 for 三元组（`for _, jointID in World.iterateJointIDs(worldID) do`）。 |
+| `World.getJointBodies(worldID, jointID)` | `bodyID1, bodyID2` | 相连刚体 ID；`0` 表示世界。 |
+| `World.getJointAnchor1/2(worldID, jointID)` | `x, y` | 当前世界空间锚点位置。 |
+| `World.getJointCollideConnected(worldID, jointID)` / `setJointCollideConnected(worldID, jointID, boolean)` | boolean / — | 两个相连刚体的碰撞体是否仍可碰撞。设为 `false` 时清除该对缓存接触。 |
+
+`World.createJoint` 的 `options`：
+
+- 通用：`anchor1X`、`anchor1Y`、`anchor2X`、`anchor2Y`（有限世界坐标，成对出现）、`collideConnected`（布尔，默认 `false`）。
+- **Distance**：`length`（非负固定杆长）或 `minLength`/`maxLength`（非负；使用 `minLength` 时必须提供 `maxLength`，且 `minLength <= maxLength`）；同时提供 `length` 与 `minLength`/`maxLength` 会报错。都不提供时使用当前锚点距离。只给 `maxLength` 即为绳索（`minLength` 默认 0）。
+- **Revolute**：`enableLimit`（默认 false）、`lowerAngle`/`upperAngle`（相对创建姿态的弧度，`lowerAngle <= upperAngle`，默认 0）、`enableMotor`（默认 false）、`motorSpeed`（弧度/秒，默认 0）、`maxMotorTorque`（非负，默认 0）。
+- **Weld**：锁定创建时的相对位置与相对角度。
+- **Prismatic**：`axisX`/`axisY`（世界空间方向，必须成对；会归一化；默认 `1, 0`；零向量报错；存入 body1 局部坐标系）、`enableLimit`（默认 false）、`lowerTranslation`/`upperTranslation`（默认 0，`lowerTranslation <= upperTranslation`）、`enableMotor`（默认 false）、`motorSpeed`（默认 0）、`maxMotorForce`（非负，默认 0）。创建时位移为 0。
+
+| 函数 | 返回 | 说明 |
+|---|---|---|
+| `World.getDistanceJointLimits(worldID, jointID)` / `setDistanceJointLimits(worldID, jointID, minLength, maxLength)` | `minLength, maxLength` / — | 距离约束；两者相等为刚性杆，范围限制为绳索。 |
+| `World.getRevoluteJointReferenceAngle(worldID, jointID)` | number | 创建时记录的相对参考角。 |
+| `World.getRevoluteJointAngle(worldID, jointID)` | number | 相对参考角的当前关节角度。 |
+| `World.getRevoluteJointLimitEnabled` / `setRevoluteJointLimitEnabled(worldID, jointID, boolean)` | boolean / — | 角度限制开关。 |
+| `World.getRevoluteJointLimits` / `setRevoluteJointLimits(worldID, jointID, lowerAngle, upperAngle)` | `lowerAngle, upperAngle` / — | 角度限制（弧度，相对值），`lowerAngle <= upperAngle`。 |
+| `World.getRevoluteJointMotorEnabled` / `setRevoluteJointMotorEnabled(worldID, jointID, boolean)` | boolean / — | 铰链马达开关。 |
+| `World.getRevoluteJointMotor` / `setRevoluteJointMotor(worldID, jointID, motorSpeed, maxMotorTorque)` | `motorSpeed, maxMotorTorque` / — | 马达目标角速度（弧度/秒）与非负力矩上限。 |
+| `World.getPrismaticJointAxis(worldID, jointID)` | `axisX, axisY` | 当前世界空间滑动轴。 |
+| `World.getPrismaticJointTranslation(worldID, jointID)` | number | 相对创建姿态沿轴的当前位移。 |
+| `World.getPrismaticJointLimitEnabled` / `setPrismaticJointLimitEnabled(worldID, jointID, boolean)` | boolean / — | 位移限制开关。 |
+| `World.getPrismaticJointLimits` / `setPrismaticJointLimits(worldID, jointID, lowerTranslation, upperTranslation)` | `lowerTranslation, upperTranslation` / — | 位移限制，`lowerTranslation <= upperTranslation`。 |
+| `World.getPrismaticJointMotorEnabled` / `setPrismaticJointMotorEnabled(worldID, jointID, boolean)` | boolean / — | 滑动马达开关。 |
+| `World.getPrismaticJointMotor` / `setPrismaticJointMotor(worldID, jointID, motorSpeed, maxMotorForce)` | `motorSpeed, maxMotorForce` / — | 马达目标线速度与非负力上限。 |
+
+所有 setter 先校验参数再修改关节，唤醒相连 Dynamic 刚体并重置累积关节冲量。类型专属访问器在错误类型上抛错（如 `joint 3 is not a prismatic joint`）。关节参与岛屿连通与唤醒传播；启用的马达阻止休眠，运动的 Kinematic 刚体会唤醒相连 Dynamic 刚体。`collideConnected` 为 false 时抑制相连碰撞体之间的接触（触发器不受影响）。销毁刚体或 `clearBodies` 会级联销毁关节；关节 ID 保持单调。序列化区段见第 13 节。
+
 
 ### 碰撞体
 
@@ -515,7 +580,7 @@ TLP2D.World.deserialize(worldID, bodiesOnly)
 
 ## 15. 面向对象 API
 
-所有支持的运行时上 `TLP2D.Object` 均为 true。`WorldObject`、`BodyObject`、`ColliderObject`、`TriggerObject` 是保存 ID 并委托给 `TLP2D.World` 的轻量表包装；行为与错误和函数式 API 完全相同。使用 `:method(...)` 语法。
+所有支持的运行时上 `TLP2D.Object` 均为 true。`WorldObject`、`BodyObject`、`ColliderObject`、`TriggerObject`、`JointObject` 是保存 ID 并委托给 `TLP2D.World` 的轻量表包装；行为与错误和函数式 API 完全相同。使用 `:method(...)` 语法。
 
 ```lua
 local world = TLP2D.WorldObject.new({ gridSize = 2 })
@@ -535,17 +600,17 @@ world:delete()
 ### 包装生命周期
 
 - `WorldObject.new(options?)` 创建新世界并返回包装。`world:getID()` 返回世界 ID；`world:exists()`；`world:delete()` 销毁世界并使其失效。
-- `WorldObject` 持有其 `BodyObject`、`ColliderObject`、`TriggerObject` 包装列表。`world:newStaticBody()`、`newKinematicBody()`、`newDynamicBody()`、`newCollider(bodyObject?)`、`newTrigger(bodyObject?)` 返回包装。传入 `bodyObject` 会把新碰撞体/触发器绑定到它（必须是同世界的存活 `BodyObject`）。`body:createCollider()` / `body:createTrigger()` 一步创建并绑定。
-- `world:deserialize(buffer, flags?)` 使现有包装失效（从快照恢复原始计数/ID）；用 `iterateBodies`/`iterateColliders`/`iterateTriggers` 重新获取包装。
+- `WorldObject` 持有其 `BodyObject`、`ColliderObject`、`TriggerObject`、`JointObject` 包装列表。`world:newStaticBody()`、`newKinematicBody()`、`newDynamicBody()`、`newCollider(bodyObject?)`、`newTrigger(bodyObject?)` 返回包装。传入 `bodyObject` 会把新碰撞体/触发器绑定到它（必须是同世界的存活 `BodyObject`）。`body:createCollider()` / `body:createTrigger()` 一步创建并绑定。
+- `world:deserialize(buffer, flags?)` 使现有包装（包括关节包装）失效（从快照恢复原始计数/ID）；用 `iterateBodies`/`iterateColliders`/`iterateTriggers`/`iterateJoints` 重新获取包装。
 - 被销毁的包装 `:exists() == false`，后续操作经由底层 API 抛错。`iterateColliders`/`iterateTriggers` 清理失效包装。Lua 5.2+ 与 Lua 5.1/LuaJIT/WOS 上未使用包装在运行时支持终结器时会安全终结；Luau 不执行终结器，请确定性调用 `:delete()`/`world:delete()`。
 
 ### WorldObject 公共方法
 
-显式转发到函数式 API（隐式 `self` 后传相同参数）：`tick`、`step`、`getID`、`exists`、`delete`、`clearBodies`、`getVelocityIterations`、`setVelocityIterations`、`getSubSteps`、`setSubSteps`、`getPositionIterations`、`setPositionIterations`、`getPositionCorrection`、`setPositionCorrection`、`getPenetrationSlop`、`setPenetrationSlop`、`getRestitutionThreshold`、`setRestitutionThreshold`、`setFixedStep`、`getFixedStep`、`getGravity`、`setGravity`、`getSleepingEnabled`、`setSleepingEnabled`、`getSleepSettings`、`setSleepSettings`、`getBoundary`、`setBoundary`、`getGridSize`、`setGridSize`、`getSpatialHashMapMaximumCells`、`setSpatialHashMapMaximumCells`、`getBroadphase`、`setBroadphase`、`getContactCount`、`getContacts`、`serialize`、`deserialize`、`getBodyCount`、`iterateBodies`、`getColliderCount`、`iterateColliders`、`getTriggerCount`、`iterateTriggers`、`newStaticBody`、`newKinematicBody`、`newDynamicBody`、`newCollider`、`newTrigger`。
+显式转发到函数式 API（隐式 `self` 后传相同参数）：`tick`、`step`、`getID`、`exists`、`delete`、`clearBodies`、`getVelocityIterations`、`setVelocityIterations`、`getSubSteps`、`setSubSteps`、`getPositionIterations`、`setPositionIterations`、`getPositionCorrection`、`setPositionCorrection`、`getPenetrationSlop`、`setPenetrationSlop`、`getRestitutionThreshold`、`setRestitutionThreshold`、`setFixedStep`、`getFixedStep`、`getGravity`、`setGravity`、`getSleepingEnabled`、`setSleepingEnabled`、`getSleepSettings`、`setSleepSettings`、`getBoundary`、`setBoundary`、`getGridSize`、`setGridSize`、`getSpatialHashMapMaximumCells`、`setSpatialHashMapMaximumCells`、`getBroadphase`、`setBroadphase`、`getContactCount`、`getContacts`、`serialize`、`deserialize`、`getBodyCount`、`iterateBodies`、`getColliderCount`、`iterateColliders`、`getTriggerCount`、`iterateTriggers`、`newStaticBody`、`newKinematicBody`、`newDynamicBody`、`newCollider`、`newTrigger`、`createJoint`、`hasJoint`、`getJointCount`、`iterateJoints`、`clearForces`。
 
 ### BodyObject 方法
 
-`getID`、`getWorld`、`exists`、`delete`、`getType`、`getPosition`、`setPosition`、`changePosition`、`getVelocity`、`setVelocity`、`changeVelocity`、`getRotation`、`setRotation`、`changeRotation`、`getAngularVelocity`、`setAngularVelocity`、`changeAngularVelocity`、`getAABB`、`getMass`、`getAngularMass`、`isAwake`、`wake`、`sleep`、`getCCD`、`setCCD`、`isSerializable`、`setSerializable`、`createCollider`、`createTrigger`。
+`getID`、`getWorld`、`exists`、`delete`、`getType`、`getPosition`、`setPosition`、`changePosition`、`getVelocity`、`setVelocity`、`changeVelocity`、`getRotation`、`setRotation`、`changeRotation`、`getAngularVelocity`、`setAngularVelocity`、`changeAngularVelocity`、`applyForce`、`applyTorque`、`applyForceAtPoint`、`applyImpulse`、`applyAngularImpulse`、`applyImpulseAtPoint`、`clearForces`、`getForce`、`getTorque`、`getAABB`、`getMass`、`getAngularMass`、`isAwake`、`wake`、`sleep`、`getCCD`、`setCCD`、`isSerializable`、`setSerializable`、`createCollider`、`createTrigger`。
 
 `getWorld()` 返回所属 `WorldObject`；`createCollider`/`createTrigger` 返回已绑定到该刚体的碰撞体/触发器包装。
 
@@ -554,6 +619,12 @@ world:delete()
 ColliderObject：`getID`、`getWorld`、`exists`、`delete`、`getBody`、`setBody(bodyObject?, localX?, localY?, localRotation?)`、`getLocalPosition`、`setLocalPosition`、`getLocalRotation`、`setLocalRotation`、`getShape`、`setShape`、`getShapeData`、`setShapeCircle`、`setShapeRectangle`、`setShapePolygon`、`getRadius`、`getVertices`、`getRadiusOrVertices`、`getAABB`、`getMaterial`、`setMaterial`、`getLayer`、`setLayer`、`getLayerMask`、`setLayerMask`、`isSerializable`、`setSerializable`。
 
 TriggerObject：除材质方法外与 ColliderObject 相同：`getID`、`getWorld`、`exists`、`delete`、`getBody`、`setBody`、`getLocalPosition`、`setLocalPosition`、`getLocalRotation`、`setLocalRotation`、`getShape`、`setShape`、`getShapeData`、`setShapeCircle`、`setShapeRectangle`、`setShapePolygon`、`getRadius`、`getVertices`、`getRadiusOrVertices`、`getAABB`、`getLayer`、`setLayer`、`getLayerMask`、`setLayerMask`、`isSerializable`、`setSerializable`。
+
+### JointObject 方法
+
+`getID`、`getWorld`、`exists`、`delete`、`getType`、`getBody1`、`getBody2`、`getAnchor1`、`getAnchor2`、`getCollideConnected`、`setCollideConnected`、`getLimits`、`setLimits`、`isLimitEnabled`、`setLimitEnabled`、`isMotorEnabled`、`setMotorEnabled`、`getMotor`、`setMotor`、`getAngle`、`getReferenceAngle`、`getTranslation`、`getAxis`。
+
+`world:createJoint(jointType, bodyObject1, bodyObject2, options?)` 接受同世界的存活 `BodyObject` 或 `nil`（世界端，不能两端都是 nil）；非法包装抛错 `bad argument #2 'bodyObject': BodyObject of the same world or nil expected`。`world:iterateJoints()` 返回 `JointObject` 包装的 `ipairs` 列表（`for _, joint in world:iterateJoints() do`）；`world:hasJoint(jointID)`、`world:getJointCount()` 和 `joint:delete()` 与函数式 API 对应。`joint:getBody1/2()` 返回缓存的包装，世界端返回 nil。`getLimits/setLimits`、`isLimitEnabled/setLimitEnabled`、`isMotorEnabled/setMotorEnabled`、`getMotor/setMotor` 按关节类型分派；Weld 访问限制或非马达关节访问马达会抛错。
 
 `getBody()` 返回所属 `BodyObject` 或 nil；`setBody` 接受同世界的 `BodyObject` 或 nil（解绑）；类型/世界无效抛错 `bad argument #1 'bodyObject': BodyObject of the same world or nil expected`。`ColliderObject:setBody` 可同时转发可选局部变换值。`WorldObject:newCollider(bodyObject?)` 与 `WorldObject:newTrigger(bodyObject?)` 在创建前校验 body 参数，且这是世界级仅有的碰撞体/触发器工厂方法（不存在 `WorldObject.createCollider` 与 `WorldObject.createTrigger`）。
 
@@ -584,13 +655,14 @@ TriggerObject：除材质方法外与 ColliderObject 相同：`getID`、`getWorl
 ### 已知限制
 
 - 仅二维；仅凸多边形（不做凹多边形分解）；碰撞体/触发器形状为圆、矩形与凸多边形。
-- 无关节/约束（距离、旋转关节等）；除触发器外无传感器（触发器只产生事件，不产生力）；无逐碰撞体休眠/CCD 覆盖；无软体；世界边界无摩擦。
+- 关节为刚性约束（Distance/Revolute/Weld/Prismatic），不是可断裂关节或软体弹簧；不支持齿轮/齿条/滑轮关节；除触发器外无传感器（触发器只产生事件，不产生力）；无逐碰撞体休眠/CCD 覆盖；世界边界无摩擦。
+- 关节选项是创建时的世界空间锚点；之后移动刚体位置/旋转会按预期移动相连锚点（用关节访问器查询当前世界锚点）。关节马达与限制使用带暖启动的顺序冲量，并参与岛屿休眠。
 - 事件为全局六个回调（不是逐世界/逐对订阅）；触发重叠使用严格形状检测和碰撞体/触发器层掩码，触发器之间不触发。
 - 两个刚体之间除非至少一方启用 CCD，否则不做连续碰撞检测；CCD 扫掠依据上次积分得到的刚体运动，每个子步在首次撞击处停止。
 - 世界快照按名称保存材质，不内嵌材质/形状/层注册表；恢复前需确保这些注册表已有引用项。
 - `Serializer.Default` 仅支持有限数、布尔、字符串与表；任意 userdata/函数不能序列化。
 
-## 17. 迁移说明（0.6.x → 0.10.4）
+## 17. 迁移说明（0.6.x → 0.11.0）
 
 - 刚体不再携带形状或材质。创建碰撞体（`World.createCollider(worldID)`），设置形状/材质/层，再用 `World.setColliderBody(worldID, colliderID, bodyID, ...)` 绑定。刚体工厂只接收 `worldID` 并在 `(0, 0)` 创建；用 `setBodyPosition`/`setBodyRotation` 设置位姿。旧 `setBodyShape*`、`getBodyShape*`、`setBodyMaterial`、`getBodyMaterial`、`getBodyData`、`getBodyRadius`、`getBodyVertices`、`getBodyShapeRadiusOrVertices` 已移除。
 - `TLP2D.Body.DefaultMaterial` → `TLP2D.Collider.DefaultMaterial`。`Material.reset(true)` 移除内置材质并令默认材质为 nil（推进有形状 Dynamic 碰撞体前需先创建/注册材质）。
@@ -601,6 +673,7 @@ TriggerObject：除材质方法外与 ColliderObject 相同：`getID`、`getWorl
 - 新增触发器与层 API、`TLP2D.Event` 回调、混合宽相（默认 `hybrid`）和逐刚体 CCD（`getCCD`/`setCCD`）。0.7.0–0.10.0 详情见 [CHANGELOG_ZhCn.md](CHANGELOG_ZhCn.md)。
 - 0.10.1 中移除了 `WorldObject:createCollider` / `createTrigger`，改用 `WorldObject:newCollider` / `newTrigger`（`BodyObject` 仍保留 `createCollider` / `createTrigger`）。OO 方法改为显式定义，不再在加载时生成；内部嵌套的 `physicsInternal.*` 辅助表已展平；标准版分发文件由 StyLua 格式化。
 - 0.10.2 以 DPI 感知的设计 token 系统重构了 Physics Playground 界面，并修复输入框双击/再次点击时的崩溃；引擎物理 API 未变。详见 [CHANGELOG_ZhCn.md](CHANGELOG_ZhCn.md) 与 [love-playground/DESIGN.md](../love-playground/DESIGN.md)。
+- 0.11.0 为刚体和关节新增力/冲量接口（`World.applyForce`、`applyTorque`、`applyForceAtPoint`、`applyImpulse`、`applyAngularImpulse`、`applyImpulseAtPoint`、`clearBodyForces`、`clearForces`、`getBodyForce`、`getBodyTorque`）以及四种关节（`TLP2D.Joint.Type`：Distance、Revolute、Weld、Prismatic）的 `World.createJoint`/`destroyJoint`/访问器、`JointObject` 和 BodyObject 力方法。快照升级为版本 3，`WorldFlags.Joints = 16`（默认 flags 31 表示全部）；仍可读取旧 v2 快照。`World.clearBodies` 与 `destroyBody` 会级联清理关节。0.11.0 以增补为主；Physics Playground 新增 Joints 预设、关节叠加显示、推力/旋转控件及关节存档/复制支持。详见 [CHANGELOG_ZhCn.md](CHANGELOG_ZhCn.md)。
 - 0.10.4 将两个材质接触时的恢复系数改为取**较大值**（此前取较小值），因此 Bouncy（0.95）撞到 Stone（0.1）无论顺序如何都会明显反弹。Physics Playground 增大默认字号，新增主题字体/字号/界面缩放与独立全局界面缩放、从 `fonts/` 发现字体、可配置存档目录和槽位/全部删除，并修复 Bounce 预设。详见 [CHANGELOG_ZhCn.md](CHANGELOG_ZhCn.md)。
 - 0.10.3 修复了仅注册整数层时使用混合表掩码的崩溃：引擎层掩码快速路径遇到表掩码会自动回退到混合处理；Physics Playground 新增主题、本地化、图标、多世界会话、对象命名/搜索和调试材质标签，引擎 API 未变。详见 [CHANGELOG_ZhCn.md](CHANGELOG_ZhCn.md)。
 
@@ -616,3 +689,6 @@ TriggerObject：除材质方法外与 ColliderObject 相同：`getID`、`getWorl
 | 层过滤 | `Layer.register`、`World.setColliderLayer/LayerMask`、`setTriggerLayer/LayerMask` |
 | CCD 子弹 | `World.setBodyCCD(worldID, bodyID, true)` |
 | 注册表迁移 | 先 `Material/Shape/Layer.serialize` + `.deserialize`，再 `World.deserialize` |
+| 推/旋转动态刚体 | `World.applyImpulse(w, body, ix, iy)` / `World.applyAngularImpulse(w, body, ai)`（或 BodyObject 方法） |
+| 每步持续施力 | 在 `World.step` 前调用 `World.applyForce` / `applyTorque`（步进后清零） |
+| 连接两个刚体 | `World.createJoint(w, TLP2D.Joint.Type.Revolute, bodyA, bodyB, { anchor1X=..., anchor1Y=..., anchor2X=..., anchor2Y=..., enableMotor=true, motorSpeed=2, maxMotorTorque=10 })` |

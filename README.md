@@ -6,10 +6,10 @@
 
 **A lightweight, zero-dependency 2D rigid-body physics engine written in pure Lua.**
 
-[![Version](https://img.shields.io/badge/version-0.10.4-2563eb.svg)](docs/CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.11.0-2563eb.svg)](docs/CHANGELOG.md)
 [![Lua](https://img.shields.io/badge/Lua-5.1%20%7C%205.2%20%7C%205.3%20%7C%205.4%20%7C%205.5%20%7C%20LuaJIT%20%7C%20Luau-2d79c7.svg)](#compatibility-and-verification)
 [![License](https://img.shields.io/badge/license-WTFPL-16a34a.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-4356%20passing-22c55e.svg)](#compatibility-and-verification)
+[![Tests](https://img.shields.io/badge/tests-4788%20passing-22c55e.svg)](#compatibility-and-verification)
 
 **English** · [简体中文](README_ZhCn.md)
 
@@ -17,7 +17,7 @@
 
 ---
 
-TinyLuaPhysics2D ships as a single pure-Lua file and is designed for games and simulations that need a compact, embeddable physics core — including the sandboxed Lua environment of Crypt of the NecroDancer (WOS) mods — and runs on LuaJIT, Lua 5.1–5.5 and Luau. Current version: **0.10.4**, released under the [WTFPL](LICENSE).
+TinyLuaPhysics2D ships as a single pure-Lua file and is designed for games and simulations that need a compact, embeddable physics core — including the sandboxed Lua environment of Crypt of the NecroDancer (WOS) mods — and runs on LuaJIT, Lua 5.1–5.5 and Luau. Current version: **0.11.0**, released under the [WTFPL](LICENSE).
 
 ## Features
 
@@ -28,6 +28,8 @@ TinyLuaPhysics2D ships as a single pure-Lua file and is designed for games and s
 - **Events** — global `TLP2D.Event` callbacks (`colliderBegin`, `collider`, `colliderEnd`, `triggerBegin`, `trigger`, `triggerEnd`) with persistent begin/stay/end detection, canonical collider ordering, per-substep dispatch and safe callback-driven world mutation.
 - **Broadphase** — worlds combine `DynAABBTree` and `SpatialHashMap` in the default `'hybrid'` mode (static bodies in the hash, dynamic/kinematic bodies in the tree), with selectable `'hash'` and `'tree'` modes. Grid size and maximum cells are configurable per world and through the public `SpatialHashMap.DefaultGridSize` / `DefaultMaximumCells` defaults.
 - **Continuous collision detection (CCD)** — per-body toggle (`getBodyCCD`/`setBodyCCD`, Dynamic and Kinematic) using swept-AABB pruning, exact conservative advancement / time of impact, rotational arc sub-sweeps and layer-aware queries. Applies to all colliders of the body; default off.
+- **Forces and impulses** — per-step force/torque accumulators (`World.applyForce`, `applyTorque`, `applyForceAtPoint`, `getBodyForce`, `getBodyTorque`, `clearBodyForces`, `clearForces`) applied on every substep and cleared after the next top-level tick/step that advances; immediate `applyImpulse`, `applyAngularImpulse` and `applyImpulseAtPoint`. Nonzero forces wake Dynamic bodies and block sleep.
+- **Joints and constraints** — Distance/rope (fixed length or min/max range), Revolute/hinge (angle limits and motor), Weld (locks relative pose) and Prismatic slider (axis, translation limits and motor), connecting two bodies or one body to a world anchor. Sequential-impulse joint solver with warm starting, island integration, `collideConnected` contact suppression, cascade cleanup and serialization (`WorldFlags.Joints`).
 
 **Stability & performance**
 - **Collision detection** — AABB, circle-circle, circle-polygon and SAT convex-polygon tests with strict overlap semantics, polygon/edge clipping and persistent feature IDs.
@@ -36,11 +38,11 @@ TinyLuaPhysics2D ships as a single pure-Lua file and is designed for games and s
 - **Sleeping** — island-based sleeping and wake propagation through active contacts, motion thresholds and configurable timing; sleeping bodies skip integration, broadphase queries and solving. Moving kinematic bodies wake dynamics they touch.
 
 **Integration**
-- **Serialization** — versioned snapshots with section flags (`WorldFlags`: world settings, bodies, colliders, triggers), included silently for sleeping/awake state, CCD, layer masks and serializable toggles. Safe deterministic text backend (never executes code) and an `LJBuffer` backend on LuaJIT 2.1 / WOS. Material, Shape and Layer registries each have validated, conflict-checked `serialize`/`deserialize` merge APIs.
-- **Two APIs** — functional `TLP2D.World` calls and OO wrappers `WorldObject`, `BodyObject`, `ColliderObject`, `TriggerObject` with safe finalizers where supported.
+- **Serialization** — versioned snapshots with section flags (`WorldFlags`: world settings, bodies, colliders, triggers, joints), included silently for sleeping/awake state, CCD, layer masks and serializable toggles. Snapshot format v3; v2 snapshots remain readable. Safe deterministic text backend (never executes code) and an `LJBuffer` backend on LuaJIT 2.1 / WOS. Material, Shape and Layer registries each have validated, conflict-checked `serialize`/`deserialize` merge APIs.
+- **Two APIs** — functional `TLP2D.World` calls and OO wrappers `WorldObject`, `BodyObject`, `ColliderObject`, `TriggerObject`, `JointObject` with safe finalizers where supported.
 - **Sandbox-safe** — automatic environment detection, zero global writes and only sandbox-whitelisted global reads on Lua 5.1–5.5, LuaJIT 2.0/2.1, Luau and the default WOS mod sandbox.
 - **Performance-oriented** — cached transforms, masses and combined contact data, numeric contact caches, warm starting, sleep-aware broadphase queries, lazily allocated CCD state, defensive getters and full LuaLS type annotations.
-- **Physics Playground** — bundled LOVE 11.5 desktop editor with larger default typography, light/dark JSON themes, theme font/font-scale/UI-scale typography plus a global interface scale, font discovery from `fonts/`, an in-app theme designer and export, bundled English/Simplified Chinese localization, vector icons, multi-world sessions with simultaneous stepping, object naming/search, debug material labels, a configurable save directory (`--save-dir`, in-app redirect, reset, per-slot and bulk deletion) and a high-resolution physics timer. See [love-playground/README.md](love-playground/README.md).
+- **Physics Playground** — bundled LOVE 11.5 desktop editor with a Joints preset, joint overlay, push/spin force controls, larger default typography, light/dark JSON themes, theme font/font-scale/UI-scale typography plus a global interface scale, font discovery from `fonts/`, an in-app theme designer and export, bundled English/Simplified Chinese localization, vector icons, multi-world sessions with simultaneous stepping, object naming/search, debug material labels, a configurable save directory (`--save-dir`, in-app redirect, reset, per-slot and bulk deletion) and a high-resolution physics timer. See [love-playground/README.md](love-playground/README.md).
 
 ## Files
 
@@ -48,7 +50,7 @@ TinyLuaPhysics2D ships as a single pure-Lua file and is designed for games and s
 | --- | --- |
 | [`dist/TinyLuaPhysics2D.lua`](dist/TinyLuaPhysics2D.lua) | Standard single-file library (UTF-8, LF, no BOM). Load with `dofile("dist/TinyLuaPhysics2D.lua")`, or add `dist/?.lua` to `package.path` and use `require("TinyLuaPhysics2D")`. Works as a drop-in `TinyLuaPhysics2D.lua` in NecroDancer/WOS mods. |
 | [`dist/TinyLuaPhysics2DMinified.lua`](dist/TinyLuaPhysics2DMinified.lua) | Minified build generated by the build step with the VS Code Lua Minify extension (`luamin`). |
-| [`docs/API.md`](docs/API.md) | Complete API reference for 0.10.4. |
+| [`docs/API.md`](docs/API.md) | Complete API reference for 0.11.0. |
 | [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) | Full benchmark tables across eight runtimes. |
 | [`docs/Banner.png`](docs/Banner.png) | Project banner used in this README (redrawn together with [`docs/Icon.png`](docs/Icon.png); the original artwork is kept as [`docs/Icon-legacy.png`](docs/Icon-legacy.png)). |
 
@@ -237,8 +239,8 @@ Custom materials must be registered (or merged with `Material.deserialize`) befo
 ## Compatibility and verification
 
 - Lua 5.1, 5.2, 5.3, 5.4, 5.5, LuaJIT 2.0/2.1, Luau and the strict WOS/NecroDancer mod sandbox; environment detection is automatic and safe in restricted sandboxes.
-- Verified by **4356 tests** across **24 test files** and **18 runtime configurations** (standard and minified builds on all nine runtimes listed above, including Luau via the `luau-web` WASM runtime and the strict WOS sandbox), plus a bytecode audit of both builds enforcing zero global writes and only sandbox-whitelisted global reads.
-- The LOVE 11.5 Physics Playground passes **45 smoke checks** and **1627 selftest checks** on both standard and minified builds, covering JSON/theme round-trips and export, theme typography and live font/UI scaling, font discovery, configurable/redirection-safe save directories with slot and bulk deletion, Bounce preset rebound, vector icons, bundled CJK glyphs, English/Simplified Chinese switching, object renaming/search, saved names, multi-world sessions with simultaneous stepping and warnings, and debug material labels, with a DPI-aware, contrast-verified design system documented in [`love-playground/DESIGN.md`](love-playground/DESIGN.md).
+- Verified by **4788 tests** across **27 test files** and **18 runtime configurations** (standard and minified builds on all nine runtimes listed above, including Luau via the `luau-web` WASM runtime and the strict WOS sandbox), plus a bytecode audit of both builds enforcing zero global writes and only sandbox-whitelisted global reads.
+- The LOVE 11.5 Physics Playground passes **45 smoke checks** and **1695 selftest checks** on both standard and minified builds, covering JSON/theme round-trips and export, theme typography and live font/UI scaling, font discovery, configurable/redirection-safe save directories with slot and bulk deletion, Bounce preset rebound, vector icons, bundled CJK glyphs, English/Simplified Chinese switching, object renaming/search, saved names, multi-world sessions with simultaneous stepping and warnings, and debug material labels, with a DPI-aware, contrast-verified design system documented in [`love-playground/DESIGN.md`](love-playground/DESIGN.md).
 - Full LuaLS annotations on the standard build (sumneko.lua 3.19.4 reports no diagnostics at Hint level).
 - Benchmarks cover stack stability/throughput, crowds, broadphase modes, serialization, CCD, events and layer masks on eight runtimes; see [BENCHMARKS.md](docs/BENCHMARKS.md).
 - Written for performance: cached transforms, masses and combined contact data, numeric contact caches, warm-started persistent manifolds, sleep-aware broadphase queries, lazily allocated CCD state, defensive getters and safe finalizers.

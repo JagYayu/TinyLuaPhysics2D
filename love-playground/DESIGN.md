@@ -44,11 +44,30 @@ consistent without adding dependencies.
   space under `love.graphics.scale(size, size)`; buttons reserve icon space
   before measuring and left-align the icon+label pair. Noto Sans SC supplies
   Chinese glyphs without relying on OS fonts.
-- **Workspace density.** The left panel adds a **Worlds** session list and
-  object search; right-panel tabs are Inspector / World / Debug / Theme / Save.
+- **Workspace density.** The left panel adds a **Worlds** session list,
+  scene presets (including **Joints**) and object search; right-panel tabs are
+  Inspector / World / Debug / Theme / Save.
   Sessions show a visible warning above two open or running worlds, and the HUD
   repeats the warning. Theme-tab fields are ordinary token-styled fields; the
   layout scrolls at the 1100x680 minimum.
+
+## v0.11.0 joints and applied forces
+
+- **Joints.** The Joints preset demonstrates four constraint types: a Distance
+  pendulum anchored to the ceiling, a motorized Revolute wheel, a motorized
+  Prismatic slider with limits, and a Weld pair on the floor. `render.lua`'s
+  `drawJoints` draws joint anchor points, connecting lines and midpoint markers
+  when the Debug **Joints** toggle is enabled; joints use viewport role colours
+  (`selectionHalo`, `dynamic`, `kinematic`, `contactActive`) and are countable
+  from the HUD/Debug/Save flag surfaces.
+- **Applied forces.** Selecting a Dynamic body in the Inspector shows a
+  **Forces** section with Push right, Push up and Spin buttons. These call
+  `World.applyImpulse` / `applyAngularImpulse` directly; Static/Kinematic
+  selections explain that a dynamic body is required. There is no continuous
+  explosion UI in this version; use the engine force APIs for continuous forces.
+- **Tests.** Selftest covers the Joints preset motion/length/weld, the joint
+  overlay toggle, force buttons and non-dynamic rejection, joint save flags,
+  Save-tab joint toggle and session duplication with joints (1695 checks).
 
 ## v0.10.4 typography, scaling and save directories
 
@@ -306,7 +325,7 @@ text in secondary colour. Empty logs show a one-line explanation.
 | `dpi.lua`, `conf.lua` | DPI awareness, logical-to-physical scale, window sizing/minimums |
 | `ui.lua` | Palette/ramps, semantic and viewport tokens, fonts, primitives and widgets |
 | `layout.lua` | Physical-pixel regions derived from logical constants |
-| `panels.lua` | Top bar, left scene/create/lists, right inspector/world/debug/save, event log |
+| `panels.lua` | Top bar, left worlds/presets/create/lists, right inspector/world/debug/theme/save, event log |
 | `render.lua` | World drawing, overlays, selection handles, HUD/help strip |
 | `playground.lua` | Application state, input handling, presets, serialization slots |
 | `json.lua`, `theme.lua` | Pure-Lua JSON encode/decode, validated light/dark theme loading/export, theme typography |
@@ -314,7 +333,7 @@ text in secondary colour. Empty logs show a one-line explanation.
 | `fonts.lua`, `fonts/` | Font discovery from `.ttf`/`.otf`, bundled Noto Sans SC font + OFL license |
 | `savedir.lua` | Configurable save root, path validation, writability probes, atomic-write fallback, config |
 | `icons.lua`, `assets/` | Vector icons and app icon |
-| `selftest.lua`, `smoke.lua` | Automated LOVE checks; selftest 1627 checks across both engine builds |
+| `selftest.lua`, `smoke.lua` | Automated LOVE checks; selftest 1695 checks across both engine builds |
 
 ## Verification
 

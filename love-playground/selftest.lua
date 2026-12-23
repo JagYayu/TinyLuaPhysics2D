@@ -382,7 +382,7 @@ function SelfTest:run()
 	-- All presets: counts, settings and rendering with overlays.
 	local expectations = {
 		Stack = { 6, 6, 0 }, Pyramid = { 16, 16, 0 }, Pile = { 13, 13, 0 },
-		Bounce = { 11, 11, 0 }, Sensors = { 4, 4, 2 }, CCD = { 4, 4, 0 },
+		Bounce = { 11, 11, 0 }, Joints = { 7, 7, 0 }, Sensors = { 4, 4, 2 }, CCD = { 4, 4, 0 },
 	}
 	for _, name in ipairs(app.presetOrder) do
 		app:loadPreset(name)
@@ -407,7 +407,7 @@ function SelfTest:run()
 		yieldFrame()
 	end
 	for key in pairs(app.debug) do app.debug[key] = false end
-	app.debug.grid, app.debug.contacts, app.debug.triggers, app.debug.sleep = true, true, true, true
+	app.debug.grid, app.debug.contacts, app.debug.triggers, app.debug.joints, app.debug.sleep = true, true, true, true, true
 
 	-- Collision events, contacts and sleeping on Stack.
 	app:loadPreset("Stack")
@@ -949,6 +949,7 @@ function SelfTest:run()
 		yieldFrame()
 
 		self:runV104()
+		self:runV11()
 
 		-- Localization catalogs, live language switch, CJK wrapping and unchanged hit names.
 		clickHit("tab_inspector")
@@ -1344,5 +1345,149 @@ function SelfTest:runV104()
 
 	return true
 end
+
+function SelfTest:runV11()
+	local app = self.app
+	local function check(c, m) self:check(c, m) end
+	local function yieldFrame() coroutine.yield("frame") end
+	local function findHit(name)
+		for i = #app.ui.hits, 1, -1 do
+			local hit = app.ui.hits[i]
+			if hit.name == name then return hit end
+		end
+		return nil
+	end
+	local function clickHit(name)
+		local hit = findHit(name)
+		check(hit ~= nil, "missing UI hit '" .. tostring(name) .. "'")
+		if not hit then return nil end
+		local function visibleRect(item)
+			local rx1, ry1, rx2, ry2 = item.x, item.y, item.x + item.w, item.y + item.h
+			if item.clip then
+				rx1 = math.max(rx1, item.clip.x); ry1 = math.max(ry1, item.clip.y)
+				rx2 = math.min(rx2, item.clip.x + item.clip.w); ry2 = math.min(ry2, item.clip.y + item.clip.h)
+			end
+			return rx1, ry1, rx2, ry2
+		end
+		for _ = 1, 12 do
+			local vx1, vy1, vx2, vy2 = visibleRect(hit)
+			if vx2 > vx1 + 1 and vy2 > vy1 + 1 then break end
+			if not hit.clip then break end
+			local width, height = love.graphics.getDimensions()
+			local layout = Layout.compute(width, height)
+			local delta = 0
+			local clip = hit.clip
+			if hit.y + hit.h > clip.y + clip.h then delta = hit.y + hit.h - (clip.y + clip.h) + 4
+			elseif hit.y < clip.y then delta = hit.y - clip.y - 4 end
+			if math.abs(clip.x - math.floor(layout.left.x)) <= 2 then
+				app.leftScroll = math.max(0, math.min(app.leftScrollMax or 0, app.leftScroll + delta))
+			elseif math.abs(clip.x - math.floor(layout.right.x)) <= 2 then
+				app.rightScroll = math.max(0, math.min(app.rightScrollMax or 0, app.rightScroll + delta))
+			else break end
+			yieldFrame()
+			hit = findHit(name)
+		end
+		local x1, y1, x2, y2 = visibleRect(hit)
+		check(x2 > x1 + 1 and y2 > y1 + 1, "UI hit '" .. tostring(name) .. "' is not visible")
+		if x2 <= x1 + 1 or y2 <= y1 + 1 then return nil end
+		local cx, cy = (x1 + x2) * 0.5, (y1 + y2) * 0.5
+		local consumed = app:mousepressed(cx, cy, 1)
+		check(consumed == true, "UI click not consumed for '" .. tostring(name) .. "'")
+		return hit
+	end
+	local T, W, w = app.T, app.T.World, app.worldID
+	local function syncWorld()
+		T = app.T; W = T.World; w = app.worldID
+	end
+
+	app.running = false
+	app:storeActiveSession()
+	yieldFrame()
+	local foundJointsPreset = false
+	for _, name in ipairs(app.presetOrder) do if name == "Joints" then foundJointsPreset = true end end
+	check(foundJointsPreset, "Joints preset registered")
+	clickHit("preset_Joints")
+	yieldFrame()
+	syncWorld()
+	app.running = false
+	check(#app.bodyList == 7 and #app.colliderList == 7, "Joints preset creates 7 bodies and colliders")
+	check(app.stats.jointCount == 4, "Joints preset reports 4 joints")
+	local jointTypes = {}
+	for _, jointID in W.iterateJointIDs(w) do jointTypes[#jointTypes + 1] = W.getJointType(w, jointID) end
+	check(#jointTypes == 4 and jointTypes[1] == T.Joint.Type.Distance and jointTypes[2] == T.Joint.Type.Revolute and jointTypes[3] == T.Joint.Type.Prismatic and jointTypes[4] == T.Joint.Type.Weld, "Joints preset creates distance, revolute, prismatic and weld joints")
+	for _ = 1, 180 do W.step(w, 1 / 60) end
+	local angle = W.getRevoluteJointAngle(w, 2)
+	check(math.abs(angle) > 0.5, "Joints preset revolute motor turns its wheel")
+	local translation = W.getPrismaticJointTranslation(w, 3)
+	check(math.abs(translation) > 0.15, "Joints preset prismatic motor slides its body")
+	local anchorX, anchorY = W.getJointAnchor1(w, 1)
+	local bobX, bobY = W.getBodyPosition(w, 3)
+	local rodLength = math.sqrt((bobX - anchorX) ^ 2 + (bobY - anchorY) ^ 2)
+	check(math.abs(rodLength - 1.75) < 0.06, "Joints preset distance rod keeps its length")
+	local ax, ay = W.getBodyPosition(w, 6)
+	local bx, by = W.getBodyPosition(w, 7)
+	local weldDistance = math.sqrt((bx - ax) ^ 2 + (by - ay) ^ 2)
+	check(math.abs(weldDistance - 1.2) < 0.06, "Joints preset weld holds the pair together")
+
+	-- Debug joint overlay toggle.
+	clickHit("tab_debug")
+	yieldFrame()
+	check(app.debug.joints == true and findHit("Joints") ~= nil, "joints debug toggle present and on")
+	clickHit("Joints")
+	check(app.debug.joints == false, "joints debug toggle turns off")
+	yieldFrame()
+	clickHit("Joints")
+	check(app.debug.joints == true, "joints debug toggle turns back on")
+	yieldFrame()
+
+	-- Force and spin buttons on a selected dynamic body.
+	clickHit("tab_inspector")
+	app:select("body", 3)
+	yieldFrame()
+	check(findHit("body_push_right") ~= nil and findHit("body_push_up") ~= nil and findHit("body_spin") ~= nil, "force controls shown for dynamic body")
+	local vxBefore = W.getBodyVelocity(w, 3)
+	clickHit("body_push_right")
+	yieldFrame()
+	local vxAfter = W.getBodyVelocity(w, 3)
+	check(vxAfter > vxBefore + 0.3, "push right button applies an impulse")
+	local _, vyBefore = W.getBodyVelocity(w, 3)
+	clickHit("body_push_up")
+	yieldFrame()
+	local _, vyAfter = W.getBodyVelocity(w, 3)
+	check(vyAfter > vyBefore + 0.3, "push up button applies an impulse")
+	local avBefore = W.getBodyAngularVelocity(w, 3)
+	clickHit("body_spin")
+	yieldFrame()
+	local avAfter = W.getBodyAngularVelocity(w, 3)
+	check(avAfter > avBefore + 0.2, "spin button applies an angular impulse")
+	app:select("body", 1)
+	yieldFrame()
+	check(findHit("body_push_right") == nil, "force controls hidden for static body")
+	check(app:pushSelectedBody(8, 0) == false and app:spinSelectedBody(3) == false, "force actions reject static body")
+
+	-- Save tab includes joints flag and duplicate session preserves joints.
+	clickHit("tab_save")
+	yieldFrame()
+	check(app.saveFlags.joints == true and app:getSaveFlags() == 31, "save flags include joints by default")
+	check(findHit("Joints") ~= nil, "joints save toggle present")
+	local sessionsBefore = #app.sessions
+	check(app:duplicateSession() == true, "duplicate Joints world succeeds")
+	yieldFrame()
+	syncWorld()
+	app.running = false
+	check(#app.sessions == sessionsBefore + 1 and app.stats.jointCount == 4, "duplicated world keeps all joints")
+	app:closeSession()
+	yieldFrame()
+	syncWorld()
+	app.running = false
+	check(app.stats.jointCount == 4, "original Joints world keeps all joints after closing copy")
+	clickHit("tab_inspector")
+	app:loadPreset("Stack")
+	yieldFrame()
+	syncWorld()
+	app.running = false
+	return true
+end
+
 
 return SelfTest
