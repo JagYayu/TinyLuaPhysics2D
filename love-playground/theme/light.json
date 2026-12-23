@@ -74,5 +74,10 @@
     "helpSurface": "#ffffff",
     "helpText": "#5c6479",
     "shadow": "#0b1b33"
+  },
+  "typography": {
+    "font": "NotoSansSC-Regular.ttf",
+    "fontScale": 1.0,
+    "uiScale": 1.0
   }
 }

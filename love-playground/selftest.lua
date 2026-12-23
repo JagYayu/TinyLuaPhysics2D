@@ -2,6 +2,14 @@
 -- events, serialization and viewport interactions.
 local Render = require("render")
 local Layout = require("layout")
+local Fonts = require("fonts")
+local Savedir = require("savedir")
+local DPI = require("dpi")
+local UI = require("ui")
+local Theme = require("theme")
+local I18n = require("i18n")
+local Json = require("json")
+local Icons = require("icons")
 
 local SelfTest = {}
 SelfTest.__index = SelfTest
@@ -660,11 +668,6 @@ function SelfTest:run()
 
 	-- v0.10.3: JSON, themes, icons, localization, save-dir opener, names/search, sessions.
 	do
-		local UI = require("ui")
-		local Theme = require("theme")
-		local I18n = require("i18n")
-		local Json = require("json")
-		local Icons = require("icons")
 		local function lastLogText()
 			local entry = app.eventLog[#app.eventLog]
 			return entry and entry.text or ""
@@ -945,6 +948,8 @@ function SelfTest:run()
 		check(app.debug.materials == materialsBefore, "Materials debug toggle restored")
 		yieldFrame()
 
+		self:runV104()
+
 		-- Localization catalogs, live language switch, CJK wrapping and unchanged hit names.
 		clickHit("tab_inspector")
 		yieldFrame()
@@ -981,6 +986,362 @@ function SelfTest:run()
 		app:storeActiveSession()
 		yieldFrame()
 	end
+	return true
+end
+
+function SelfTest:runV104()
+	local app = self.app
+	local function check(c, m) self:check(c, m) end
+	local function yieldFrame() coroutine.yield("frame") end
+	local function findHit(name)
+		for i = #app.ui.hits, 1, -1 do
+			local hit = app.ui.hits[i]
+			if hit.name == name then return hit end
+		end
+		return nil
+	end
+	local function clickHit(name)
+		local hit = findHit(name)
+		check(hit ~= nil, "missing UI hit '" .. tostring(name) .. "'")
+		local function visibleRect(item)
+			local rx1, ry1, rx2, ry2 = item.x, item.y, item.x + item.w, item.y + item.h
+			if item.clip then
+				rx1 = math.max(rx1, item.clip.x)
+				ry1 = math.max(ry1, item.clip.y)
+				rx2 = math.min(rx2, item.clip.x + item.clip.w)
+				ry2 = math.min(ry2, item.clip.y + item.clip.h)
+			end
+			return rx1, ry1, rx2, ry2
+		end
+		for _ = 1, 12 do
+			local vx1, vy1, vx2, vy2 = visibleRect(hit)
+			if vx2 > vx1 + 1 and vy2 > vy1 + 1 then break end
+			if not hit.clip then break end
+			local width, height = love.graphics.getDimensions()
+			local layout = Layout.compute(width, height)
+			local delta = 0
+			local clip = hit.clip
+			if hit.y + hit.h > clip.y + clip.h then
+				delta = hit.y + hit.h - (clip.y + clip.h) + 4
+			elseif hit.y < clip.y then
+				delta = hit.y - clip.y - 4
+			end
+			if math.abs(clip.x - math.floor(layout.left.x)) <= 2 then
+				app.leftScroll = math.max(0, math.min(app.leftScrollMax or 0, app.leftScroll + delta))
+			elseif math.abs(clip.x - math.floor(layout.right.x)) <= 2 then
+				app.rightScroll = math.max(0, math.min(app.rightScrollMax or 0, app.rightScroll + delta))
+			else break end
+			yieldFrame()
+			hit = findHit(name)
+			check(hit ~= nil, "missing UI hit '" .. tostring(name) .. "' after scroll")
+		end
+		local x1, y1, x2, y2 = visibleRect(hit)
+		check(x2 > x1 + 1 and y2 > y1 + 1, "UI hit '" .. tostring(name) .. "' is not visible")
+		local cx, cy = (x1 + x2) * 0.5, (y1 + y2) * 0.5
+		local actual = app.ui:hitAt(cx, cy)
+		check(actual == hit, "UI hit '" .. tostring(name) .. "' is obscured")
+		local consumed = app:mousepressed(cx, cy, 1)
+		check(consumed == true, "UI click not consumed for '" .. tostring(name) .. "'")
+		return hit
+	end
+	local function setFieldViaUI(name, value)
+		clickHit(name)
+		check(app.ui.activeField ~= nil, "field did not activate: " .. tostring(name))
+		while app.ui.activeField and #app.ui.activeField.text > 0 do app:keypressed("backspace") end
+		check(app.ui.activeField ~= nil, "field lost focus while editing: " .. tostring(name))
+		if value ~= nil and value ~= "" then app:textinput(tostring(value)) end
+		app:keypressed("return")
+		check(app.ui.activeField == nil, "field did not commit: " .. tostring(name))
+	end
+	local T, W, w = app.T, app.T.World, app.worldID
+	local function syncWorld()
+		T = app.T
+		W = T.World
+		w = app.worldID
+	end
+
+		-- v0.10.4: fonts, typography, UI scaling, configurable save folders and deletion.
+		local cleanupTempDirs
+		local realDefaultRoot = love.filesystem.getSaveDirectory()
+		local selftestBase = Savedir.normalizePath(realDefaultRoot .. "/selftest-v104")
+		check(selftestBase ~= nil, "selftest temp path is absolute")
+		local tempDefault = Savedir.normalizePath(selftestBase .. "/default")
+		local tempConfig = Savedir.normalizePath(selftestBase .. "/settings.json")
+		local tempSource = Savedir.normalizePath(selftestBase .. "/source")
+		check(Savedir.validateRoot(selftestBase) ~= nil, "selftest base directory writable")
+		check(Savedir.validateRoot(tempDefault) ~= nil, "selftest default directory writable")
+		os.remove(tempConfig)
+		local isolatedInit = function(args)
+			return Savedir.init({ defaultRoot = tempDefault, configPath = tempConfig, sourceDir = tempSource, args = args or {} })
+		end
+		local function readLocalFile(path)
+			local f = io.open(path, "rb")
+			if not f then return nil end
+			local data = f:read("*a"); f:close(); return data
+		end
+		local function readConfig()
+			local raw = readLocalFile(tempConfig)
+			if not raw then return nil end
+			local decoded = Json.decode(raw)
+			return type(decoded) == "table" and decoded or nil
+		end
+		local function removeDirFiles(path)
+			if not path then return end
+			for _, name in ipairs(Savedir.listDir(path, "theme")) do os.remove(Savedir.join(path, "theme/" .. name)) end
+			for _, name in ipairs(Savedir.listDir(path)) do os.remove(Savedir.join(path, name)) end
+		end
+		local function removeEmptyDir(path)
+			if not path then return end
+			local cmd
+			if love.system.getOS() == "Windows" then
+				cmd = 'rmdir "' .. path:gsub("/", "\\") .. '" >nul 2>nul'
+			else
+				cmd = 'rmdir "' .. path .. '" >/dev/null 2>&1'
+			end
+			pcall(os.execute, cmd)
+		end
+		isolatedInit()
+		app:refreshUIMetrics()
+		app:selectTheme("light")
+		app:resetPanelScroll()
+		yieldFrame()
+		syncWorld()
+
+		-- Font discovery and larger default type scale.
+		check(#Fonts.list >= 1 and Fonts.has(Fonts.defaultFile), "fonts/ scan finds a default font")
+		check(Fonts.isValidFileName("Test.ttf") and not Fonts.isValidFileName("../evil.ttf"), "font file name validation")
+		check(Fonts.resolve("definitely-missing.ttf") == Fonts.defaultFile, "missing font resolves to default fallback")
+		check(UI.tokens.fontPx.normal == UI.px(16) and UI.tokens.fontPx.small == UI.px(13), "default logical font sizes bumped to 16/13")
+		local baseFontHeight = app.ui.fonts.normal:getHeight()
+		check(baseFontHeight > 0 and app.ui.fonts.normal ~= nil, "normal font loaded through Fonts")
+		clickHit("tab_theme")
+		yieldFrame()
+		check(findHit("theme_font_scale") ~= nil and findHit("theme_ui_scale") ~= nil and findHit("global_ui_scale") ~= nil, "typography and interface scale fields exist")
+		check(findHit("theme_font_rescan") ~= nil and findHit("global_ui_scale_reset") ~= nil, "font rescan and scale reset buttons exist")
+		check(findHit("theme_font_" .. Fonts.defaultFile) ~= nil, "font list button exists for default font")
+		local beforeNormalFont = app.ui.fonts.normal
+		setFieldViaUI("theme_font_scale", "1.25")
+		yieldFrame()
+		check(math.abs(UI.fontScale - 1.25) < 1e-9, "theme font scale applies")
+		check(UI.tokens.fontPx.normal == math.floor(16 * UI.scale * 1.25 + 0.5), "font scale multiplies pixel size")
+		check(app.ui.fonts.normal ~= beforeNormalFont, "font cache reloads at the new size")
+		check(Layout.TOP == UI.px(56) and Layout.LEFT_W == UI.px(288), "layout metrics rescale with typography")
+		setFieldViaUI("theme_font_scale", "9")
+		yieldFrame()
+		check(math.abs(UI.fontScale - 1.25) < 1e-9, "out-of-range font scale rejected")
+		setFieldViaUI("theme_ui_scale", "1.1")
+		yieldFrame()
+		check(math.abs(UI.themeUiScale - 1.1) < 1e-9, "theme UI scale applies")
+		check(math.abs(UI.scale - DPI.scale * 1.1 * UI.globalScale) < 1e-9, "effective scale is DPI x theme x global")
+		check(UI.tokens.space.lg == math.floor(16 * UI.scale + 0.5), "spacing tokens rebuild in place")
+		check(Layout.TOP == UI.px(56), "layout follows theme UI scale")
+		setFieldViaUI("theme_ui_scale", "0.2")
+		yieldFrame()
+		check(math.abs(UI.themeUiScale - 1.1) < 1e-9, "out-of-range theme UI scale rejected")
+		setFieldViaUI("global_ui_scale", "1.2")
+		yieldFrame()
+		check(math.abs(UI.globalScale - 1.2) < 1e-9 and math.abs(Savedir.getUIScale() - 1.2) < 1e-9, "global interface scale applies and updates savedir")
+		local savedConfig = readConfig()
+		check(savedConfig ~= nil and math.abs(savedConfig.uiScale - 1.2) < 1e-9, "global UI scale persisted to settings JSON")
+		check(math.abs(UI.scale - DPI.scale * 1.1 * 1.2) < 1e-9, "global scale multiplies theme scale")
+		local widthNow, heightNow = love.graphics.getDimensions()
+		local layoutNow = Layout.compute(widthNow, heightNow)
+		for _, hitName in ipairs({ "run", "step", "reset", "tool_move", "tool_rotate", "time_scale", "engine_toggle", "fit", "language_toggle" }) do
+			local hit = findHit(hitName)
+			check(hit ~= nil, "top bar keeps hit '" .. hitName .. "' at scaled compact layout")
+			check(hit.x >= 0 and hit.x + hit.w <= layoutNow.top.w + 1, "top bar control fits width: " .. hitName)
+		end
+		clickHit("global_ui_scale_reset")
+		yieldFrame()
+		check(math.abs(UI.globalScale - 1) < 1e-9 and math.abs(Savedir.getUIScale() - 1) < 1e-9, "reset interface scale restores 1.0")
+		savedConfig = readConfig()
+		check(savedConfig ~= nil and math.abs(savedConfig.uiScale - 1) < 1e-9, "reset interface scale persisted")
+		setFieldViaUI("global_ui_scale", "2")
+		yieldFrame()
+		check(math.abs(UI.globalScale - 1) < 1e-9, "out-of-range global UI scale rejected")
+		Savedir.setUIScale(1.1)
+		isolatedInit()
+		check(math.abs(Savedir.getUIScale() - 1.1) < 1e-9, "saved UI scale loads at init")
+		app:refreshUIMetrics()
+		check(math.abs(UI.globalScale - 1.1) < 1e-9, "reloaded UI scale reaches UI metrics")
+		app:resetGlobalUIScale()
+		local badF = io.open(tempConfig, "wb")
+		check(badF ~= nil, "temp config writable")
+		badF:write("{not json"); badF:close()
+		isolatedInit()
+		check(#Savedir.getWarnings() > 0 and Savedir.getUIScale() == 1, "corrupt settings fall back to defaults with warning")
+		check(Savedir.getRoot() == tempDefault, "corrupt settings keep default root")
+		app:refreshUIMetrics()
+		app:resetGlobalUIScale()
+		yieldFrame()
+		check(findHit("theme_font_" .. Fonts.defaultFile) ~= nil, "font list still rendered after scale changes")
+		clickHit("theme_font_" .. Fonts.defaultFile)
+		yieldFrame()
+		check(app.themeDraft.typography.font == Fonts.defaultFile, "font list selection sets theme font")
+		clickHit("theme_font_rescan")
+		yieldFrame()
+		check(#Fonts.list >= 1, "font rescan keeps available fonts")
+
+		-- Theme typography export and validation.
+		local lightCopy = Theme.copyData(Theme.get("light"))
+		local invalidScale = Theme.copyData(lightCopy); invalidScale.typography.fontScale = 5
+		check(Theme.validate(invalidScale) == false, "theme validator rejects fontScale > 2")
+		local invalidUiScale = Theme.copyData(lightCopy); invalidUiScale.typography.uiScale = 0.2
+		check(Theme.validate(invalidUiScale) == false, "theme validator rejects theme uiScale < 0.75")
+		local invalidFont = Theme.copyData(lightCopy); invalidFont.typography.font = "../evil.ttf"
+		check(Theme.validate(invalidFont) == false, "theme validator rejects unsafe font path")
+		local missingFont = Theme.copyData(lightCopy); missingFont.typography.font = "MissingFont.ttf"
+		check(Theme.validate(missingFont) == false, "theme validator rejects unavailable font")
+		local partialTypo = Theme.normalizeTypography({ fontScale = 1.5 })
+		check(partialTypo.font == Fonts.defaultFile and partialTypo.uiScale == 1, "partial theme typography fills defaults")
+		setFieldViaUI("theme_name", "Typography Test")
+		setFieldViaUI("theme_id", "typo-test")
+		clickHit("theme_export")
+		yieldFrame()
+		local typoFile = Savedir.join(Savedir.getRoot(), "theme/typo-test.json")
+		local typoText = readLocalFile(typoFile)
+		check(typoText ~= nil, "theme export writes to configured root theme directory")
+		local exportedTypo = typoText and Json.decode(typoText)
+		check(type(exportedTypo) == "table" and exportedTypo.typography and math.abs(exportedTypo.typography.fontScale - 1.25) < 1e-9 and math.abs(exportedTypo.typography.uiScale - 1.1) < 1e-9, "exported theme persists typography values")
+		check(Theme.byId["typo-test"] ~= nil and Theme.activeId == "typo-test", "exported typography theme loaded and applied")
+		check(app.ui.fonts.normal ~= beforeNormalFont, "exported theme reload made fonts larger")
+		Savedir.remove(Savedir.getRoot(), "theme/typo-test.json")
+		Theme.loadAll(); Theme.apply("light")
+		app.themeDraft = Theme.copyData(Theme.get("light"))
+		app.ui:reloadFonts()
+		app:resetPanelScroll()
+		app:refreshUIMetrics()
+		yieldFrame()
+		local themeRootNow = Savedir.getRoot()
+		local okOverride = Theme.export("light", "Custom Light", app.themeDraft.colors, app.themeDraft.viewport, app.themeDraft.typography)
+		check(okOverride == true and Theme.get("light").name == "Custom Light", "custom root theme overrides bundled theme with same id")
+		Savedir.remove(themeRootNow, "theme/light.json")
+		Theme.loadAll(); Theme.apply("light")
+		check(Theme.get("light").name == "Light", "removing custom override restores bundled theme")
+		app.themeDraft = Theme.copyData(Theme.get("light"))
+		app.ui:reloadFonts()
+		app:resetPanelScroll()
+		yieldFrame()
+
+		-- Configurable save directory through the UI and direct UI-driven save/load/delete.
+		local customRoot = Savedir.normalizePath(selftestBase .. "/custom save 存档")
+		clickHit("tab_save")
+		yieldFrame()
+		check(findHit("save_dir") ~= nil and findHit("save_dir_browse") ~= nil and findHit("save_dir_apply") ~= nil and findHit("save_dir_reset") ~= nil, "save directory controls exist")
+		setFieldViaUI("save_dir", customRoot)
+		yieldFrame()
+		check(Savedir.getRoot() == customRoot and Savedir.getCustomRoot() == customRoot, "UI redirects save root")
+		check(Savedir.isWritable(), "redirected save root is writable")
+		savedConfig = readConfig()
+		check(savedConfig ~= nil and savedConfig.saveDir == customRoot, "redirected save directory persisted")
+		app:saveSlot(1)
+		yieldFrame()
+		check(app:hasSlot(1), "slot 1 saved in redirected root")
+		check(findHit("delete_slot_1") ~= nil and findHit("delete_all_slots") ~= nil, "slot delete controls appear once a slot exists")
+		for _, ext in ipairs({ ".world", ".material", ".shape", ".layer", ".meta", ".names" }) do
+			check(Savedir.exists(customRoot, app:slotFile(1, ext)), "saved slot file exists: " .. ext)
+		end
+		check(not love.filesystem.getInfo("playground_slot_1.world") or Savedir.exists(realDefaultRoot, app:slotFile(1, ".world")), "slot save is not written through love.filesystem to old default only")
+		W.setBodyPosition(w, 2, 5, 10)
+		clickHit("load_slot_1")
+		yieldFrame()
+		local bx, by = W.getBodyPosition(app.worldID, 2)
+		check(math.abs(bx) < 1e-6 and by < 4, "load slot restores world from redirected root")
+		clickHit("delete_slot_1")
+		yieldFrame()
+		check(app:hasSlot(1) and app.pendingDeleteSlot == 1, "first delete click asks for confirmation")
+		clickHit("delete_slot_1")
+		yieldFrame()
+		check(not app:hasSlot(1) and app.pendingDeleteSlot == nil, "second delete click removes slot files")
+		check(not Savedir.exists(customRoot, app:slotFile(1, ".world")), "deleted slot world file removed")
+		app:saveSlot(2)
+		app:saveSlot(3)
+		Savedir.write(customRoot, "keep.me", "keep")
+		Savedir.write(customRoot, "theme/keep.json", "{}")
+		yieldFrame()
+		clickHit("delete_all_slots")
+		yieldFrame()
+		check(app:hasSlot(2) and app:hasSlot(3) and app.pendingDeleteAll == true, "delete all asks for confirmation")
+		clickHit("delete_all_slots")
+		yieldFrame()
+		check(not app:hasSlot(2) and not app:hasSlot(3), "delete all removes every slot")
+		check(Savedir.exists(customRoot, "keep.me") and Savedir.exists(customRoot, "theme/keep.json"), "delete all leaves non-slot files intact")
+		setFieldViaUI("save_dir", "relative/path")
+		yieldFrame()
+		check(Savedir.getRoot() == customRoot, "relative save directory rejected")
+		local browseDryOk, browseCommand = app:browseSaveDirectory({ dryRun = true })
+		check(browseDryOk == true and type(browseCommand) == "string" and #browseCommand > 0, "folder picker dry-run command")
+		local secondRoot = Savedir.normalizePath(selftestBase .. "/browse root")
+		app.saveDirPicker = function() return secondRoot end
+		app:browseSaveDirectory()
+		yieldFrame()
+		check(Savedir.getRoot() == secondRoot, "injected folder picker redirects save root")
+		app.saveDirPicker = function() return "" end
+		check(app:browseSaveDirectory() == false and Savedir.getRoot() == secondRoot, "cancelled folder picker keeps root")
+		app.saveDirPicker = nil
+		clickHit("save_dir_reset")
+		yieldFrame()
+		check(Savedir.getRoot() == Savedir.getDefaultRoot() and Savedir.getCustomRoot() == nil, "reset save directory returns to default")
+		savedConfig = readConfig()
+		check(savedConfig ~= nil and (savedConfig.saveDir == nil or savedConfig.saveDir == ""), "reset save directory clears persisted path")
+		local cliInit = isolatedInit({ "tlp", "--save-dir=" .. customRoot })
+		check(cliInit.root == customRoot and cliInit.cliOverride == true, "CLI --save-dir overrides persisted/default root")
+		local badCli = isolatedInit({ "--save-dir=relative-ish" })
+		check(badCli.root == tempDefault and #Savedir.getWarnings() > 0, "invalid CLI save directory falls back with warning")
+		isolatedInit()
+		app:refreshUIMetrics()
+		yieldFrame()
+
+		-- Restore real default configuration before the remaining UI checks.
+		cleanupTempDirs = function()
+			removeDirFiles(secondRoot)
+			removeDirFiles(customRoot)
+			removeDirFiles(tempDefault)
+			removeDirFiles(selftestBase)
+			removeEmptyDir(secondRoot)
+			removeEmptyDir(customRoot)
+			removeEmptyDir(secondRoot .. "/theme")
+			removeEmptyDir(customRoot .. "/theme")
+			removeEmptyDir(selftestBase .. "/theme")
+			removeEmptyDir(tempDefault)
+			removeEmptyDir(tempSource)
+			removeEmptyDir(selftestBase)
+		end
+		removeDirFiles(secondRoot)
+		removeDirFiles(customRoot)
+		removeDirFiles(tempDefault)
+		removeDirFiles(selftestBase)
+		os.remove(tempConfig)
+		Savedir.init({ args = {} })
+		app:refreshUIMetrics()
+		app:selectTheme("light")
+		app:resetThemeDraft()
+		app.themeDraft = Theme.copyData(Theme.get("light"))
+		app.ui:reloadFonts()
+		app:resetPanelScroll()
+		app:loadPreset("Stack")
+		yieldFrame()
+		syncWorld()
+		app.running = false
+
+		-- Bounce preset: Bouncy ball against the Stone floor now uses max restitution.
+		app:loadPreset("Bounce")
+		yieldFrame()
+		syncWorld()
+		app.running = false
+		local bounced = false
+		for _ = 1, 300 do
+			W.step(w, 1 / 60)
+			local _, vy = W.getBodyVelocity(w, 4)
+			if vy and vy > 3 then bounced = true; break end
+		end
+		check(bounced, "Bounce preset Bouncy ball rebounds off Stone floor")
+		app:loadPreset("Stack")
+		yieldFrame()
+		syncWorld()
+		app.running = false
+
+
 	return true
 end
 

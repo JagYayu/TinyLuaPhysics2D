@@ -4,10 +4,12 @@ A small, self-contained [LOVE 11.5](https://love2d.org/) desktop playground for
 TinyLuaPhysics2D. Inspect, edit, build live demo scenes, drag bodies, toggle
 sleeping/CCD/broadphase modes, watch contacts, triggers and events, and save or
 load snapshots without writing a line of Lua.
-It also includes light and dark JSON themes with an in-app theme designer and
-export, bundled English and Simplified Chinese localization, a vector icon set,
-multi-world sessions, object renaming and search, a save-directory shortcut and
-debug material labels.
+It also includes larger default typography, light and dark JSON themes with an
+in-app theme designer, font/font-scale/UI-scale controls per theme and a global
+interface scale, font discovery from `fonts/`, bundled English and Simplified
+Chinese localization, a vector icon set, multi-world sessions, object renaming
+and search, a configurable save directory with slot deletion and debug material
+labels.
 
 The playground contains **no copy of the engine**. At startup `engine.lua`
 resolves `../dist/TinyLuaPhysics2D.lua` (standard build) or
@@ -58,16 +60,19 @@ text and vector shapes stay pixel-sharp instead of being bitmap upscaled.
 See [`DESIGN.md`](DESIGN.md) for the full token table, component recipes and
 contrast measurements.
 
-**Themes, locales, icons and fonts (v0.10.3).** The interface ships with
+**Themes, typography and fonts (v0.10.4).** The interface ships with
 `theme/light.json` (default) and `theme/dark.json`; every colour is a semantic
-token loaded at startup, and themes placed in the LOVE save directory under
-`theme/` are loaded too. The **Theme** tab edits all 69 colours live, renames
-the theme, and exports a validated JSON theme back to the save directory.
-Visible text is translated through `I18n.t` using the bundled `locale/en.json`
-and `locale/zh_cn.json` catalogs (English is the default; the top-bar globe
-button switches to Simplified Chinese). Chinese glyphs come from the bundled
-OFL-licensed Noto Sans SC font in `assets/fonts/`. Toolbar, tabs, panels and
-empty states use the vector icon set in `icons.lua`.
+token loaded at startup, and themes placed in the save directory under `theme/`
+are loaded too. Fonts are discovered at startup from `fonts/` (`.ttf`/`.otf`; the
+bundled Noto Sans SC stays first-class). Each theme has an optional
+`typography { font, fontScale, uiScale }` block (`fontScale` 0.75–2.0,
+`uiScale` 0.75–1.5), editable live in the **Theme** tab together with all 69
+colours and exported as validated JSON to `theme/<id>.json`. A separate global
+interface scale (0.75–1.5) persists in `playground_settings.json`. Visible text
+is translated through `I18n.t` using the bundled `locale/en.json` and
+`locale/zh_cn.json` catalogs (English is the default; the top-bar globe button
+switches to Simplified Chinese). Toolbar, tabs, panels and empty states use the
+vector icon set in `icons.lua`.
 
 ## What is in the window?
 
@@ -95,12 +100,16 @@ empty states use the vector icon set in `icons.lua`.
     collider with its material name), performance numbers (FPS, high-resolution
     physics ms/step, bodies/colliders/triggers/contacts/awake count), event
     counters and reset.
-  - **Theme** — browse loaded themes, edit the theme name/ID and all interface
-    and viewport colour tokens with live preview, reset, or export the theme to
+  - **Theme** — browse loaded themes; edit the theme name/ID; choose a discovered
+    font, font scale (0.75–2.0) and theme UI scale (0.75–1.5); rescan `fonts/`;
+    set the independent global interface scale; edit all interface and viewport
+    colour tokens with live preview; reset or export the theme to
     `<save directory>/theme/<id>.json`.
-  - **Save** — choose `WorldFlags` sections, save/load three local snapshot slots
-    (world, registries and a `.names` sidecar), open the save folder in the
-    system file manager, and see the LOVE save directory.
+  - **Save** — shows the active save directory and writable state; redirect via
+    the folder field, browse for a folder, apply or reset to the LOVE default;
+    choose `WorldFlags` sections; save/load three snapshot slots (world,
+    registries and a `.names` sidecar); delete one slot or all saves with
+    two-click confirmation; open the save folder in the system file manager.
 
 ### Controls
 
@@ -133,20 +142,25 @@ kinematic overlap (Sensors), and CCD swept collisions through a thin wall (CCD).
 | `engine.lua` | Resolves and loads the engine from `../dist/` (fallback `engine/<build>.lua`) |
 | `playground.lua` | App state, presets, editing actions, save slots |
 | `panels.lua`, `layout.lua`, `ui.lua` | Panels, layout and immediate-mode widgets |
-| `json.lua`, `theme.lua`, `theme/*.json` | Pure-Lua JSON codec and the validated light/dark theme files |
+| `json.lua`, `theme.lua`, `theme/*.json` | Pure-Lua JSON codec, validated light/dark theme files and theme typography/loading/export |
 | `i18n.lua`, `locale/*.json` | Startup-loaded interface catalogs (English, Simplified Chinese) |
-| `icons.lua`, `assets/` | Vector icon painters, app icon, bundled Noto Sans SC font and OFL license |
+| `fonts.lua`, `fonts/` | Font discovery from `fonts/` (`.ttf`/`.otf`), bundled Noto Sans SC and OFL license |
+| `savedir.lua`, `ui.lua` | Configurable save root with validation/writability/atomic writes; dynamic DPI/theme/global scale metrics |
+| `icons.lua`, `assets/` | Vector icon painters and app icon |
 | `render.lua` | World drawing, picking helpers and debug overlays |
 | `smoke.lua`, `selftest.lua` | Headless smoke and UI self-test drivers |
 
 ## Automated checks
 
-Both builds pass 45 smoke checks and **1371 selftest checks** (including JSON and
-theme round-trips/export, every icon painting pixels, Latin and CJK glyph coverage,
-live theme switching, language switching and UTF-8 text fitting, the
-save-directory opener, object renaming/search, saved names, multi-world sessions
-and simultaneous stepping, session warnings, debug material labels, active-field
-double-click regression, DPI-aware hit visibility and all panel/tab interactions).
+Both builds pass 45 smoke checks and **1627 selftest checks** (including JSON and
+theme round-trips/export, theme typography and live font/font-scale/UI-scale
+application, font discovery and fallback, configurable save directories with
+redirect/CLI-override/corrupt-config fallback, slot and bulk deletion, Bounce
+rebound, every icon painting pixels, Latin and CJK glyph coverage, live theme
+switching, language switching and UTF-8 text fitting, the save-directory opener,
+object renaming/search, saved names, multi-world sessions and simultaneous
+stepping, session warnings, debug material labels, active-field double-click
+regression, DPI-aware hit visibility and all panel/tab interactions).
 
 Headless runs from the repository root (Windows commands shown):
 
@@ -160,7 +174,9 @@ Headless runs from the repository root (Windows commands shown):
 If your environment blocks LOVE from creating its save directory (for example a
 restricted CI sandbox), point `APPDATA` at a writable folder before running the
 Save-tab self-test, e.g.
-`$env:APPDATA = "$PWD\.tools\love_appdata"`.
+`$env:APPDATA = "$PWD\.tools\love_appdata"`. At runtime the Save tab can
+redirect saves to any absolute writable folder, or start with
+`love love-playground --save-dir="D:\My Saves\TinyLuaPhysics"`.
 
 ## Troubleshooting
 
@@ -168,8 +184,9 @@ Save-tab self-test, e.g.
   tried. Run from the repository root (or keep the `love-playground/` and
   `dist/` folders as siblings). For a standalone copy, put the built engine at
   `love-playground/engine/standard.lua` / `minified.lua`.
-- **"Could not set write directory"** — LOVE cannot write to its save folder.
-  Choose a writable save directory or set `APPDATA` to a local folder for the
+- **"Could not set write directory"** — LOVE cannot create its default save
+  folder. Open the **Save** tab and redirect to a writable absolute folder,
+  launch with `--save-dir=<path>`, or set `APPDATA` to a local folder for the
   session.
 - **Window opens but shows an older version** — rebuild with
   `python .tools/dev/tools/build.py`; the playground loads files from

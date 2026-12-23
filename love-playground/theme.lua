@@ -1,12 +1,18 @@
--- Runtime UI theme registry. Loads every theme/*.json visible through
--- love.filesystem at startup (bundled source theme/ plus save-directory exports).
+-- Runtime UI theme registry. Loads bundled theme/*.json and any themes exported
+-- under the active save root (custom themes override bundled themes with the same id).
 local Json = require("json")
+local Fonts = require("fonts")
+local Savedir = require("savedir")
 
 local Theme = {}
 Theme.list = {}
 Theme.byId = {}
 Theme.errors = {}
 Theme.activeId = "light"
+Theme.FONT_SCALE_MIN = 0.75
+Theme.FONT_SCALE_MAX = 2.0
+Theme.UI_SCALE_MIN = 0.75
+Theme.UI_SCALE_MAX = 1.5
 
 Theme.COLOR_KEYS = {
 	"canvas", "surface", "surfaceSubtle", "surfaceSunken", "surfaceHover", "surfacePressed",
@@ -51,8 +57,40 @@ function Theme.colorToHex(color)
 	return "#" .. channel(color[1]) .. channel(color[2]) .. channel(color[3])
 end
 
+function Theme.defaultTypography()
+	return { font = Fonts.defaultFile, fontScale = 1, uiScale = 1 }
+end
+
+local function isFiniteNumber(value)
+	return type(value) == "number" and value == value and value ~= math.huge and value ~= -math.huge
+end
+
+function Theme.normalizeTypography(data, strict)
+	local defaults = Theme.defaultTypography()
+	local typo = type(data) == "table" and data or {}
+	if strict and data ~= nil and type(data) ~= "table" then return nil, "theme typography must be an object" end
+	local font = typo.font
+	if font == nil or font == "" then
+		font = defaults.font
+	elseif type(font) ~= "string" or not Fonts.isValidFileName(font) then
+		return nil, "theme font must be a .ttf or .otf filename"
+	end
+	local fontScale = typo.fontScale
+	if fontScale == nil then fontScale = 1 end
+	if not isFiniteNumber(fontScale) or fontScale < Theme.FONT_SCALE_MIN or fontScale > Theme.FONT_SCALE_MAX then
+		return nil, string.format("theme fontScale must be between %.2f and %.2f", Theme.FONT_SCALE_MIN, Theme.FONT_SCALE_MAX)
+	end
+	local uiScale = typo.uiScale
+	if uiScale == nil then uiScale = 1 end
+	if not isFiniteNumber(uiScale) or uiScale < Theme.UI_SCALE_MIN or uiScale > Theme.UI_SCALE_MAX then
+		return nil, string.format("theme uiScale must be between %.2f and %.2f", Theme.UI_SCALE_MIN, Theme.UI_SCALE_MAX)
+	end
+	return { font = font, fontScale = fontScale, uiScale = uiScale }
+end
+
 function Theme.copyData(data)
-	local copy = { version = 1, id = data.id, name = data.name, colors = {}, viewport = {} }
+	local typo = Theme.normalizeTypography(data.typography) or Theme.defaultTypography()
+	local copy = { version = 1, id = data.id, name = data.name, colors = {}, viewport = {}, typography = typo }
 	for _, key in ipairs(Theme.COLOR_KEYS) do copy.colors[key] = data.colors[key] end
 	for _, key in ipairs(Theme.VIEWPORT_KEYS) do copy.viewport[key] = data.viewport[key] end
 	return copy
@@ -71,6 +109,11 @@ function Theme.validate(data)
 	for _, key in ipairs(Theme.VIEWPORT_KEYS) do
 		if not Theme.isHex(data.viewport[key]) then return false, "invalid or missing viewport color '" .. key .. "'" end
 	end
+	local typo, terr = Theme.normalizeTypography(data.typography, data.typography ~= nil)
+	if not typo then return false, terr end
+	if typo.font ~= nil and type(data.typography) == "table" and data.typography.font ~= nil and data.typography.font ~= "" then
+		if not Fonts.has(typo.font) then return false, "font not found under fonts/: " .. tostring(typo.font) end
+	end
 	return true
 end
 
@@ -83,33 +126,62 @@ function Theme.sortList()
 	end)
 end
 
+local function addTheme(filename, text, label, replace)
+	local data, err = Json.decode(text)
+	if not data then
+		Theme.errors[#Theme.errors + 1] = label .. ": " .. tostring(err)
+		return false
+	end
+	local valid, verr = Theme.validate(data)
+	if not valid then
+		Theme.errors[#Theme.errors + 1] = label .. ": " .. tostring(verr)
+		return false
+	end
+	data.typography = Theme.normalizeTypography(data.typography)
+	data.filename = filename
+	if Theme.byId[data.id] then
+		if not replace then return false end
+		for i = 1, #Theme.list do
+			if Theme.list[i].id == data.id then Theme.list[i] = data; break end
+		end
+	else
+		Theme.list[#Theme.list + 1] = data
+	end
+	Theme.byId[data.id] = data
+	return true
+end
+
 function Theme.loadAll()
 	Theme.list = {}
 	Theme.byId = {}
 	Theme.errors = {}
-	local seen = {}
-	local items = love.filesystem.getDirectoryItems("theme")
-	table.sort(items)
-	for _, filename in ipairs(items) do
-		if filename:match("%.json$") then
-			local okRead, text = pcall(love.filesystem.read, "theme/" .. filename)
-			if okRead and text then
-				local data, err = Json.decode(text)
-				if not data then
-					Theme.errors[#Theme.errors + 1] = filename .. ": " .. tostring(err)
+	-- Bundled and default save-directory themes visible through love.filesystem.
+	local okItems, items = pcall(love.filesystem.getDirectoryItems, "theme")
+	if okItems and type(items) == "table" then
+		table.sort(items)
+		for _, filename in ipairs(items) do
+			if filename:match("%.json$") then
+				local okRead, text = pcall(love.filesystem.read, "theme/" .. filename)
+				if okRead and text then
+					addTheme(filename, text, "lovefs:" .. filename, true)
 				else
-					local valid, verr = Theme.validate(data)
-					if not valid then
-						Theme.errors[#Theme.errors + 1] = filename .. ": " .. tostring(verr)
-					elseif not seen[data.id] then
-						seen[data.id] = true
-						data.filename = filename
-						Theme.list[#Theme.list + 1] = data
-						Theme.byId[data.id] = data
-					end
+					Theme.errors[#Theme.errors + 1] = filename .. ": unable to read file"
 				end
-			else
-				Theme.errors[#Theme.errors + 1] = filename .. ": unable to read file"
+			end
+		end
+	end
+	-- Active save root themes override bundled themes with the same id.
+	local root = Savedir.getRoot()
+	if root then
+		local files = Savedir.listDir(root, "theme")
+		for _, filename in ipairs(files) do
+			if filename:match("%.json$") then
+				local text, rerr = Savedir.read(root, "theme/" .. filename)
+				if text then
+					addTheme(filename, text, "save:" .. filename, true)
+				else
+					Theme.errors[#Theme.errors + 1] = filename .. ": " .. tostring(rerr or "unable to read file")
+				end
 			end
 		end
 	end
@@ -141,23 +213,26 @@ function Theme.sanitizeId(text)
 	return id
 end
 
-function Theme.export(id, name, colors, viewport)
-	local data = { version = 1, id = id, name = name, colors = {}, viewport = {} }
+function Theme.export(id, name, colors, viewport, typography)
+	local typo, terr = Theme.normalizeTypography(typography, true)
+	if not typo then return false, terr end
+	local data = { version = 1, id = id, name = name, colors = {}, viewport = {}, typography = typo }
 	for _, key in ipairs(Theme.COLOR_KEYS) do data.colors[key] = colors[key] end
 	for _, key in ipairs(Theme.VIEWPORT_KEYS) do data.viewport[key] = viewport[key] end
 	local valid, err = Theme.validate(data)
 	if not valid then return false, err end
-	local filename = "theme/" .. data.id .. ".json"
+	local root = Savedir.getRoot()
+	if not root then return false, "no save directory configured" end
+	local relFilename = "theme/" .. data.id .. ".json"
 	local encoded = Json.encode(data, { indent = 2 }) .. "\n"
-	love.filesystem.createDirectory("theme")
-	local ok, message = love.filesystem.write(filename, encoded)
-	if not ok then return false, "failed to write " .. filename .. ": " .. tostring(message) end
+	local ok, message = Savedir.write(root, relFilename, encoded)
+	if not ok then return false, "failed to write " .. relFilename .. ": " .. tostring(message) end
 	Theme.loadAll()
 	local previous = Theme.activeId
 	Theme.activeId = data.id
 	Theme.apply(data.id)
 	if not Theme.byId[data.id] then Theme.apply(previous) end
-	return true, filename
+	return true, relFilename
 end
 
 return Theme

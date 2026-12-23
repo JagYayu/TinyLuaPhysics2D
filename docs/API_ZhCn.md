@@ -2,7 +2,7 @@
 
 [English](API.md) | **简体中文** · [README](../README_ZhCn.md) · [基准测试](BENCHMARKS_ZhCn.md) · [更新日志](CHANGELOG_ZhCn.md)
 
-本参考对应 TinyLuaPhysics2D **0.10.3**。本库是单文件纯 Lua 实现，无外部依赖。所有公开模块都挂在 `require` 返回的表上（直接加载文件时即全局 `TLP2D`）。
+本参考对应 TinyLuaPhysics2D **0.10.4**。本库是单文件纯 Lua 实现，无外部依赖。所有公开模块都挂在 `require` 返回的表上（直接加载文件时即全局 `TLP2D`）。
 
 ## 1. 约定与类型
 
@@ -53,7 +53,7 @@
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
-| `TLP2D.version` | string | 语义版本号，当前 `"0.10.3"` |
+| `TLP2D.version` | string | 语义版本号，当前 `"0.10.4"` |
 | `TLP2D.Object` | boolean | OO API 是否可用（所有支持的运行时均为 true） |
 | `TLP2D.Vector` | table | 标量向量数学（第 3 节） |
 | `TLP2D.Utils` | table | 数组/复制/编码工具（第 4 节） |
@@ -210,7 +210,7 @@ Wood（ID 8）为初始默认材质。`TLP2D.Collider.DefaultMaterial` 镜像默
 | `Material.serialize()` | string | 版本化字面量 `{version = 1, materials = {...}, defaultMaterial = 名称 | false}`，按注册顺序保存全部材质及当前默认名称 |
 | `Material.deserialize(buffer)` | — | 解析并**合并**材质快照：已有 ID/名称必须一致（含属性），否则原子抛错；新 ID/名称按快照 ID/属性加入并推进 `latestID`。当前无默认材质而快照有默认时采用快照默认（同步更新 `Collider.DefaultMaterial`），否则保留当前默认。相同记录幂等。错误前缀 `cannot deserialize materials:` |
 
-两材质摩擦组合按最高枚举优先级：`Multiply (4) > Maximum (3) > Minimum (2) > Average (1)`；恢复系数取较小值。修改默认材质不会追溯修改已有碰撞体。
+两材质摩擦组合按最高枚举优先级：`Multiply (4) > Maximum (3) > Minimum (2) > Average (1)`；恢复系数取较大值。修改默认材质不会追溯修改已有碰撞体。
 
 ```lua
 local clayID = TLP2D.Material.register("Clay", 1.8, 0.05, 0.6, 0.5, TLP2D.Material.FrictionCombine.Average, 0.2, 0.1)
@@ -590,7 +590,7 @@ TriggerObject：除材质方法外与 ColliderObject 相同：`getID`、`getWorl
 - 世界快照按名称保存材质，不内嵌材质/形状/层注册表；恢复前需确保这些注册表已有引用项。
 - `Serializer.Default` 仅支持有限数、布尔、字符串与表；任意 userdata/函数不能序列化。
 
-## 17. 迁移说明（0.6.x → 0.10.3）
+## 17. 迁移说明（0.6.x → 0.10.4）
 
 - 刚体不再携带形状或材质。创建碰撞体（`World.createCollider(worldID)`），设置形状/材质/层，再用 `World.setColliderBody(worldID, colliderID, bodyID, ...)` 绑定。刚体工厂只接收 `worldID` 并在 `(0, 0)` 创建；用 `setBodyPosition`/`setBodyRotation` 设置位姿。旧 `setBodyShape*`、`getBodyShape*`、`setBodyMaterial`、`getBodyMaterial`、`getBodyData`、`getBodyRadius`、`getBodyVertices`、`getBodyShapeRadiusOrVertices` 已移除。
 - `TLP2D.Body.DefaultMaterial` → `TLP2D.Collider.DefaultMaterial`。`Material.reset(true)` 移除内置材质并令默认材质为 nil（推进有形状 Dynamic 碰撞体前需先创建/注册材质）。
@@ -601,6 +601,7 @@ TriggerObject：除材质方法外与 ColliderObject 相同：`getID`、`getWorl
 - 新增触发器与层 API、`TLP2D.Event` 回调、混合宽相（默认 `hybrid`）和逐刚体 CCD（`getCCD`/`setCCD`）。0.7.0–0.10.0 详情见 [CHANGELOG_ZhCn.md](CHANGELOG_ZhCn.md)。
 - 0.10.1 中移除了 `WorldObject:createCollider` / `createTrigger`，改用 `WorldObject:newCollider` / `newTrigger`（`BodyObject` 仍保留 `createCollider` / `createTrigger`）。OO 方法改为显式定义，不再在加载时生成；内部嵌套的 `physicsInternal.*` 辅助表已展平；标准版分发文件由 StyLua 格式化。
 - 0.10.2 以 DPI 感知的设计 token 系统重构了 Physics Playground 界面，并修复输入框双击/再次点击时的崩溃；引擎物理 API 未变。详见 [CHANGELOG_ZhCn.md](CHANGELOG_ZhCn.md) 与 [love-playground/DESIGN.md](../love-playground/DESIGN.md)。
+- 0.10.4 将两个材质接触时的恢复系数改为取**较大值**（此前取较小值），因此 Bouncy（0.95）撞到 Stone（0.1）无论顺序如何都会明显反弹。Physics Playground 增大默认字号，新增主题字体/字号/界面缩放与独立全局界面缩放、从 `fonts/` 发现字体、可配置存档目录和槽位/全部删除，并修复 Bounce 预设。详见 [CHANGELOG_ZhCn.md](CHANGELOG_ZhCn.md)。
 - 0.10.3 修复了仅注册整数层时使用混合表掩码的崩溃：引擎层掩码快速路径遇到表掩码会自动回退到混合处理；Physics Playground 新增主题、本地化、图标、多世界会话、对象命名/搜索和调试材质标签，引擎 API 未变。详见 [CHANGELOG_ZhCn.md](CHANGELOG_ZhCn.md)。
 
 ### 当前 API 快速对照

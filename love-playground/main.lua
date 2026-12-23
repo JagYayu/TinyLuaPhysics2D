@@ -65,7 +65,7 @@ function love.load(arguments)
 	end
 	guarded("startup", function()
 		local App = require("playground")
-		game = App.new({ engine = options.engine })
+		game = App.new({ engine = options.engine, args = arguments })
 		if options.selftest then
 			local SelfTest = require("selftest")
 			runner = SelfTest.new(game, options.engine)

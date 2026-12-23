@@ -11,7 +11,7 @@ consistent without adding dependencies.
   cool-grey borders, dark slate text, a single blue action colour and reserved
   semantic accents for success, warning, danger and triggers.
 - **Hierarchy before decoration.** Section labels are small muted uppercase,
-  panel titles are dark 18 px, body text is 14 px and metadata is 12 px. Only
+  panel titles are dark 20 px, body text is 16 px and metadata is 13 px. Only
   one primary action exists on screen at a time (the blue Run/Pause button).
 - **Logical pixels, physical sharpness.** All metrics are authored in logical
   pixels and scaled by the display DPI through `UI.px()`; fonts are created at
@@ -49,6 +49,37 @@ consistent without adding dependencies.
   Sessions show a visible warning above two open or running worlds, and the HUD
   repeats the warning. Theme-tab fields are ordinary token-styled fields; the
   layout scrolls at the 1100x680 minimum.
+
+## v0.10.4 typography, scaling and save directories
+
+- **Larger baseline type.** Logical font roles are small 13, normal 16,
+  subtitle 18, title 20, heading 22 and mono 13; control, field, row and header
+  metrics in `UI.tokens.size` scale with them. `UI.px()` remains the only
+  conversion from logical to physical pixels.
+- **Fonts are discovered; themes choose typography.** `love-playground/fonts/`
+  holds bundled `.ttf`/`.otf` files (Noto Sans SC plus its OFL license).
+  `fonts.lua` scans that directory at startup and provides deterministic
+  filenames; `Theme` stores optional `typography { font, fontScale, uiScale }`
+  (fontScale 0.75–2.0, uiScale 0.75–1.5) in each theme JSON. `UI.applyTheme`
+  updates colours and typography in place, and `UI.reloadFonts()` rebuilds the
+  font cache only when requested; the Theme tab exposes the font list, rescan
+  button and both scale fields.
+- **Layered live scaling.** Effective `UI.scale` is display DPI × theme
+  `uiScale` × global `uiScale`; font sizes additionally multiply by theme
+  `fontScale`. `UI.rebuildMetrics()` mutates `space`/`size`/`radius`/`shadow`
+  and `UI.tokens.fontPx` tables in place so cached panel references and
+  `Layout.setScale()` stay in sync. The top bar chooses a full, compact or
+  icon-only layout by measured width; keep every control hit-testable at
+  1100x680 and at high scale. The global UI scale persists in
+  `playground_settings.json`.
+- **Save directories are configurable.** `savedir.lua` validates absolute
+  paths, creates directories, probes writability and writes files through a
+  temp-file plus direct-overwrite fallback. Priority is `--save-dir=<path>`,
+  persisted `playground_settings.json`, then the LOVE save directory. The Save
+  tab shows the root and writable state and offers browse/apply/reset, open,
+  per-slot delete and delete-all with two-click confirmation; deletion only
+  touches `playground_slot_<n>.<ext>` files. Theme export and load use the same
+  active root.
 
 ## Colour system
 
@@ -123,28 +154,31 @@ indicators at or above 3:1).
 
 ## Typography
 
-LOVE's built-in font is loaded once per role at physical pixel sizes:
+Fonts come from the discovered font list (Noto Sans SC by default) and are loaded per role at physical pixel sizes (`fontScale` and effective UI scale applied):
 
 | Font role | Logical px | Physical (`UI.px`) | Use |
 | --- | --- | --- | --- |
-| `small` | 12 | 24 @ 200% | Section labels, metadata, log lines, pills, hints |
-| `normal` | 14 | 28 @ 200% | Body text, buttons, fields, list rows |
-| `subtitle` | 16 | 32 @ 200% | Empty-state titles, log header |
-| `title` | 18 | 36 @ 200% | App title, panel headers |
-| `heading` | 20 | 40 @ 200% | Reserved for dialogs |
-| `mono` | 12 | 24 @ 200% | Log message text |
+| `small` | 13 | 26 @ 200% | Section labels, metadata, log lines, pills, hints |
+| `normal` | 16 | 32 @ 200% | Body text, buttons, fields, list rows |
+| `subtitle` | 18 | 36 @ 200% | Empty-state titles, log header |
+| `title` | 20 | 40 @ 200% | App title, panel headers |
+| `heading` | 22 | 44 @ 200% | Reserved for dialogs |
+| `mono` | 13 | 26 @ 200% | Log message text |
 
-Rules: no other font sizes; only two weights exist in the bundled font, so
+Rules: no other base font sizes; theme `fontScale` and the global/theme UI
+scale multiply these roles. Only two weights exist in the bundled font, so
 hierarchy comes from size, colour tier and spacing rather than extra weights.
+Custom fonts added under `fonts/` are scanned at startup and may render slightly
+wider; verify the top bar and 1100x680 layout when adding one.
 
 ## Spacing, sizes and depth
 
 - **Space scale (logical px):** 2 (`xxs`), 4 (`xs`), 8 (`sm`), 12 (`md`), 16
   (`lg`), 24 (`xl`), 32 (`xxl`). Panels use 16 px padding; compact rows use 8-12.
-- **Control sizes (logical px):** button heights 28 (`controlSm`), 32
-  (`controlMd`), 36 (`controlLg`); fields 28; toggle row 26 with a 34x18 switch
-  and 14 px knob; tabs 34 logical content height; list rows 26; scrollbar 6;
-  selection handles 7.
+- **Control sizes (logical px):** button heights 30 (`controlSm`), 34
+  (`controlMd`), 38 (`controlLg`); fields 30; toggle rows scale with `size`;
+  tabs 36 logical content height; list rows 30; scrollbar 6; selection handles 7.
+  Exact values live in `UI.tokens.size` and are rebuilt when scale changes.
 - **Padding:** buttons 12 px horizontal (8 px compact/tabs); fields 8 px;
   panel 16 px; compact cards 12 px; section gap 20 px.
 - **Corners:** radius scale 4 / 6 / 10 / pill (999) logical px. Fields and
@@ -275,10 +309,12 @@ text in secondary colour. Empty logs show a one-line explanation.
 | `panels.lua` | Top bar, left scene/create/lists, right inspector/world/debug/save, event log |
 | `render.lua` | World drawing, overlays, selection handles, HUD/help strip |
 | `playground.lua` | Application state, input handling, presets, serialization slots |
-| `json.lua`, `theme.lua` | Pure-Lua JSON encode/decode and validated light/dark theme loading/export |
+| `json.lua`, `theme.lua` | Pure-Lua JSON encode/decode, validated light/dark theme loading/export, theme typography |
 | `i18n.lua`, `locale/*.json` | Bundled English and Simplified Chinese interface catalogs |
-| `icons.lua`, `assets/` | Vector icons, app icon, bundled Noto Sans SC font + OFL license |
-| `selftest.lua`, `smoke.lua` | Automated LOVE checks; selftest 1371 checks across both engine builds |
+| `fonts.lua`, `fonts/` | Font discovery from `.ttf`/`.otf`, bundled Noto Sans SC font + OFL license |
+| `savedir.lua` | Configurable save root, path validation, writability probes, atomic-write fallback, config |
+| `icons.lua`, `assets/` | Vector icons and app icon |
+| `selftest.lua`, `smoke.lua` | Automated LOVE checks; selftest 1627 checks across both engine builds |
 
 ## Verification
 
@@ -302,3 +338,10 @@ switched from the Theme tab, the real keyboard shortcuts S/R/Delete checked
 while paused, and the new top bar / five-tab layout inspected at 1440x900 and
 1100x680. Automated selftest covers the new theme, locale, icon, naming,
 session and debug-material behaviour on both builds.
+
+In v0.10.4 the live window was verified at default and 1.4 global UI scale
+(compact top bar, larger 16 px body text, fonts and vector icons); the
+Bounce preset rebound was checked in selftest, and real-window `--save-dir`
+startup was verified to create the chosen root. Automated selftest covers
+font scanning, theme typography, live scaling, save-root redirection,
+slot/bulk deletion and corruption fallbacks on both builds.

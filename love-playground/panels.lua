@@ -4,6 +4,8 @@ local UI = require("ui")
 local Icons = require("icons")
 local I18n = require("i18n")
 local Theme = require("theme")
+local Fonts = require("fonts")
+local Savedir = require("savedir")
 local t = I18n.t
 
 local Panels = {}
@@ -112,49 +114,158 @@ local function drawTop(app, layout)
 	local logoY = top.y + math.floor((top.h - logoSize) * 0.5)
 	Icons.draw("logo", logoX, logoY, logoSize, theme.action)
 	local titleX = logoX + logoSize + space.sm
-	ui:print("TinyLuaPhysics2D", titleX, top.y + UI.px(8), theme.text, "title", true)
+	local title = "TinyLuaPhysics2D"
+	local titleW = ui.fonts.title:getWidth(title)
 	local subtitle = t("Physics Playground  /  v%s  /  %s", tostring(T.version), app.engineName)
 	local subtitleLimit = top.w >= UI.px(1240) and UI.px(236) or UI.px(160)
-	ui:print(ui:fitText(subtitle, "small", subtitleLimit, true), titleX, top.y + UI.px(31), theme.textMuted, "small", true)
-
-	local x = titleX + math.max(ui.fonts.title:getWidth("TinyLuaPhysics2D"), math.min(ui.fonts.small:getWidth(subtitle), subtitleLimit)) + space.lg
+	local subtitleText = ui:fitText(subtitle, "small", subtitleLimit, true)
+	local subtitleW = math.min(ui.fonts.small:getWidth(subtitleText), subtitleLimit)
 	local h = size.controlMd
 	local y = top.y + math.floor((top.h - h) * 0.5)
-	local function place(label, callback, opts, width)
-		opts = opts or {}
-		local w = width or ui:buttonWidth(label, opts)
-		ui:button(label, x, y, w, h, callback, opts)
-		x = x + w + UI.px(6)
-		return w
+
+	local function buildEntries(mode)
+		local tight = mode == "tight"
+		local compact = mode == "compact"
+		local pad = tight and 4 or (compact and 7 or 8)
+		local entries = {}
+		local function button(label, callback, opts)
+			entries[#entries + 1] = { button = true, label = label, callback = callback, opts = opts }
+		end
+		local function separator()
+			if not compact and not tight then entries[#entries + 1] = { separator = true } end
+		end
+		local function optIcon(icon)
+			return icon
+		end
+		local function short(label, compactLabel)
+			if tight then return "" end
+			if compact then return compactLabel or label end
+			return label
+		end
+		button(app.running and "Pause" or "Run", function() app:toggleRunning() end, {
+			variant = "primary", name = "run", icon = app.running and "pause" or "play", padX = tight and 4 or 10,
+		})
+		button(short("Step"), function() app:stepOnce() end, { variant = "secondary", name = "step", icon = optIcon("step"), padX = pad })
+		button(short("Reset"), function() app:loadPreset(app.currentPreset) end, { variant = "ghost", name = "reset", icon = optIcon("reset"), padX = pad })
+		separator()
+		local moveOpts = { variant = "segment", active = app.tool == "move", name = "tool_move", icon = "move", padX = pad }
+		local rotateOpts = { variant = "segment", active = app.tool == "rotate", name = "tool_rotate", icon = "rotate", padX = pad }
+		entries[#entries + 1] = {
+			segment = true,
+			items = {
+				{ label = short("Move"), callback = function() app:setTool("move") end, opts = moveOpts },
+				{ label = short("Rotate"), callback = function() app:setTool("rotate") end, opts = rotateOpts },
+			},
+		}
+		separator()
+		button(short(t("Speed %sx", tostring(app.timeScale)), t("%sx", tostring(app.timeScale))), function() app:cycleTimeScale() end, {
+			variant = "secondary", name = "time_scale", rawLabel = true, icon = tight and "bolt" or nil, padX = pad,
+		})
+		button(short(t("Build: %s", app.engineName), app.engineName == "minified" and "min" or "standard"), function() app:setEngine(app.engineName == "standard" and "minified" or "standard") end, {
+			variant = "secondary", name = "engine_toggle", rawLabel = true, icon = tight and "cube" or nil, padX = pad,
+		})
+		button(short("Fit"), function() app:frameAll() end, { variant = "secondary", name = "fit", icon = optIcon("fit"), padX = pad })
+		separator()
+		button(tight and "" or I18n.shortLabel(), function() app:toggleLanguage() end, {
+			variant = "secondary", name = "language_toggle", icon = "globe", rawLabel = true, padX = pad,
+		})
+		return entries
 	end
-	local function separator()
-		x = x + space.xs
-		ui:vline(x, y + UI.px(5), h - UI.px(10), theme.border)
-		x = x + space.sm
+
+	local function entryWidth(entry)
+		if entry.separator then return space.xs + UI.px(2) + space.sm end
+		if entry.segment then
+			local w = UI.px(2) * 2 + UI.px(2)
+			for i = 1, #entry.items do
+				w = w + ui:buttonWidth(entry.items[i].label, entry.items[i].opts)
+				if i < #entry.items then w = w + UI.px(2) end
+			end
+			return w
+		end
+		return ui:buttonWidth(entry.label, entry.opts)
 	end
-	place(app.running and "Pause" or "Run", function() app:toggleRunning() end, { variant = "primary", name = "run", icon = app.running and "pause" or "play", padX = 10 })
-	place("Step", function() app:stepOnce() end, { variant = "secondary", name = "step", icon = "step", padX = 8 })
-	place("Reset", function() app:loadPreset(app.currentPreset) end, { variant = "ghost", name = "reset", icon = "reset", padX = 8 })
-	separator()
-	local moveW = ui:buttonWidth("Move", { icon = "move", padX = 8 })
-	local rotateW = ui:buttonWidth("Rotate", { icon = "rotate", padX = 8 })
-	local segPad = UI.px(2)
-	local segGap = UI.px(2)
-	ui:rect(x - segPad, y - segPad, moveW + rotateW + segGap + segPad * 2, h + segPad * 2, radius.md + segPad, theme.surfaceSunken)
-	ui:button("Move", x, y, moveW, h, function() app:setTool("move") end, {
-		variant = "segment", active = app.tool == "move", name = "tool_move", icon = "move", padX = 8,
-	})
-	x = x + moveW + segGap
-	ui:button("Rotate", x, y, rotateW, h, function() app:setTool("rotate") end, {
-		variant = "segment", active = app.tool == "rotate", name = "tool_rotate", icon = "rotate", padX = 8,
-	})
-	x = x + rotateW + UI.px(6)
-	separator()
-	place(t("Speed %sx", tostring(app.timeScale)), function() app:cycleTimeScale() end, { variant = "secondary", name = "time_scale", rawLabel = true, padX = 8 })
-	place(t("Build: %s", app.engineName), function() app:setEngine(app.engineName == "standard" and "minified" or "standard") end, { variant = "secondary", name = "engine_toggle", rawLabel = true, padX = 8 })
-	place("Fit", function() app:frameAll() end, { variant = "secondary", name = "fit", icon = "fit", padX = 8 })
-	separator()
-	place(I18n.shortLabel(), function() app:toggleLanguage() end, { variant = "secondary", name = "language_toggle", icon = "globe", rawLabel = true, padX = 6 })
+
+	local function entriesWidth(entries)
+		local total = 0
+		for i = 1, #entries do
+			total = total + entryWidth(entries[i])
+			if i < #entries then total = total + UI.px(6) end
+		end
+		return total
+	end
+
+	local candidates = {
+		{ mode = "normal", header = "full" },
+		{ mode = "compact", header = "full" },
+		{ mode = "compact", header = "title" },
+		{ mode = "tight", header = "none" },
+	}
+	local chosen, entries, header
+	for _, candidate in ipairs(candidates) do
+		local candidateEntries = buildEntries(candidate.mode)
+		local headerW = 0
+		if candidate.header == "full" then
+			headerW = math.max(titleW, subtitleW)
+		elseif candidate.header == "title" then
+			headerW = titleW
+		end
+		local startX = titleX + (headerW > 0 and (headerW + space.lg) or 0)
+		if startX + entriesWidth(candidateEntries) <= top.w - space.lg then
+			chosen, entries, header = candidate, candidateEntries, candidate.header
+			break
+		end
+	end
+	if not chosen then
+		chosen = candidates[#candidates]
+		entries = buildEntries(chosen.mode)
+		header = chosen.header
+	end
+	if header ~= "none" then
+		ui:print(title, titleX, top.y + UI.px(8), theme.text, "title", true)
+		if header == "full" then
+			ui:print(subtitleText, titleX, top.y + UI.px(31), theme.textMuted, "small", true)
+		end
+	end
+	local headerWidth = 0
+	if header == "full" then
+		headerWidth = math.max(titleW, subtitleW)
+	elseif header == "title" then
+		headerWidth = titleW
+	end
+	local x = titleX + (headerWidth > 0 and (headerWidth + space.lg) or 0)
+	local function placeEntry(entry)
+		if entry.separator then
+			x = x + space.xs
+			ui:vline(x, y + UI.px(5), h - UI.px(10), theme.border)
+			x = x + space.sm + UI.px(2)
+			return
+		end
+		if entry.segment then
+			local widths = {}
+			for i = 1, #entry.items do widths[i] = ui:buttonWidth(entry.items[i].label, entry.items[i].opts) end
+			local segPad = UI.px(2)
+			local segGap = UI.px(2)
+			local totalW = widths[1] + widths[2] + segGap
+			ui:rect(x - segPad, y - segPad, totalW + segPad * 2, h + segPad * 2, radius.md + segPad, theme.surfaceSunken)
+			for i = 1, #entry.items do
+				local item = entry.items[i]
+				ui:button(item.label, x, y, widths[i], h, item.callback, item.opts)
+				x = x + widths[i] + segGap
+			end
+			x = x - segGap
+			return
+		end
+		local w = ui:buttonWidth(entry.label, entry.opts)
+		ui:button(entry.label, x, y, w, h, entry.callback, entry.opts)
+		x = x + w
+	end
+	for i = 1, #entries do
+		placeEntry(entries[i])
+		if i < #entries and not (entries[i].segment or entries[i + 1].separator) then x = x + UI.px(6) end
+		if entries[i].separator then
+			-- separator width already advanced; make the following gap consistent
+		end
+	end
 end
 
 local function drawLeft(app, layout)
@@ -634,34 +745,68 @@ end
 
 local function drawSaveTab(app, layout, x, y, w)
 	local ui, T = app.ui, app.T
+	y = section(ui, "SAVE DIRECTORY", x, y)
+	local root = Savedir.getRoot() or love.filesystem.getSaveDirectory()
+	y = addField(ui, "save_dir", "Folder", root, x, y, w, UI.px(66), function(text) app:setSaveDirectory(text) end)
+	local gap = UI.px(6)
+	local third = math.floor((w - gap * 2) / 3)
+	ui:button("Browse", x, y, third, size.controlSm, function() app:browseSaveDirectory() end, { variant = "secondary", small = true, name = "save_dir_browse", icon = "folder", padX = 4 })
+	ui:button("Apply", x + third + gap, y, third, size.controlSm, function()
+		if app.ui.activeField then app.ui:commitField() end
+	end, { variant = "secondary", small = true, name = "save_dir_apply", padX = 6 })
+	ui:button("Reset", x + (third + gap) * 2, y, third, size.controlSm, function() app:resetSaveDirectory() end, { variant = "secondary", small = true, name = "save_dir_reset", padX = 6 })
+	y = y + size.controlSm + UI.px(6)
+	ui:button("Open save folder", x, y, w, size.controlSm, function() app:openSaveDirectory() end, { variant = "secondary", small = true, name = "open_save_dir", icon = "folder" })
+	y = y + size.controlSm + UI.px(4)
+	local writable = Savedir.isWritable()
+	ui:print(t("Writable: %s", writable and t("yes") or t("no")), x, y, writable and theme.success or theme.danger, "small", true)
+	y = y + ui.fonts.small:getHeight() + UI.px(2)
+	y = ui:wrapText("Save slots and exported themes are written to the active folder. The folder is remembered in playground_settings.json. Use --save-dir=<path> at launch to override it for one session.", x, y, w, theme.textMuted, "small") + space.sm
+	local warnings = Savedir.warnings or {}
+	if #warnings > 0 then
+		y = ui:wrapText(t("Storage warnings: %s", table.concat(warnings, "; ")), x, y, w, theme.warning, "small") + space.sm
+	end
+
 	y = section(ui, "WORLD FLAGS", x, y)
-	local gap = UI.px(8)
-	local colW = math.floor((w - gap) * 0.5)
+	local flagGap = UI.px(8)
+	local colW = math.floor((w - flagGap) * 0.5)
 	local flags = { { "world", "World settings" }, { "bodies", "Bodies" }, { "colliders", "Colliders" }, { "triggers", "Triggers" } }
 	for i = 1, #flags do
 		local item = flags[i]
 		local col = (i - 1) % 2
 		local row = math.floor((i - 1) / 2)
-		local bx = x + col * (colW + gap)
+		local bx = x + col * (colW + flagGap)
 		local by = y + row * (size.toggle + UI.px(2))
 		ui:toggle(item[2], bx, by, colW, app.saveFlags[item[1]], function() app.saveFlags[item[1]] = not app.saveFlags[item[1]] end, { small = true })
 	end
 	y = y + 2 * (size.toggle + UI.px(2)) + UI.px(2)
+
 	y = section(ui, "SNAPSHOT SLOTS", x, y)
+	local anySaved = false
 	for slot = 1, 3 do
 		local exists = app:hasSlot(slot)
-		local labelW = UI.px(48)
-		local statusW = UI.px(52)
-		local btnGap = UI.px(6)
-		local btnW = math.floor((w - labelW - statusW - btnGap * 2) * 0.5)
-		ui:print(t("Slot %d", slot), x, y + math.floor((size.controlSm - ui.fonts.small:getHeight()) * 0.5), theme.textMuted, "small", true)
-		ui:button("Save", x + labelW, y, btnW, size.controlSm, function() app:saveSlot(slot) end, { variant = "secondary", small = true, name = "save_slot_" .. slot })
-		ui:button("Load", x + labelW + btnW + btnGap, y, btnW, size.controlSm, function() app:loadSlot(slot) end, { variant = "secondary", small = true, disabled = not exists, name = "load_slot_" .. slot })
-		ui:print(exists and t("saved") or t("empty"), x + w - statusW, y + math.floor((size.controlSm - ui.fonts.small:getHeight()) * 0.5), exists and theme.success or theme.textMuted, "small")
+		if exists then anySaved = true end
+		local labelW = UI.px(86)
+		local btnGap = UI.px(4)
+		local btnW = math.floor((w - labelW - btnGap * 2) / 3)
+		local statusLabel = t("Slot %d", slot) .. " " .. (exists and t("saved") or t("empty"))
+		ui:print(ui:fitText(statusLabel, "small", labelW - UI.px(4), true), x, y + math.floor((size.controlSm - ui.fonts.small:getHeight()) * 0.5), exists and theme.success or theme.textMuted, "small", true)
+		ui:button("Save", x + labelW, y, btnW, size.controlSm, function() app:saveSlot(slot) end, { variant = "secondary", small = true, name = "save_slot_" .. slot, padX = 4 })
+		ui:button("Load", x + labelW + btnW + btnGap, y, btnW, size.controlSm, function() app:loadSlot(slot) end, { variant = "secondary", small = true, disabled = not exists, name = "load_slot_" .. slot, padX = 4 })
+		local confirming = app.pendingDeleteSlot == slot
+		ui:button(confirming and t("Confirm") or t("Delete"), x + labelW + (btnW + btnGap) * 2, y, btnW, size.controlSm, function() app:requestDeleteSlot(slot) end, {
+			variant = "danger", small = true, disabled = not exists, name = "delete_slot_" .. slot, rawLabel = true, padX = 4,
+		})
 		y = y + size.controlSm + UI.px(6)
 	end
+	local deleteAllLabel = app.pendingDeleteAll and t("Confirm: delete all saves") or t("Delete all saves")
+	ui:button(deleteAllLabel, x, y, w, size.controlSm, function() app:requestDeleteAllSlots() end, {
+		variant = "danger", small = true, disabled = not anySaved, name = "delete_all_slots", rawLabel = true,
+	})
+	y = y + size.controlSm + UI.px(6)
 	ui:print(t("Current flags: %d", app:getSaveFlags()), x, y, theme.textMuted, "small", true)
 	y = y + ui.fonts.small:getHeight() + space.sm
+
 	y = section(ui, "REGISTRIES", x, y)
 	local defaultMaterial = T.Material.getDefaultMaterial()
 	ui:print(ui:fitText(t("Materials: %d (default: %s)", T.Material.count(), defaultMaterial and defaultMaterial.name or t("(none)")), "small", w, true), x, y, theme.text, "small", true)
@@ -671,13 +816,11 @@ local function drawSaveTab(app, layout, x, y, w)
 	local shapeNames = app.predefinedShapeNames or {}
 	y = ui:wrapText(t("Predefined shapes: %s", #shapeNames > 0 and table.concat(shapeNames, ", ") or t("(none)")), x, y, w, theme.textSecondary, "small")
 	y = y + UI.px(2)
+
 	y = section(ui, "FILES", x, y)
-	y = ui:wrapText("Each slot writes world settings, entities and material/shape/layer registries into the LOVE save directory. Loading restores the registries and selected world sections.", x, y, w, theme.textMuted, "small")
-	local saveDir = love.filesystem.getSaveDirectory()
-	y = ui:wrapText(t("Save directory: %s", tostring(saveDir)), x, y, w, theme.textSecondary, "small")
+	y = ui:wrapText("Each slot writes world settings, entities and material/shape/layer registries into the active save folder. Loading restores the registries and selected world sections.", x, y, w, theme.textMuted, "small")
+	y = ui:wrapText(t("Save directory: %s", tostring(root)), x, y, w, theme.textSecondary, "small")
 	y = y + space.sm
-	ui:button("Open save folder", x, y, w, size.controlSm, function() app:openSaveDirectory() end, { variant = "secondary", small = true, name = "open_save_dir", icon = "folder" })
-	y = y + size.controlSm
 	return y
 end
 
@@ -699,12 +842,35 @@ local function drawThemeTab(app, layout, x, y, w)
 	if not draft then return y end
 	y = addField(ui, "theme_name", "Theme name", draft.name or "", x, y, w, UI.px(100), function(text) app:setThemeText("name", text) end)
 	y = addField(ui, "theme_id", "Theme ID", draft.id or "", x, y, w, UI.px(100), function(text) app:setThemeText("id", text) end, { mono = true })
-	y = ui:wrapText("Changes preview live. Export writes theme/<id>.json in the save directory.", x, y, w, theme.textMuted, "small") + space.xs
+	y = ui:wrapText("Changes preview live. Export writes theme/<id>.json in the active save folder.", x, y, w, theme.textMuted, "small") + space.xs
 	local gap = UI.px(6)
 	local half = math.floor((w - gap) * 0.5)
 	ui:button("Export theme", x, y, half, size.controlSm, function() app:exportTheme() end, { variant = "secondary", small = true, name = "theme_export", icon = "save", padX = 6 })
 	ui:button("Reset changes", x + half + gap, y, half, size.controlSm, function() app:resetThemeDraft() end, { variant = "ghost", small = true, name = "theme_reset", icon = "reset", padX = 6 })
 	y = y + size.controlSm + space.md
+
+	y = section(ui, "TYPOGRAPHY", x, y)
+	local typography = draft.typography or Theme.defaultTypography()
+	for i = 1, #Fonts.list do
+		local entry = Fonts.list[i]
+		ui:button(Fonts.displayName(entry.file), x, y, w, size.controlSm, function() app:selectThemeFont(entry.file) end, {
+			variant = "list", active = typography.font == entry.file, small = true, name = "theme_font_" .. entry.file, rawLabel = true, padX = 8,
+		})
+		y = y + size.controlSm + UI.px(2)
+	end
+	y = y + space.xs
+	ui:button("Rescan fonts", x, y, w, size.controlSm, function() app:rescanFonts() end, { variant = "secondary", small = true, name = "theme_font_rescan", icon = "reset", padX = 6 })
+	y = y + size.controlSm + UI.px(6)
+	y = addField(ui, "theme_font_scale", "Font scale", fmt(typography.fontScale or 1), x, y, w, UI.px(110), function(text) app:setThemeMetric("fontScale", text) end)
+	y = addField(ui, "theme_ui_scale", "Theme UI scale", fmt(typography.uiScale or 1), x, y, w, UI.px(110), function(text) app:setThemeMetric("uiScale", text) end)
+	y = ui:wrapText(t("Font scale %.2f-%.2f, theme UI scale %.2f-%.2f. Fonts are scanned from fonts/.", Theme.FONT_SCALE_MIN, Theme.FONT_SCALE_MAX, Theme.UI_SCALE_MIN, Theme.UI_SCALE_MAX), x, y, w, theme.textMuted, "small") + space.sm
+
+	y = section(ui, "INTERFACE SCALE", x, y)
+	y = addField(ui, "global_ui_scale", "UI scale", fmt(Savedir.getUIScale()), x, y, w, UI.px(110), function(text) app:setGlobalUIScale(text) end)
+	ui:button("Reset UI scale", x, y, w, size.controlSm, function() app:resetGlobalUIScale() end, { variant = "secondary", small = true, name = "global_ui_scale_reset", padX = 6 })
+	y = y + size.controlSm + UI.px(6)
+	y = ui:wrapText(t("Overall interface scale %.2f-%.2f is saved in playground_settings.json and multiplies the theme scale.", Savedir.MIN_UI_SCALE, Savedir.MAX_UI_SCALE), x, y, w, theme.textMuted, "small") + space.md
+
 	local function colorFields(title, scope, keys, prefix)
 		y = section(ui, title, x, y)
 		for k = 1, #keys do

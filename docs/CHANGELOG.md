@@ -6,6 +6,26 @@ All notable versions of TinyLuaPhysics2D. The library is a single pure-Lua file 
 
 Maintenance: TinyLuaPhysics was originally created and maintained by JagYayu (v0.3). Since v0.4.0, TinyLuaPhysics2D has been directed and maintained by JagYayu, with AI assisting in implementation, testing, documentation, and benchmarking.
 
+## 0.10.4
+
+### Fixed
+
+- **Bouncy surfaces now bounce off low-restitution materials.** Combined contact restitution previously took the smaller of the two material values, so Bouncy (0.95) hitting Stone (0.1) behaved as 0.1. It now takes the **larger** value, so the Bounce preset's Bouncy ball rebounds strongly off the Stone floor and walls (verified by engine physics tests, the OO bounce regression and the playground Bounce selftest).
+- **Playground Save tab could not write when the LOVE save directory was unwritable.** Saves now go through a configurable save root (`Savedir`) with direct Lua file I/O, absolute-path validation, writability checks and an atomic-write fallback, so writable locations outside the default LOVE path work. The Save tab can redirect, browse for, apply and reset the directory, shows the writable state and storage warnings, and supports deleting one slot or all save slots (two-click confirmation; only `playground_slot_<n>.<ext>` files are removed). The active root is stored in `playground_settings.json`; startup precedence is `--save-dir=<path>` > persisted config > LOVE default; invalid or corrupt config falls back safely.
+- **Font/UI scale overflow and panel state.** The top bar is responsive (full, compact, title-only and icon-only layouts), panel scroll positions reset when the interface metrics change, and the minimum 1100x680 window remains usable with the new larger type.
+
+### Added
+
+- **Larger default typography.** Logical font sizes raised to small 13, normal 16, subtitle 18, title 20, heading 22 and mono 13, paired with proportionally larger controls and rebuilt layout metrics.
+- **Font discovery and theme typography.** Bundled fonts moved to `love-playground/fonts/` and are scanned at startup (`.ttf`/`.otf`; Noto Sans SC stays bundled). Themes now include optional `typography {font, fontScale, uiScale}` with validation (fontScale 0.75–2.0, uiScale 0.75–1.5), live preview in the **Theme** tab font list and fields, copy/reset support, and export to `theme/<id>.json`.
+- **Global interface scale.** An independent global UI scale (0.75–1.5) in the Theme tab scales the whole interface on top of DPI and theme scale; it persists in `playground_settings.json` and can be reset.
+- **Playground verification.** Selftest expanded from 1371 to **1627 checks** per build, covering JSON/theme round-trips, theme typography validation and export, font scanning/fallback, live font/font-scale/UI-scale application, compact toolbar hit targets, configurable save directories (redirect, CLI override, corrupt-config fallback, writable failure handling), slot delete and delete-all with file-type safety, custom-root theme overrides, and Bounce rebound. Smoke remains 45 checks.
+
+### Changed
+
+- LuaRocks rockspec renamed to `tinyluaphysics2d-0.10.4-1.rockspec` (source tag `v0.10.4`); engine API is unchanged apart from restitution combination now using the maximum.
+- Coding style, playground READMEs (EN/ZH) and `love-playground/DESIGN.md` document fonts, typography/scaling, save-directory management and the new selftest count.
+
 ## 0.10.3
 
 ### Fixed

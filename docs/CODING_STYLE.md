@@ -394,7 +394,7 @@ over recomputing values in hot loops.
   `--selftest --engine=standard|minified` (set `APPDATA` to a writable workspace
   directory under the sandbox). The playground reads `dist/` directly, so no
  copy/sync step is needed after building. Keep smoke at 45 checks and selftest
-  at 1371 checks. When adding public World/Body/Collider/Trigger APIs, expose OO
+  at 1627 checks. When adding public World/Body/Collider/Trigger APIs, expose OO
   wrappers and playground controls if applicable.
 - New API changes require updating `.tools/dev/tests/` suites (`test_collider.lua`,
   `test_trigger.lua`, `test_layer.lua`, `test_event.lua`, `test_serialize_v07.lua`,
@@ -447,11 +447,30 @@ over recomputing values in hot loops.
   `smoke.log` in `love-playground/` after testing.
 - **Themes are data; roles are the API.** Theme JSON files live in
   `love-playground/theme/` (version 1, id, name, all 40 `colors` and 29
-  `viewport` keys as `#rrggbb`). `UI.applyTheme` must mutate `UI.theme` and
-  `UI.theme.viewport` in place so cached module locals stay valid. Widgets read
+  `viewport` keys as `#rrggbb`, plus optional `typography {font, fontScale,
+  uiScale}`). `UI.applyTheme` must mutate `UI.theme`, `UI.theme.viewport` and
+  metric tables in place so cached module locals stay valid. Widgets read
   semantic roles only; never hardcode hex values or palette shades in panels.
-  Theme exports go to `<save directory>/theme/<id>.json` through validated
+  Theme exports go to `<active save root>/theme/<id>.json` through validated
   serialization; sanitize ids and keep light as the default.
+- **Fonts and layered scale.** Fonts are discovered only through
+  `love-playground/fonts.lua` from `love-playground/fonts/` (`.ttf`/`.otf`;
+  Noto Sans SC remains bundled with its OFL license); never reference
+  `assets/fonts/` directly. Base logical font sizes are 13/16/18/20/22/13.
+  Effective `UI.scale` = display DPI × theme `uiScale` × global `uiScale`
+  (global 0.75–1.5 persisted in `playground_settings.json`); theme fontScale is
+  0.75–2.0. Update metrics through `UI.rebuildMetrics()`/`Layout.setScale()`, not
+  by recreating theme/token tables. The top bar must remain fully hit-testable
+  at 1100x680 and at maximum scale; verify with a real window capture.
+- **Configurable save root.** All save-slot and theme-export file access goes
+  through `love-playground/savedir.lua` (`Savedir.read/write/exists/remove/
+  listDir/getRoot`), never direct `love.filesystem.write` for user saves. Roots
+  are absolute validated paths; startup priority is `--save-dir`, persisted
+  `playground_settings.json`, then the LOVE save directory. Writes use the
+  temp-file plus direct-overwrite fallback; reset checks writability before
+  switching. Deletion only removes `playground_slot_<n>.<ext>` files and uses
+  two-click confirmation. Keep external openers and folder pickers injectable
+  (`saveDirOpener`, `saveDirPicker`, `dryRun`) for headless tests.
 - **Localization keys are the English source strings.** All visible text goes
   through `t` / `I18n.t` and must exist in both `locale/en.json` and
   `locale/zh_cn.json` (bundled at startup; users cannot add locales). Keep hit

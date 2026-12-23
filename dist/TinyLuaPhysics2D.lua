@@ -1,4 +1,4 @@
--- TinyLuaPhysics2D v0.10.3
+-- TinyLuaPhysics2D v0.10.4
 -- A tiny 2D physics engine written in pure Lua, licensed under WTFPL.
 -- Original v0.3 by JagYayu; hardening and completion of unfinished modules.
 --
@@ -19,7 +19,7 @@ local physicsInternal = {}
 
 --- Semantic version of the library.
 ---@type string
-TLP2D.version = "0.10.3"
+TLP2D.version = "0.10.4"
 
 --#region Public type definitions
 
@@ -4832,7 +4832,7 @@ do
 	local function contactGetCombinedRestitution(contact)
 		local material1 = contactMaterial(contact.colliderData1)
 		local material2 = contactMaterial(contact.colliderData2)
-		return math_min(material1.restitution, material2.restitution)
+		return math_max(material1.restitution, material2.restitution)
 	end
 
 	--- Prepare every active contact for one physics step: combined material

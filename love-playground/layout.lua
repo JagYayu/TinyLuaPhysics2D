@@ -1,17 +1,29 @@
--- Shared editor layout metrics (logical pixels scaled by the active DPI factor).
+-- Shared editor layout metrics (logical pixels scaled by the active UI scale).
+-- The effective scale (OS DPI x theme/global UI scale) is pushed by the UI
+-- module whenever typography changes, so cached character metrics stay in sync.
 local DPI = require("dpi")
 
 local Layout = {}
-local px = DPI.px
-
 Layout.DPI = DPI.scale
-Layout.TOP = px(56)
-Layout.LEFT_W = px(288)
-Layout.RIGHT_W = px(384)
-Layout.BOTTOM = px(160)
-Layout.LEFT_HEADER = px(48)
-Layout.RIGHT_HEADER = px(48)
-Layout.LOG_HEADER = px(40)
+
+local BASE = {
+	TOP = 56,
+	LEFT_W = 288,
+	RIGHT_W = 384,
+	BOTTOM = 160,
+	LEFT_HEADER = 48,
+	RIGHT_HEADER = 48,
+	LOG_HEADER = 40,
+}
+
+function Layout.setScale(scale)
+	scale = tonumber(scale) or DPI.scale
+	Layout.DPI = scale
+	for key, value in pairs(BASE) do
+		Layout[key] = math.floor(value * scale + 0.5)
+	end
+end
+Layout.setScale(DPI.scale)
 
 function Layout.compute(width, height)
 	local top = { x = 0, y = 0, w = width, h = Layout.TOP }

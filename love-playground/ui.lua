@@ -5,6 +5,7 @@
 local DPI = require("dpi")
 local Icons = require("icons")
 local I18n = require("i18n")
+local Fonts = require("fonts")
 local function tr(text)
 	if type(text) == "string" then return I18n.t(text) end
 	return tostring(text)
@@ -13,9 +14,20 @@ end
 local UI = {}
 UI.__index = UI
 UI.scale = DPI.scale
-UI.px = DPI.px
+UI.globalScale = 1
+UI.themeUiScale = 1
+UI.fontScale = 1
+UI.fontFile = Fonts.defaultFile
+UI.fontCache = {}
+UI.fontWarnings = {}
 
-local px = DPI.px
+function UI.px(value)
+	return math.floor(value * UI.scale + 0.5)
+end
+
+local function px(value)
+	return UI.px(value)
+end
 
 -- Palette ramps generated with refactoring-ui's generate_palette.py (base colors
 -- primary #2563eb, danger #dc2626, success #16a34a, warning #d97706, violet #7c3aed
@@ -198,49 +210,17 @@ function UI.applyTheme(data)
 	colors.fieldActive = colors.surface
 	colors.logBackground = colors.surfaceSubtle
 	colors.viewport = viewport
+
+	local typography = type(data.typography) == "table" and data.typography or {}
+	UI.setTypography(typography)
 end
 
-local space = {
-	none = 0,
-	xxs = px(2),
-	xs = px(4),
-	sm = px(8),
-	md = px(12),
-	lg = px(16),
-	xl = px(24),
-	xxl = px(32),
-}
-local size = {
-	controlSm = px(28),
-	controlMd = px(32),
-	controlLg = px(36),
-	field = px(28),
-	toggle = px(26),
-	toggleSwitchW = px(34),
-	toggleSwitchH = px(18),
-	toggleKnob = px(14),
-	tab = px(34),
-	listRow = px(26),
-	scrollbar = px(6),
-	buttonPadX = px(12),
-	buttonPadXSmall = px(8),
-	fieldPadX = px(8),
-	panelPad = px(16),
-	compactPad = px(12),
-	sectionGap = px(20),
-	lineH = px(18),
-	handle = px(7),
-}
-local radius = {
-	sm = px(4),
-	md = px(6),
-	lg = px(10),
-	pill = px(999),
-}
-local fontLogical = { small = 12, normal = 14, subtitle = 16, title = 18, heading = 20, mono = 12 }
+local space = {}
+local size = {}
+local radius = {}
+local fontLogical = { small = 13, normal = 16, subtitle = 18, title = 20, heading = 22, mono = 13 }
 local fontPx = {}
-for name, value in pairs(fontLogical) do fontPx[name] = px(value) end
-
+local shadow = {}
 local tokens = {
 	palette = palette,
 	colors = colors,
@@ -250,14 +230,74 @@ local tokens = {
 	space = space,
 	size = size,
 	radius = radius,
-	borderWidth = px(1),
-	focusWidth = px(2),
-	shadow = {
-		sm = { { y = px(1), grow = px(1), alpha = 0.06 }, { y = px(2), grow = px(3), alpha = 0.04 } },
-		md = { { y = px(2), grow = px(2), alpha = 0.07 }, { y = px(6), grow = px(8), alpha = 0.05 } },
-	},
+	borderWidth = 1,
+	focusWidth = 2,
+	shadow = shadow,
 }
 UI.tokens = tokens
+
+local BASE_SPACE = { none = 0, xxs = 2, xs = 4, sm = 8, md = 12, lg = 16, xl = 24, xxl = 32 }
+local BASE_SIZE = {
+	controlSm = 30, controlMd = 34, controlLg = 38, field = 30,
+	toggle = 28, toggleSwitchW = 36, toggleSwitchH = 19, toggleKnob = 15,
+	tab = 36, listRow = 30, scrollbar = 6, buttonPadX = 12, buttonPadXSmall = 8,
+	fieldPadX = 8, panelPad = 16, compactPad = 12, sectionGap = 20, lineH = 20, handle = 7,
+}
+local BASE_RADIUS = { sm = 4, md = 6, lg = 10, pill = 999 }
+local BASE_SHADOW = {
+	sm = { { y = 1, grow = 1, alpha = 0.06 }, { y = 2, grow = 3, alpha = 0.04 } },
+	md = { { y = 2, grow = 2, alpha = 0.07 }, { y = 6, grow = 8, alpha = 0.05 } },
+}
+
+local function replaceScaled(dst, base, scale)
+	for key in pairs(dst) do dst[key] = nil end
+	for key, value in pairs(base) do dst[key] = math.floor(value * scale + 0.5) end
+end
+
+function UI.rebuildMetrics()
+	local layoutScale = UI.themeUiScale * UI.globalScale
+	if layoutScale < 0.5 then layoutScale = 0.5 elseif layoutScale > 2.5 then layoutScale = 2.5 end
+	UI.scale = DPI.scale * layoutScale
+	UI.layoutScale = layoutScale
+	local fontScale = UI.fontScale
+	if fontScale < 0.5 then fontScale = 0.5 elseif fontScale > 2.5 then fontScale = 2.5 end
+	replaceScaled(space, BASE_SPACE, UI.scale)
+	replaceScaled(size, BASE_SIZE, UI.scale)
+	replaceScaled(radius, BASE_RADIUS, UI.scale)
+	for name, value in pairs(fontLogical) do
+		local pixels = math.floor(value * UI.scale * fontScale + 0.5)
+		if pixels < 1 then pixels = 1 end
+		fontPx[name] = pixels
+	end
+	for key in pairs(shadow) do shadow[key] = nil end
+	for level, layers in pairs(BASE_SHADOW) do
+		local built = {}
+		for i = 1, #layers do
+			local layer = layers[i]
+			built[i] = { y = math.floor(layer.y * UI.scale + 0.5), grow = math.floor(layer.grow * UI.scale + 0.5), alpha = layer.alpha }
+		end
+		shadow[level] = built
+	end
+	tokens.borderWidth = math.max(1, math.floor(UI.scale + 0.5))
+	tokens.focusWidth = math.max(2, math.floor(2 * UI.scale + 0.5))
+	local layout = package.loaded["layout"]
+	if layout and layout.setScale then layout.setScale(UI.scale) end
+end
+
+function UI.setTypography(typography)
+	typography = type(typography) == "table" and typography or {}
+	UI.fontFile = type(typography.font) == "string" and typography.font ~= "" and typography.font or Fonts.defaultFile
+	UI.fontScale = tonumber(typography.fontScale) or 1
+	UI.themeUiScale = tonumber(typography.uiScale) or 1
+	UI.rebuildMetrics()
+end
+
+function UI.setGlobalScale(scale)
+	UI.globalScale = tonumber(scale) or 1
+	UI.rebuildMetrics()
+end
+
+UI.rebuildMetrics()
 
 function UI.new()
 	local self = setmetatable({}, UI)
@@ -267,23 +307,43 @@ function UI.new()
 	self.clipStack = {}
 	self.mouseX = 0
 	self.mouseY = 0
-	local fontAsset = "assets/fonts/NotoSansSC-Regular.ttf"
-	local function loadFont(size)
-		local ok, font = pcall(love.graphics.newFont, fontAsset, size)
-		if ok and font then return font end
-		return love.graphics.newFont(size)
-	end
-	self.fonts = {
-		small = loadFont(fontPx.small),
-		normal = loadFont(fontPx.normal),
-		subtitle = loadFont(fontPx.subtitle),
-		title = loadFont(fontPx.title),
-		heading = loadFont(fontPx.heading),
-		mono = loadFont(fontPx.mono),
-	}
+	self.fonts = {}
+	self:reloadFonts()
 	self.cursors = {}
 	self.cursorName = nil
 	return self
+end
+
+function UI:reloadFonts()
+	self.fonts = self.fonts or {}
+	local warnings = {}
+	local requested = UI.fontFile or Fonts.defaultFile
+	local resolved = Fonts.has(requested) and requested or nil
+	if not resolved then
+		warnings[#warnings + 1] = "font not found: " .. tostring(requested) .. "; using default"
+		resolved = Fonts.has(Fonts.defaultFile) and Fonts.defaultFile or nil
+	end
+	for _, fontNameKey in ipairs({ "small", "normal", "subtitle", "title", "heading", "mono" }) do
+		local sizePx = fontPx[fontNameKey]
+		local cacheKey = tostring(resolved or "__love__") .. ":" .. tostring(sizePx)
+		local font = UI.fontCache[cacheKey]
+		if not font then
+			local ok, loaded = false, nil
+			if resolved then ok, loaded = pcall(love.graphics.newFont, Fonts.path(resolved), sizePx) end
+			if ok and loaded then
+				font = loaded
+			else
+				if resolved then warnings[#warnings + 1] = "could not load font '" .. resolved .. "'; falling back" end
+				font = love.graphics.newFont(sizePx)
+			end
+			UI.fontCache[cacheKey] = font
+		end
+		self.fonts[fontNameKey] = font
+	end
+	self.fontFile = requested
+	self.fontWarnings = warnings
+	UI.fontWarnings = warnings
+	return warnings
 end
 
 function UI:setColor(color, alpha)

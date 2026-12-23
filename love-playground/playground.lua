@@ -7,6 +7,8 @@ local Panels = require("panels")
 local Theme = require("theme")
 local I18n = require("i18n")
 local Json = require("json")
+local Savedir = require("savedir")
+local Fonts = require("fonts")
 
 local App = {}
 App.__index = App
@@ -109,12 +111,15 @@ function App.new(options)
 	self.pan = nil
 
 	-- Bundled themes and locale catalogs load once at startup.
+	Savedir.init({ args = options.args })
 	I18n.loadAll()
 	Theme.loadAll()
+	UI.setGlobalScale(Savedir.getUIScale())
 	Theme.apply(Theme.activeId or "light")
 	local activeTheme = Theme.get()
 	self.themeDraft = activeTheme and Theme.copyData(activeTheme) or nil
 	self.ui = UI.new()
+	self.ui:reloadFonts()
 	self.ui:beginFrame()
 
 	-- Sessions: the App fields below mirror the active session.
@@ -132,6 +137,9 @@ function App.new(options)
 	self:setupRegistries()
 	self:installEvents()
 	self:createSession("Stack", nil, true)
+	for _, warning in ipairs(Savedir.warnings or {}) do
+		self:addLog(I18n.t("Warning: %s", tostring(warning)), UI.theme.yellow)
+	end
 	self:addLog(I18n.t("Playground ready. Space run/pause, S step, R reset, F frame view."), UI.theme.muted)
 	return self
 end
@@ -865,8 +873,80 @@ function App:selectTheme(id)
 	if not ok then self:addLog(I18n.t("Theme change failed: %s", tostring(err)), UI.theme.red); return false end
 	local data = Theme.get(id)
 	self.themeDraft = data and Theme.copyData(data) or nil
+	self.ui:reloadFonts()
+	self:resetPanelScroll()
 	self:addLog(I18n.t("Applied theme '%s'.", data and data.name or tostring(id)), UI.theme.accent)
 	return true
+end
+
+function App:resetPanelScroll()
+	self.leftScroll = 0
+	self.rightScroll = 0
+end
+
+function App:refreshUIMetrics()
+	UI.setGlobalScale(Savedir.getUIScale())
+	self.ui:reloadFonts()
+	if Render.refreshMetrics then Render.refreshMetrics() end
+	self:resetPanelScroll()
+end
+
+function App:selectThemeFont(file)
+	if not self.themeDraft or not self.themeDraft.typography then return false end
+	if not Fonts.has(file) then
+		self:addLog(I18n.t("Font not found: %s", tostring(file)), UI.theme.red)
+		return false
+	end
+	self.themeDraft.typography.font = file
+	UI.applyTheme(self.themeDraft)
+	self.ui:reloadFonts()
+	self:resetPanelScroll()
+	self:addLog(I18n.t("Theme font: %s", Fonts.displayName(file)), UI.theme.muted)
+	return true
+end
+
+function App:rescanFonts()
+	Fonts.scan()
+	self:addLog(I18n.t("Found %d font(s) under fonts/", #Fonts.list), UI.theme.muted)
+	return #Fonts.list
+end
+
+function App:setThemeMetric(field, text)
+	if not self.themeDraft or not self.themeDraft.typography then return false end
+	if field ~= "fontScale" and field ~= "uiScale" then return false end
+	local value = parseNumber(text)
+	if value == nil then
+		self:addLog(I18n.t("Invalid number '%s'", tostring(text)), UI.theme.red)
+		return false
+	end
+	local minValue = field == "fontScale" and Theme.FONT_SCALE_MIN or Theme.UI_SCALE_MIN
+	local maxValue = field == "fontScale" and Theme.FONT_SCALE_MAX or Theme.UI_SCALE_MAX
+	if value < minValue or value > maxValue then
+		self:addLog(I18n.t("Value out of range: %s", tostring(text)), UI.theme.red)
+		return false
+	end
+	self.themeDraft.typography[field] = value
+	UI.applyTheme(self.themeDraft)
+	self.ui:reloadFonts()
+	self:resetPanelScroll()
+	return true
+end
+
+function App:setGlobalUIScale(text)
+	local value = parseNumber(text)
+	if value == nil then
+		self:addLog(I18n.t("Invalid number '%s'", tostring(text)), UI.theme.red)
+		return false
+	end
+	local ok, err = Savedir.setUIScale(value)
+	if not ok then self:addLog(I18n.t("UI scale change failed: %s", tostring(err)), UI.theme.red); return false end
+	self:refreshUIMetrics()
+	self:addLog(I18n.t("Interface scale: %.2fx", value), UI.theme.muted)
+	return true
+end
+
+function App:resetGlobalUIScale()
+	return self:setGlobalUIScale("1")
 end
 
 function App:setThemeColor(scope, key, value)
@@ -899,12 +979,14 @@ function App:resetThemeDraft()
 	if not data then return false end
 	self.themeDraft = Theme.copyData(data)
 	UI.applyTheme(self.themeDraft)
+	self.ui:reloadFonts()
+	self:resetPanelScroll()
 	return true
 end
 
 function App:exportTheme()
 	if not self.themeDraft then return false end
-	local ok, result = Theme.export(self.themeDraft.id, self.themeDraft.name, self.themeDraft.colors, self.themeDraft.viewport)
+	local ok, result = Theme.export(self.themeDraft.id, self.themeDraft.name, self.themeDraft.colors, self.themeDraft.viewport, self.themeDraft.typography)
 	if not ok then self:addLog(I18n.t("Theme export failed: %s", tostring(result)), UI.theme.red); return false end
 	local saved = Theme.get(self.themeDraft.id)
 	if saved then self.themeDraft = Theme.copyData(saved) end
@@ -1419,13 +1501,14 @@ function App:slotFile(slot, extension)
 end
 
 function App:hasSlot(slot)
-	return love.filesystem.getInfo(self:slotFile(slot, ".world")) ~= nil
+	return Savedir.exists(Savedir.getRoot(), self:slotFile(slot, ".world"))
 end
 
 function App:saveSlot(slot)
 	local T, W = self.T, self.T.World
 	local flags = self:getSaveFlags()
 	if flags == 0 then self:addLog("Save failed: select at least one WorldFlags section", UI.theme.red); return false end
+	local root = Savedir.getRoot()
 	local ok, err = pcall(function()
 		local worldBuffer = W.serialize(self.worldID, flags)
 		local materialBuffer = T.Material.serialize()
@@ -1445,7 +1528,7 @@ function App:saveSlot(slot)
 		}
 		for i = 1, #files do
 			local name = self:slotFile(slot, files[i][1])
-			local written, message = love.filesystem.write(name, files[i][2])
+			local written, message = Savedir.write(root, name, files[i][2])
 			if not written then error("failed to write " .. name .. ": " .. tostring(message), 0) end
 		end
 	end)
@@ -1459,14 +1542,15 @@ function App:loadSlot(slot)
 	if not self:hasSlot(slot) then self:addLog("Load failed: slot " .. slot .. " is empty", UI.theme.yellow); return false end
 	local flags = self:getSaveFlags()
 	if flags == 0 then self:addLog("Load failed: select at least one WorldFlags section", UI.theme.red); return false end
+	local root = Savedir.getRoot()
 	local ok, err = pcall(function()
-		local worldBuffer, er = love.filesystem.read(self:slotFile(slot, ".world"))
+		local worldBuffer, er = Savedir.read(root, self:slotFile(slot, ".world"))
 		if not worldBuffer then error("cannot read world: " .. tostring(er), 0) end
-		local materialBuffer, em = love.filesystem.read(self:slotFile(slot, ".material"))
+		local materialBuffer, em = Savedir.read(root, self:slotFile(slot, ".material"))
 		if not materialBuffer then error("cannot read materials: " .. tostring(em), 0) end
-		local shapeBuffer, es = love.filesystem.read(self:slotFile(slot, ".shape"))
+		local shapeBuffer, es = Savedir.read(root, self:slotFile(slot, ".shape"))
 		if not shapeBuffer then error("cannot read shapes: " .. tostring(es), 0) end
-		local layerBuffer, el = love.filesystem.read(self:slotFile(slot, ".layer"))
+		local layerBuffer, el = Savedir.read(root, self:slotFile(slot, ".layer"))
 		if not layerBuffer then error("cannot read layers: " .. tostring(el), 0) end
 		T.Material.reset(true)
 		T.Material.deserialize(materialBuffer)
@@ -1477,7 +1561,7 @@ function App:loadSlot(slot)
 		W.deserialize(w, worldBuffer, flags)
 	end)
 	if not ok then self:addLog("Load slot " .. slot .. " failed: " .. tostring(err), UI.theme.red); return false end
-	local namesBuffer = love.filesystem.read(self:slotFile(slot, ".names"))
+	local namesBuffer = Savedir.read(root, self:slotFile(slot, ".names"))
 	if namesBuffer then
 		local decoded = Json.decode(namesBuffer)
 		if type(decoded) == "table" then
@@ -1512,7 +1596,7 @@ end
 
 function App:openSaveDirectory(opts)
 	opts = opts or {}
-	local directory = love.filesystem.getSaveDirectory()
+	local directory = Savedir.getRoot() or love.filesystem.getSaveDirectory()
 	local osName = love.system and love.system.getOS and love.system.getOS() or "Windows"
 	local command
 	if osName == "Windows" then
@@ -1531,6 +1615,143 @@ function App:openSaveDirectory(opts)
 	end
 	self:addLog(I18n.t("Opened save directory: %s", directory), UI.theme.muted)
 	return true, command, directory
+end
+
+function App:setSaveDirectory(path)
+	local ok, result = Savedir.setRoot(path)
+	if not ok then
+		self:addLog(I18n.t("Save directory change failed: %s", tostring(result)), UI.theme.red)
+		return false
+	end
+	self.pendingDeleteSlot = nil
+	self.pendingDeleteAll = false
+	self:addLog(I18n.t("Save directory: %s", tostring(result)), UI.theme.muted)
+	return true, result
+end
+
+function App:resetSaveDirectory()
+	local ok, result = Savedir.resetRoot()
+	if not ok then
+		self:addLog(I18n.t("Save directory change failed: %s", tostring(result)), UI.theme.red)
+		return false
+	end
+	self.pendingDeleteSlot = nil
+	self.pendingDeleteAll = false
+	self:addLog(I18n.t("Save directory: %s", tostring(result)), UI.theme.muted)
+	return true, result
+end
+
+function App:browseSaveDirectory(opts)
+	opts = opts or {}
+	local osName = love.system and love.system.getOS and love.system.getOS() or "Windows"
+	local command
+	if osName == "Windows" then
+		command = "powershell.exe -NoProfile -STA -Command \"Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.FolderBrowserDialog; $f.Description = 'Select save folder'; if ($f.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; Write-Output $f.SelectedPath }\""
+	elseif osName == "OS X" then
+		command = "osascript -e 'POSIX path of (choose folder)'"
+	else
+		command = "zenity --file-selection --directory 2>/dev/null || kdialog --getexistingdirectory 2>/dev/null"
+	end
+	if opts.dryRun then return true, command end
+	local path
+	local picker = opts.picker or self.saveDirPicker
+	if picker then
+		local ok, result = pcall(picker, command)
+		if not ok then
+			self:addLog(I18n.t("Folder picker failed: %s", tostring(result)), UI.theme.red)
+			return false
+		end
+		path = result
+	else
+		local ok, handle = pcall(io.popen, command, "r")
+		if not ok or not handle then
+			self:addLog(I18n.t("Folder picker is not available"), UI.theme.red)
+			return false
+		end
+		local output = handle:read("*a") or ""
+		handle:close()
+		path = trim(output)
+	end
+	if type(path) ~= "string" or trim(path) == "" then
+		self:addLog(I18n.t("Folder selection cancelled"), UI.theme.yellow)
+		return false
+	end
+	return self:setSaveDirectory(trim(path))
+end
+
+local SLOT_EXTENSIONS = { ".world", ".material", ".shape", ".layer", ".meta", ".names" }
+
+function App:deleteSlot(slot)
+	local root = Savedir.getRoot()
+	if not root then return false end
+	local removed = 0
+	for i = 1, #SLOT_EXTENSIONS do
+		local name = self:slotFile(slot, SLOT_EXTENSIONS[i])
+		if Savedir.exists(root, name) then
+			local ok, err = Savedir.remove(root, name)
+			if not ok then
+				self:addLog(I18n.t("Delete failed: %s", tostring(err)), UI.theme.red)
+				return false
+			end
+			removed = removed + 1
+		end
+	end
+	self.pendingDeleteSlot = nil
+	self.pendingDeleteAll = false
+	if removed == 0 then
+		self:addLog(I18n.t("Slot %d is already empty", slot), UI.theme.muted)
+	else
+		self:addLog(I18n.t("Deleted slot %d", slot), UI.theme.muted)
+	end
+	return true
+end
+
+function App:deleteAllSlots()
+	local root = Savedir.getRoot()
+	if not root then return false end
+	local removed = 0
+	local slots = {}
+	local entries = Savedir.listDir(root)
+	for _, filename in ipairs(entries) do
+		local slot, ext = filename:match("^playground_slot_(%d+)%.([%w]+)$")
+		if slot and (ext == "world" or ext == "material" or ext == "shape" or ext == "layer" or ext == "meta" or ext == "names") then
+			local ok, err = Savedir.remove(root, filename)
+			if not ok then
+				self:addLog(I18n.t("Delete failed: %s", tostring(err)), UI.theme.red)
+				return false
+			end
+			removed = removed + 1
+			slots[slot] = true
+		end
+	end
+	self.pendingDeleteSlot = nil
+	self.pendingDeleteAll = false
+	local slotCount = 0
+	for _ in pairs(slots) do slotCount = slotCount + 1 end
+	self:addLog(I18n.t("Deleted %d slot(s)", slotCount), UI.theme.muted)
+	return true, slotCount, removed
+end
+
+function App:requestDeleteSlot(slot)
+	if self.pendingDeleteSlot == slot then
+		self.pendingDeleteSlot = nil
+		return self:deleteSlot(slot)
+	end
+	self.pendingDeleteSlot = slot
+	self.pendingDeleteAll = false
+	self:addLog(I18n.t("Click Delete again to remove slot %d", slot), UI.theme.yellow)
+	return false
+end
+
+function App:requestDeleteAllSlots()
+	if self.pendingDeleteAll then
+		self.pendingDeleteAll = false
+		return self:deleteAllSlots()
+	end
+	self.pendingDeleteAll = true
+	self.pendingDeleteSlot = nil
+	self:addLog(I18n.t("Click Delete all again to remove every save slot"), UI.theme.yellow)
+	return false
 end
 
 function App:mousepressed(x, y, button)
