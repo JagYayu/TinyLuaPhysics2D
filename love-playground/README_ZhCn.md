@@ -11,7 +11,7 @@ TinyLuaPhysics2D：查看与编辑实体、拖动刚体、调节求解器与固�
 独立的性能监测浮层、选中碰撞体/触发器/关节时的只读所属刚体摘要、显示鼠标世界
 坐标和仅统计 Dynamic 的 Awake HUD，以及感知休眠的 stay 事件与 sleep_watch 示例脚本。
 
-> **推荐使用方式：** 下载 [`../dist/TinyLuaPhysics2D-Playground-win64-v0.12.0.zip`](../dist/TinyLuaPhysics2D-Playground-win64-v0.12.0.zip)，
+> **推荐使用方式：** 下载 [`../dist/TinyLuaPhysics2D-Playground-win64-v0.12.1.zip`](../dist/TinyLuaPhysics2D-Playground-win64-v0.12.1.zip)，
 > 解压后运行 `TinyLuaPhysics2D-Playground.exe` 即可；它已内置 LOVE 11.5 运行时与两份引擎构建，
 > 无需安装 LOVE。在本地运行 `python .tools/dev/tools/package_playground.py` 会生成解压好的
 > `../dist/TinyLuaPhysics2D-Playground-win64/` 文件夹（已被 git 忽略）。下方的源码启动方式
@@ -21,6 +21,15 @@ TinyLuaPhysics2D：查看与编辑实体、拖动刚体、调节求解器与固�
 读取仓库里的 `../dist/TinyLuaPhysics2D.lua`（standard 构建）或
 `../dist/TinyLuaPhysics2DMinified.lua`（minified 构建）。重新执行
 `python .tools/dev/tools/build.py` 后，重启游乐场或点击工具栏里的构建切换按钮即可加载最新版本。
+
+## v0.12.1 更新要点
+
+- **检查器联动**：选中碰撞体、触发器或关节后，下方新增可编辑的**所属刚体**区域（名称、用户数据、变换、动力学、唤醒/休眠、标志），其后是只读 **BODY INFO** 摘要；分割线区分工具强度、当前对象与所属刚体。
+- **单击定位分离**：单击保持检查器滚动位置；双击视口对象或列表行定位并居中相机。左侧、右侧、层矩阵与脚本编辑器滚动条可拖动。
+- **对象用户数据**：刚体、碰撞体、触发器、关节都支持 Name 与 Userdata 源码（以 `return` 开头并返回表）；源码在安全沙箱中运行，脚本通过 `world.get<Kind>UserData` 读取深拷贝。
+- **自定义预设**：预设区域新增名称/描述输入框以及保存、删除预设按钮；自定义预设保存在活动存档目录的 `presets/<id>.json`，可重新加载，并在替换当前场景前完成全部校验。
+- **性能监测浮层**：带遮罩的页内浮动面板，六张图分别显示脚本回调、引擎物理、帧总耗时、Lua 内存（MB）、每帧内存增量（MB/帧）与 GC 回收（MB/s），并显示 FPS、峰值内存、GC 次数与运行时间汇总；保留暂停、清空与 Esc 关闭。
+- **Performance 预设与引擎**：Performance 预设默认启用休眠；CCD 支持 Point、Line 与 Grid 形状；SpatialHashMap 与脏碰撞体队列在稳态下不再产生额外垃圾。
 
 ## v0.12.0 更新要点
 
@@ -86,7 +95,7 @@ TinyLuaPhysics2D：查看与编辑实体、拖动刚体、调节求解器与固�
   以及二次确认删除单个或全部存档；`--save-dir=<路径>` 可单次启动覆盖。
 - **独立发布包**：运行 `python .tools/dev/tools/package_playground.py` 生成
   `dist/TinyLuaPhysics2D-Playground-win64/`（融合 LOVE 11.5 的 `TinyLuaPhysics2D-Playground.exe`、
-  DLL、README 与许可证）以及 `dist/TinyLuaPhysics2D-Playground-win64-v0.12.0.zip`。
+  DLL、README 与许可证）以及 `dist/TinyLuaPhysics2D-Playground-win64-v0.12.1.zip`。
   `.love` 归档内置 `engine/standard.lua` 与 `engine/minified.lua` 回退副本；源码目录不额外放置引擎副本。
 
 ## 环境要求
@@ -207,7 +216,7 @@ danger 等变体，并提供焦点环与非颜色状态提示（开关滑块位�
 
 ## 自动检查
 
-两种构建均通过 45 项 smoke 检查与 **2195 项 selftest 检查**（包含 JSON 与主题往返/导出、
+两种构建均通过 45 项 smoke 检查与 **2314 项 selftest 检查**（包含 JSON 与主题往返/导出、
 主题字体与实时字体/字号/界面缩放应用、字体发现与回退、可配置存档目录及其重定向/命令行
 覆盖/损坏配置回退、槽位与批量删除、Bounce 反弹、全部图标绘制检查、拉丁与中日韩字形
 覆盖、主题实时切换、语言切换与 UTF-8 文本适配、打开存档目录、对象重命名/搜索、名称存档、

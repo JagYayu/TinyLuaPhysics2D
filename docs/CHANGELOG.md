@@ -6,6 +6,27 @@ All notable versions of TinyLuaPhysics2D. The library is a single pure-Lua file 
 
 Maintenance: TinyLuaPhysics was originally created and maintained by JagYayu (v0.3). Since v0.4.0, TinyLuaPhysics2D has been directed and maintained by JagYayu, with AI assisting in implementation, testing, documentation, and benchmarking.
 
+## 0.12.1
+
+### Added
+
+- **Engine CCD for every shape.** Point, Line and Grid colliders and triggers now participate in conservative-advancement TOI sweeps, including Point/Line vs Circle/Polygon, Grid vs Grid and dynamic Grid vs polygon. Zero-area Point/Line pairs remain non-colliding and never produce a TOI.
+- **Playground Inspector linkage.** Selecting a Collider, Trigger or Joint appends an editable belonging-body editor (Name, Userdata, transform, dynamics, wake/sleep, flags) and a read-only BODY INFO summary (combined material details, mass, angular mass, linear/angular drag, collider/trigger/joint IDs, force, torque, sleep time). Divider rules separate Tool Strength, the selected object and the linked body.
+- **Object names and userdata.** Every Body, Collider, Trigger and Joint supports a Name and a Userdata source that must start with `return` and return a table. Sources are validated in a safe sandbox (no os/io/love/TLP2D) and exposed to scripts as deep copies via `world.get<Kind>Name` / `world.get<Kind>UserData`. Userdata is saved with slots (`.userdata`).
+- **Custom presets.** Save the current scene as a named preset from the left panel; `presetstore.lua` stores validated snapshots under `presets/<id>.json` in the active save directory. Presets reload at startup, can be overwritten by name or deleted, and are validated in a fresh engine module before replacing the live world. Built-in presets cannot be overwritten or deleted.
+- **Performance Monitor expansion.** The monitor is now a dimmed in-page overlay with six charts (script callbacks, engine physics, frame total, Lua memory MB, allocation delta MB/frame, GC-reclaimed MB/s) and a summary strip (FPS, engine average/share, peak memory, GC reclaimed, GC events, uptime).
+
+### Changed
+
+- **Performance preset sleeping.** The Performance preset now enables sleeping by default; quiet event logging is retained.
+- **Inspector navigation and scrolling.** A single click preserves the Inspector scroll position; double-clicking an object or list row locates it by centering the camera. Left, right, layer-matrix and script-editor scrollbars are draggable.
+- **Engine garbage reduction.** SpatialHashMap cell lookups use allocation-free nested integer maps (no string keys in hot paths) and the dirty-collider queue reuses two tables; steady-state LuaJIT garbage on the 10,000-static / 240-dynamic workload drops from roughly 8.2 KB/step to about 2.5 KB/step (most steps near zero).
+
+### Tests
+
+- New `test_v121.lua` (8 tests) covers CCD for Point/Line/Grid against polygon, circle and grid walls plus zero-area pair and empty-cell controls.
+- LOVE smoke 45 and selftest **2314** pass on standard, minified, packaged and fused builds. Engine suite: **5544 tests** across 18 runtime/build configurations and 33 files.
+
 ## 0.12.0
 
 ### Added

@@ -1,4 +1,4 @@
--- TinyLuaPhysics2D v0.12.0
+-- TinyLuaPhysics2D v0.12.1
 -- A tiny 2D physics engine written in pure Lua, licensed under WTFPL.
 -- Original v0.3 by JagYayu; hardening and completion of unfinished modules.
 --
@@ -19,7 +19,7 @@ local physicsInternal = {}
 
 --- Semantic version of the library.
 ---@type string
-TLP2D.version = "0.12.0"
+TLP2D.version = "0.12.1"
 
 --#region Public type definitions
 
@@ -1642,7 +1642,8 @@ function TLP2D.SpatialHashMap.new(gridSize, maximumCells)
 		_maximumCells = maximumCells,
 		_elementLatestID = 0,
 		_elements = {},
-		_gridMap = {},
+		_cellRows = {},
+		_freeGrids = {},
 	}
 	return setmetatable(spatialHashMap, spatialHashMapMetatable)
 end
@@ -1652,14 +1653,24 @@ end
 function TLP2D.SpatialHashMap:clearElements()
 	-- IDs stay monotonic so old IDs/iterators never alias newly inserted elements.
 	self._elements = {}
-	self._gridMap = {}
+	self._cellRows = {}
+	self._freeGrids = {}
 end
 
 --- Remove empty grid buckets left in the internal cell map.
 function TLP2D.SpatialHashMap:clearCaches()
-	for hashKey, grid in pairs(self._gridMap) do
-		if not grid.list[1] then
-			self._gridMap[hashKey] = nil
+	local cellRows = self._cellRows
+	local freeGrids = self._freeGrids
+	for gx, row in pairs(cellRows) do
+		for gy, grid in pairs(row) do
+			if not grid.list[1] then
+				row[gy] = nil
+				grid.gx, grid.gy = nil, nil
+				freeGrids[#freeGrids + 1] = grid
+			end
+		end
+		if next(row) == nil then
+			cellRows[gx] = nil
 		end
 	end
 end
@@ -1768,39 +1779,48 @@ end
 local function spatialHashMapEmplaceElement(self, elementID, element, minX, minY, maxX, maxY)
 	minX, minY, maxX, maxY = spatialHashMapValidateBounds(minX, minY, maxX, maxY, 2)
 	local minGridX, minGridY, maxGridX, maxGridY = spatialHashMapGetCellRange(self, minX, minY, maxX, maxY)
-	local hashKeyList = element.hashKeyList
-	local hashKeySet = element.hashKeySet
-	local gridMap = self._gridMap
+	local cellGrids = element.cellGrids
+	local cellRows = self._cellRows
+	local freeGrids = self._freeGrids
 
 	element.minX, element.minY, element.maxX, element.maxY = minX, minY, maxX, maxY
 
+	local count = 0
 	for gy = minGridY, maxGridY do
 		for gx = minGridX, maxGridX do
-			local hashKey = self:hashGrid(gx, gy)
-			if not hashKeySet[hashKey] then
-				local index = #hashKeyList + 1
-				hashKeyList[index] = hashKey
-				hashKeySet[hashKey] = index
-				local grid = gridMap[hashKey]
-				if not grid then
-					grid = { list = {}, set = {} }
-					gridMap[hashKey] = grid
-				end
-				local listIndex = #grid.list + 1
-				grid.list[listIndex] = element
-				grid.set[elementID] = listIndex
+			local row = cellRows[gx]
+			if not row then
+				row = {}
+				cellRows[gx] = row
 			end
+			local grid = row[gy]
+			if not grid then
+				grid = freeGrids[#freeGrids]
+				if grid then
+					freeGrids[#freeGrids] = nil
+					grid.gx, grid.gy = gx, gy
+				else
+					grid = { gx = gx, gy = gy, list = {}, set = {} }
+				end
+				row[gy] = grid
+			end
+			count = count + 1
+			cellGrids[count] = grid
+			local list = grid.list
+			local listIndex = #list + 1
+			list[listIndex] = element
+			grid.set[elementID] = listIndex
 		end
 	end
 end
 
 local function spatialHashMapEraseElement(self, elementID, element)
-	local gridMap = self._gridMap
-	local hashKeyList = element.hashKeyList
+	local cellGrids = element.cellGrids
+	local cellRows = self._cellRows
+	local freeGrids = self._freeGrids
 
-	for i = #hashKeyList, 1, -1 do
-		local hashKey = hashKeyList[i]
-		local grid = gridMap[hashKey]
+	for i = #cellGrids, 1, -1 do
+		local grid = cellGrids[i]
 		if grid then
 			local removeIndex = grid.set[elementID]
 			if removeIndex then
@@ -1815,13 +1835,17 @@ local function spatialHashMapEraseElement(self, elementID, element)
 				grid.set[elementID] = nil
 			end
 			if not grid.list[1] then
-				gridMap[hashKey] = nil
+				local row = cellRows[grid.gx]
+				if row then
+					row[grid.gy] = nil
+				end
+				grid.gx, grid.gy = nil, nil
+				freeGrids[#freeGrids + 1] = grid
 			end
 		end
-		hashKeyList[i] = nil
+		cellGrids[i] = nil
 	end
 
-	element.hashKeySet = {}
 	element.minX, element.minY, element.maxX, element.maxY = nil, nil, nil, nil
 end
 
@@ -1834,8 +1858,7 @@ function TLP2D.SpatialHashMap:addElement(customData)
 	self._elements[elementID] = {
 		elementID = elementID,
 		customData = customData,
-		hashKeyList = {},
-		hashKeySet = {},
+		cellGrids = {},
 		minX = nil,
 		minY = nil,
 		maxX = nil,
@@ -1914,8 +1937,10 @@ end
 ---@return TLP2D.SpatialHashMapElement[]
 ---@return integer
 function TLP2D.SpatialHashMap:iterateGrid(gridX, gridY)
-	local hashKey = self:hashGrid(gridX, gridY)
-	local grid = self._gridMap[hashKey]
+	assertFiniteNumber(gridX, 1, "gridX", 1)
+	assertFiniteNumber(gridY, 2, "gridY", 1)
+	local row = self._cellRows[math_floor(gridX)]
+	local grid = row and row[math_floor(gridY)]
 	if grid then
 		return ipairs(grid.list)
 	else
@@ -1931,8 +1956,8 @@ end
 ---@return integer
 function TLP2D.SpatialHashMap:iteratePosition(posX, posY)
 	local gridX, gridY = self:reducePosition(posX, posY)
-	local hashKey = self:hashGrid(gridX, gridY)
-	local grid = self._gridMap[hashKey]
+	local row = self._cellRows[gridX]
+	local grid = row and row[gridY]
 	if grid then
 		return ipairs(grid.list)
 	else
@@ -1949,13 +1974,14 @@ end
 function TLP2D.SpatialHashMap:queryAABB(minX, minY, maxX, maxY)
 	minX, minY, maxX, maxY = spatialHashMapValidateBounds(minX, minY, maxX, maxY, 1)
 	local minGridX, minGridY, maxGridX, maxGridY = spatialHashMapGetCellRange(self, minX, minY, maxX, maxY)
-	local gridMap = self._gridMap
+	local cellRows = self._cellRows
 	local seen = {}
 	local results = {}
 	local resultCount = 0
 	for gy = minGridY, maxGridY do
 		for gx = minGridX, maxGridX do
-			local grid = gridMap[self:hashGrid(gx, gy)]
+			local row = cellRows[gx]
+			local grid = row and row[gy]
 			if grid then
 				local list = grid.list
 				for i = 1, #list do
@@ -1980,14 +2006,15 @@ end
 function physicsInternal.spatialHashMapQueryInto(self, minX, minY, maxX, maxY, scratch, results)
 	minX, minY, maxX, maxY = spatialHashMapValidateBounds(minX, minY, maxX, maxY, 1)
 	local minGridX, minGridY, maxGridX, maxGridY = spatialHashMapGetCellRange(self, minX, minY, maxX, maxY)
-	local gridMap = self._gridMap
+	local cellRows = self._cellRows
 	local stamp = scratch.stamp + 1
 	scratch.stamp = stamp
 	local seen = scratch.seen
 	local count = 0
 	for gy = minGridY, maxGridY do
 		for gx = minGridX, maxGridX do
-			local grid = gridMap[self:hashGrid(gx, gy)]
+			local row = cellRows[gx]
+			local grid = row and row[gy]
 			if grid then
 				local list = grid.list
 				for i = 1, #list do
@@ -2033,10 +2060,13 @@ function TLP2D.SpatialHashMap:setGridSize(gridSize)
 	end
 	self._gridSize = gridSize
 	self._invGridSize = 1 / gridSize
-	self._gridMap = {}
+	self._cellRows = {}
+	self._freeGrids = {}
 	for _, element in pairs(self._elements) do
-		element.hashKeyList = {}
-		element.hashKeySet = {}
+		local cellGrids = element.cellGrids
+		for i = #cellGrids, 1, -1 do
+			cellGrids[i] = nil
+		end
 	end
 	for i = 1, #placed do
 		local elementID = placed[i]
@@ -9693,9 +9723,15 @@ function worldInternal.syncDirtyColliders(worldData)
 	if not list or #list == 0 then
 		return
 	end
-	worldData.dirtyColliderIDs = {}
+	local spare = worldData.dirtyColliderIDsSpare
+	if not spare then
+		spare = {}
+	end
+	worldData.dirtyColliderIDs = spare
+	worldData.dirtyColliderIDsSpare = list
 	local colliderCaches = worldData.colliderCaches
-	for i = 1, #list do
+	local count = #list
+	for i = 1, count do
 		local colliderID = list[i]
 		local colliderCache = colliderCaches[colliderID]
 		if colliderCache then
@@ -9704,6 +9740,9 @@ function worldInternal.syncDirtyColliders(worldData)
 				worldInternal.syncColliderBroadphase(worldData, colliderID)
 			end
 		end
+	end
+	for i = 1, count do
+		list[i] = nil
 	end
 end
 
@@ -10131,6 +10170,7 @@ function TLP2D.World.create(options)
 		staticShapedIndex = {},
 		staticShapedColliderCount = 0,
 		dirtyColliderIDs = {},
+		dirtyColliderIDsSpare = {},
 		activeColliderIDs = {},
 		boundaryBodyIDs = {},
 		materialValidationDirty = true,
@@ -10215,6 +10255,7 @@ function TLP2D.World.clearBodies(worldID)
 	worldData.staticShapedIndex = {}
 	worldData.staticShapedColliderCount = 0
 	worldData.dirtyColliderIDs = {}
+	worldData.dirtyColliderIDsSpare = {}
 	worldData.activeColliderIDs = {}
 	worldData.boundaryBodyIDs = {}
 	worldData.materialValidationDirty = true
@@ -13086,8 +13127,10 @@ do
 	local RECT_X = { -1, 1, 1, -1 }
 	local RECT_Y = { -1, -1, 1, 1 }
 
-	local geomA = { circle = false, cx = 0, cy = 0, radius = 0, count = 0, x = {}, y = {} }
-	local geomB = { circle = false, cx = 0, cy = 0, radius = 0, count = 0, x = {}, y = {} }
+	local geomA = { circle = false, kind = 0, cx = 0, cy = 0, radius = 0, count = 0, x = {}, y = {} }
+	local geomB = { circle = false, kind = 0, cx = 0, cy = 0, radius = 0, count = 0, x = {}, y = {} }
+	local cellGeomA = { kind = 2, count = 4, x = { 0, 0, 0, 0 }, y = { 0, 0, 0, 0 } }
+	local cellGeomB = { kind = 2, count = 4, x = { 0, 0, 0, 0 }, y = { 0, 0, 0, 0 } }
 	local motionA = { x0 = 0, y0 = 0, rot0 = 0, dx = 0, dy = 0, dr = 0 }
 	local motionB = { x0 = 0, y0 = 0, rot0 = 0, dx = 0, dy = 0, dr = 0 }
 	local phaseTimes = { 0, 0, 0, 0 }
@@ -13123,6 +13166,9 @@ do
 				end
 			end
 			return offset + maxRadius
+		elseif shape == TLP2D.Shape.Type.Grid then
+			local hw, hh = shapeData.width * 0.5, shapeData.height * 0.5
+			return offset + math_sqrt(hw * hw + hh * hh)
 		end
 		return offset
 	end
@@ -13176,6 +13222,29 @@ do
 		bodyRMax[bodyID] = rmax
 	end
 
+	local K_CIRCLE, K_POLYGON, K_POINT, K_LINE, K_GRID = 1, 2, 3, 4, 5
+	local CELL_X = { -1, 1, 1, -1 }
+	local CELL_Y = { -1, -1, 1, 1 }
+
+	local function fillGridCellPolygon(geom, row, col, poly)
+		local halfW, halfH = geom.gridHalfW, geom.gridHalfH
+		local cellW, cellH = geom.gridCellW, geom.gridCellH
+		local cx = -halfW + (col + 0.5) * cellW
+		local cy = halfH - (row + 0.5) * cellH
+		local cosT, sinT = geom.gridCos, geom.gridSin
+		local hx, hy = cellW * 0.5, cellH * 0.5
+		local ox, oy = geom.gridOriginX, geom.gridOriginY
+		local px, py = poly.x, poly.y
+		for i = 1, 4 do
+			local lx = cx + CELL_X[i] * hx
+			local ly = cy + CELL_Y[i] * hy
+			px[i] = ox + lx * cosT - ly * sinT
+			py[i] = oy + lx * sinT + ly * cosT
+		end
+		poly.kind = K_POLYGON
+		poly.count = 4
+	end
+
 	local function fillGeometry(geom, colliderData, bodyX, bodyY, bodyRot)
 		local shape = colliderData[COLLIDER_DATA_SHAPE]
 		local shapeData = colliderData[COLLIDER_DATA_SHAPE_DATA]
@@ -13185,18 +13254,43 @@ do
 		local originX = bodyX + lx * cosB - ly * sinB
 		local originY = bodyY + lx * sinB + ly * cosB
 		if shape == TLP2D_Shape_Type_Circle then
-			geom.circle = true
+			geom.kind = K_CIRCLE
 			geom.cx, geom.cy = originX, originY
 			geom.radius = shapeData
 			geom.count = 0
 			return
 		end
-		geom.circle = false
 		local localRot = colliderData[COLLIDER_DATA_LOCAL_ROTATION]
 		local totalRot = bodyRot + localRot
 		local cosT, sinT = math_cos(totalRot), math_sin(totalRot)
+		if shape == TLP2D.Shape.Type.Point then
+			geom.kind = K_POINT
+			geom.cx, geom.cy = originX, originY
+			geom.count = 0
+			return
+		elseif shape == TLP2D.Shape.Type.Line then
+			geom.kind = K_LINE
+			local vx1, vy1, vx2, vy2 = shapeData[1], shapeData[2], shapeData[3], shapeData[4]
+			geom.x[1] = originX + vx1 * cosT - vy1 * sinT
+			geom.y[1] = originY + vx1 * sinT + vy1 * cosT
+			geom.x[2] = originX + vx2 * cosT - vy2 * sinT
+			geom.y[2] = originY + vx2 * sinT + vy2 * cosT
+			geom.count = 2
+			return
+		elseif shape == TLP2D.Shape.Type.Grid then
+			geom.kind = K_GRID
+			geom.gridOriginX, geom.gridOriginY = originX, originY
+			geom.gridCos, geom.gridSin = cosT, sinT
+			geom.gridHalfW, geom.gridHalfH = shapeData.width * 0.5, shapeData.height * 0.5
+			geom.gridRows, geom.gridCols = shapeData.rows, shapeData.cols
+			geom.gridCellW, geom.gridCellH = shapeData.width / shapeData.cols, shapeData.height / shapeData.rows
+			geom.gridCells = shapeData.cells
+			geom.count = 0
+			return
+		end
+		geom.kind = K_POLYGON
 		local gx, gy = geom.x, geom.y
-		local count, source
+		local count
 		if shape == TLP2D_Shape_Type_Rectangle then
 			count = 4
 			local hw, hh = shapeData[1] * 0.5, shapeData[2] * 0.5
@@ -13206,7 +13300,7 @@ do
 				gy[i] = originY + vx * sinT + vy * cosT
 			end
 		else
-			source = shapeData
+			local source = shapeData
 			count = #source
 			for i = 1, count do
 				local v = source[i]
@@ -13267,85 +13361,243 @@ do
 		return d - radius, (bestX - px) / d, (bestY - py) / d
 	end
 
-	local function polygonPolygonDistance(polyA, polyB)
-		local bestSep = -math_huge
-		local bestNx, bestNy = 0, 1
-		local ax, ay = polyA.x, polyA.y
-		local bx, by = polyB.x, polyB.y
-		local countA, countB = polyA.count, polyB.count
-		for i = 1, countA do
-			local j = i == countA and 1 or i + 1
-			local ex, ey = ax[j] - ax[i], ay[j] - ay[i]
-			local len = math_sqrt(ex * ex + ey * ey)
-			if len > 0 then
-				local nx, ny = ey / len, -ex / len
-				local maxA = -math_huge
-				for v = 1, countA do
-					local d = ax[v] * nx + ay[v] * ny
-					if d > maxA then
-						maxA = d
+	local function supportValue(g, dx, dy)
+		local kind = g.kind
+		if kind == K_CIRCLE then
+			return g.cx * dx + g.cy * dy + g.radius
+		elseif kind == K_POINT then
+			return g.cx * dx + g.cy * dy
+		elseif kind == K_LINE then
+			local a = g.x[1] * dx + g.y[1] * dy
+			local b = g.x[2] * dx + g.y[2] * dy
+			return a > b and a or b
+		elseif kind == K_GRID then
+			local cosT, sinT = g.gridCos, g.gridSin
+			local dlx, dly = dx * cosT + dy * sinT, -dx * sinT + dy * cosT
+			local halfW, halfH = g.gridHalfW, g.gridHalfH
+			local cellW, cellH = g.gridCellW, g.gridCellH
+			local best = -math_huge
+			local cells = g.gridCells
+			local cols = g.gridCols
+			local offset = g.gridOriginX * dx + g.gridOriginY * dy
+			local extra = math_abs(dlx) * cellW * 0.5 + math_abs(dly) * cellH * 0.5
+			for row = 0, g.gridRows - 1 do
+				local cy = halfH - (row + 0.5) * cellH
+				local base = row * cols
+				for col = 0, cols - 1 do
+					if cells[base + col + 1] then
+						local cx = -halfW + (col + 0.5) * cellW
+						local value = cx * dlx + cy * dly + extra
+						if value > best then
+							best = value
+						end
 					end
 				end
-				local minB = math_huge
-				for v = 1, countB do
-					local d = bx[v] * nx + by[v] * ny
-					if d < minB then
-						minB = d
-					end
-				end
-				local sep = minB - maxA
-				if sep > bestSep then
-					bestSep = sep
-					bestNx, bestNy = nx, ny
-				end
+			end
+			if best == -math_huge then
+				return -math_huge
+			end
+			return offset + best
+		end
+		local gx, gy = g.x, g.y
+		local best = -math_huge
+		for i = 1, g.count do
+			local d = gx[i] * dx + gy[i] * dy
+			if d > best then
+				best = d
 			end
 		end
-		for i = 1, countB do
-			local j = i == countB and 1 or i + 1
-			local ex, ey = bx[j] - bx[i], by[j] - by[i]
-			local len = math_sqrt(ex * ex + ey * ey)
-			if len > 0 then
-				local nx, ny = ey / len, -ex / len
-				local minA = math_huge
-				for v = 1, countA do
-					local d = ax[v] * nx + ay[v] * ny
-					if d < minA then
-						minA = d
-					end
-				end
-				local maxB = -math_huge
-				for v = 1, countB do
-					local d = bx[v] * nx + by[v] * ny
-					if d > maxB then
-						maxB = d
-					end
-				end
-				local sep = minA - maxB
-				if sep > bestSep then
-					bestSep = sep
-					bestNx, bestNy = -nx, -ny
-				end
-			end
+		return best
+	end
+
+	local function axisSeparation(gA, gB, nx, ny)
+		return -supportValue(gB, -nx, -ny) - supportValue(gA, nx, ny)
+	end
+
+	local function convexConsiderAxis(gA, gB, ax, ay, bestSep, bestNx, bestNy)
+		local len = math_sqrt(ax * ax + ay * ay)
+		if len <= 1e-15 then
+			return bestSep, bestNx, bestNy
+		end
+		local nx, ny = ax / len, ay / len
+		local sep = axisSeparation(gA, gB, nx, ny)
+		if sep > bestSep then
+			bestSep, bestNx, bestNy = sep, nx, ny
+		end
+		local sep2 = axisSeparation(gA, gB, -nx, -ny)
+		if sep2 > bestSep then
+			bestSep, bestNx, bestNy = sep2, -nx, -ny
 		end
 		return bestSep, bestNx, bestNy
 	end
 
-	local function geometryDistance(gA, gB)
-		if gA.circle and gB.circle then
+	local function convexDistance(gA, gB)
+		local kindA, kindB = gA.kind, gB.kind
+		if (kindA == K_POINT or kindA == K_LINE) and (kindB == K_POINT or kindB == K_LINE) then
+			return math_huge, 0, 1
+		end
+		local bestSep = -math_huge
+		local bestNx, bestNy = 0, 1
+		if kindA == K_POLYGON then
+			local ax, ay = gA.x, gA.y
+			local n = gA.count
+			for i = 1, n do
+				local j = i == n and 1 or i + 1
+				bestSep, bestNx, bestNy =
+					convexConsiderAxis(gA, gB, ay[j] - ay[i], -(ax[j] - ax[i]), bestSep, bestNx, bestNy)
+			end
+		elseif kindA == K_LINE then
+			bestSep, bestNx, bestNy =
+				convexConsiderAxis(gA, gB, gA.y[1] - gA.y[2], gA.x[2] - gA.x[1], bestSep, bestNx, bestNy)
+		end
+		if kindB == K_POLYGON then
+			local bx, by = gB.x, gB.y
+			local n = gB.count
+			for i = 1, n do
+				local j = i == n and 1 or i + 1
+				bestSep, bestNx, bestNy =
+					convexConsiderAxis(gA, gB, by[j] - by[i], -(bx[j] - bx[i]), bestSep, bestNx, bestNy)
+			end
+		elseif kindB == K_LINE then
+			bestSep, bestNx, bestNy =
+				convexConsiderAxis(gA, gB, gB.y[1] - gB.y[2], gB.x[2] - gB.x[1], bestSep, bestNx, bestNy)
+		end
+		return bestSep, bestNx, bestNy
+	end
+
+	local function circlePointDistance(circle, point)
+		local dx, dy = point.cx - circle.cx, point.cy - circle.cy
+		local d = math_sqrt(dx * dx + dy * dy)
+		if d <= 1e-15 then
+			return -circle.radius, 0, 1
+		end
+		return d - circle.radius, dx / d, dy / d
+	end
+
+	local function circleLineDistance(circle, line)
+		local ax, ay = line.x[1], line.y[1]
+		local bx, by = line.x[2], line.y[2]
+		local ex, ey = bx - ax, by - ay
+		local len2 = ex * ex + ey * ey
+		local t = 0
+		if len2 > 0 then
+			t = ((circle.cx - ax) * ex + (circle.cy - ay) * ey) / len2
+			if t < 0 then
+				t = 0
+			elseif t > 1 then
+				t = 1
+			end
+		end
+		local px, py = ax + ex * t, ay + ey * t
+		local dx, dy = px - circle.cx, py - circle.cy
+		local d = math_sqrt(dx * dx + dy * dy)
+		if d <= 1e-15 then
+			local len = math_sqrt(len2)
+			if len <= 0 then
+				return -circle.radius, 0, 1
+			end
+			return -circle.radius, -ey / len, ex / len
+		end
+		return d - circle.radius, dx / d, dy / d
+	end
+
+	local function distanceNonGrid(gA, gB)
+		local kindA, kindB = gA.kind, gB.kind
+		if kindA == K_CIRCLE and kindB == K_CIRCLE then
 			local dx, dy = gB.cx - gA.cx, gB.cy - gA.cy
 			local d = math_sqrt(dx * dx + dy * dy)
 			if d <= 1e-15 then
 				return -(gA.radius + gB.radius), 0, 1
 			end
-			local nx, ny = dx / d, dy / d
-			return d - gA.radius - gB.radius, nx, ny
-		elseif gA.circle then
-			return circlePolygonDistance(gA, gB)
-		elseif gB.circle then
-			local d, nx, ny = circlePolygonDistance(gB, gA)
+			return d - gA.radius - gB.radius, dx / d, dy / d
+		elseif kindA == K_CIRCLE then
+			if kindB == K_POLYGON then
+				return circlePolygonDistance(gA, gB)
+			elseif kindB == K_POINT then
+				return circlePointDistance(gA, gB)
+			elseif kindB == K_LINE then
+				return circleLineDistance(gA, gB)
+			end
+		elseif kindB == K_CIRCLE then
+			local d, nx, ny
+			if kindA == K_POLYGON then
+				d, nx, ny = circlePolygonDistance(gB, gA)
+			elseif kindA == K_POINT then
+				d, nx, ny = circlePointDistance(gB, gA)
+			elseif kindA == K_LINE then
+				d, nx, ny = circleLineDistance(gB, gA)
+			end
 			return d, -nx, -ny
 		end
-		return polygonPolygonDistance(gA, gB)
+		return convexDistance(gA, gB)
+	end
+
+	local function gridToNonGrid(grid, other)
+		local cell = cellGeomA
+		local best = math_huge
+		local bestNx, bestNy = 0, 1
+		local cells = grid.gridCells
+		local cols = grid.gridCols
+		for row = 0, grid.gridRows - 1 do
+			local base = row * cols
+			for col = 0, cols - 1 do
+				if cells[base + col + 1] then
+					fillGridCellPolygon(grid, row, col, cell)
+					local d, nx, ny
+					if other.kind == K_CIRCLE then
+						local cd, cnx, cny = circlePolygonDistance(other, cell)
+						d, nx, ny = cd, -cnx, -cny
+					else
+						d, nx, ny = convexDistance(cell, other)
+					end
+					if d < best then
+						best, bestNx, bestNy = d, nx, ny
+					end
+				end
+			end
+		end
+		return best, bestNx, bestNy
+	end
+
+	local function gridToGrid(gridA, gridB)
+		local cellA, cellB = cellGeomA, cellGeomB
+		local best = math_huge
+		local bestNx, bestNy = 0, 1
+		local cellsA, colsA = gridA.gridCells, gridA.gridCols
+		local cellsB, colsB = gridB.gridCells, gridB.gridCols
+		for rowA = 0, gridA.gridRows - 1 do
+			local baseA = rowA * colsA
+			for colA = 0, colsA - 1 do
+				if cellsA[baseA + colA + 1] then
+					fillGridCellPolygon(gridA, rowA, colA, cellA)
+					for rowB = 0, gridB.gridRows - 1 do
+						local baseB = rowB * colsB
+						for colB = 0, colsB - 1 do
+							if cellsB[baseB + colB + 1] then
+								fillGridCellPolygon(gridB, rowB, colB, cellB)
+								local d, nx, ny = convexDistance(cellA, cellB)
+								if d < best then
+									best, bestNx, bestNy = d, nx, ny
+								end
+							end
+						end
+					end
+				end
+			end
+		end
+		return best, bestNx, bestNy
+	end
+
+	local function geometryDistance(gA, gB)
+		if gA.kind == K_GRID and gB.kind == K_GRID then
+			return gridToGrid(gA, gB)
+		elseif gA.kind == K_GRID then
+			return gridToNonGrid(gA, gB)
+		elseif gB.kind == K_GRID then
+			local d, nx, ny = gridToNonGrid(gB, gA)
+			return d, -nx, -ny
+		end
+		return distanceNonGrid(gA, gB)
 	end
 
 	local function evaluateDistance(colliderDataA, mA, colliderDataB, mB, s)
@@ -13357,8 +13609,40 @@ do
 	end
 
 	local function supportPoint(geom, dirX, dirY)
-		if geom.circle then
+		local kind = geom.kind
+		if kind == K_CIRCLE then
 			return geom.cx + geom.radius * dirX, geom.cy + geom.radius * dirY
+		elseif kind == K_POINT then
+			return geom.cx, geom.cy
+		elseif kind == K_LINE then
+			local d1 = geom.x[1] * dirX + geom.y[1] * dirY
+			local d2 = geom.x[2] * dirX + geom.y[2] * dirY
+			if d2 > d1 then
+				return geom.x[2], geom.y[2]
+			end
+			return geom.x[1], geom.y[1]
+		elseif kind == K_GRID then
+			local best = -math_huge
+			local bestX, bestY = geom.gridOriginX, geom.gridOriginY
+			local cells = geom.gridCells
+			local cols = geom.gridCols
+			for row = 0, geom.gridRows - 1 do
+				local base = row * cols
+				for col = 0, cols - 1 do
+					if cells[base + col + 1] then
+						fillGridCellPolygon(geom, row, col, cellGeomA)
+						local px, py = cellGeomA.x, cellGeomA.y
+						for i = 1, 4 do
+							local d = px[i] * dirX + py[i] * dirY
+							if d > best then
+								best = d
+								bestX, bestY = px[i], py[i]
+							end
+						end
+					end
+				end
+			end
+			return bestX, bestY
 		end
 		local gx, gy = geom.x, geom.y
 		local best = -math_huge
@@ -13390,14 +13674,9 @@ do
 		local shapeA = colliderDataA[COLLIDER_DATA_SHAPE]
 		local shapeB = colliderDataB[COLLIDER_DATA_SHAPE]
 		local shapeType = TLP2D.Shape.Type
-		if
-			shapeA == shapeType.Point
-			or shapeA == shapeType.Line
-			or shapeA == shapeType.Grid
-			or shapeB == shapeType.Point
-			or shapeB == shapeType.Line
-			or shapeB == shapeType.Grid
-		then
+		local zeroAreaA = shapeA == shapeType.Point or shapeA == shapeType.Line
+		local zeroAreaB = shapeB == shapeType.Point or shapeB == shapeType.Line
+		if zeroAreaA and zeroAreaB then
 			return nil
 		end
 		local rmaxA = colliderRMax(colliderDataA)
@@ -14668,6 +14947,7 @@ function worldInternal.restoreWorld(worldData, envelope, flags)
 	worldData.staticShapedIndex = {}
 	worldData.staticShapedColliderCount = 0
 	worldData.dirtyColliderIDs = {}
+	worldData.dirtyColliderIDsSpare = {}
 	worldData.activeColliderIDs = {}
 	worldData.boundaryBodyIDs = {}
 	worldData.materialValidationDirty = true

@@ -13,6 +13,7 @@ local Layers = require("layers")
 local Scripts = require("scripts")
 local Platform = require("platform")
 local Performance = require("performance")
+local PresetStore = require("presetstore")
 
 local App = {}
 App.__index = App
@@ -27,6 +28,17 @@ end
 
 local function trim(s)
 	return (tostring(s):gsub("^%s+", ""):gsub("%s+$", ""))
+end
+
+local function copyPlainData(value, seen)
+	if type(value) ~= "table" then return value end
+	seen = seen or {}
+	if seen[value] then return nil end
+	seen[value] = true
+	local out = {}
+	for k, v in pairs(value) do out[copyPlainData(k, seen)] = copyPlainData(v, seen) end
+	seen[value] = nil
+	return out
 end
 
 local function parseNumber(text)
@@ -146,6 +158,12 @@ function App.new(options)
 		scroll = 0, dirty = false, focus = "code", status = "", undo = {}, redo = {},
 	}
 	self.saveFlags = { world = true, bodies = true, colliders = true, triggers = true, joints = true }
+	self.presetNameInput = ""
+	self.presetDescInput = ""
+	self.lastSelectClick = nil
+	self.lastSelectClickTime = -1
+	self.scrollDrag = nil
+	self.presetWarnings = {}
 	self.drag = nil
 	self.pan = nil
 
@@ -177,9 +195,11 @@ function App.new(options)
 	self.rightScrollMax = 0
 	self.searchText = ""
 	self.lastPhysicsMs = 0
+	self.customPresets = {}
 	self:setupRegistries()
 	self:installEvents()
 	self:createSession("Stack", nil, true)
+	self:reloadCustomPresets(true)
 	for _, warning in ipairs(Savedir.warnings or {}) do
 		self:addLog(I18n.t("Warning: %s", tostring(warning)), UI.theme.yellow)
 	end
@@ -198,9 +218,10 @@ end
 function App:newSessionState(presetName)
 	self.sessionSerial = self.sessionSerial + 1
 	local id = self.sessionSerial
-	if not self.presets[presetName] then presetName = self.presetOrder[1] end
+	local customRecord = self.customPresets and self.customPresets[presetName]
+	if not customRecord and not self.presets[presetName] then presetName = self.presetOrder[1] end
 	local preset = self.presets[presetName]
-	local cam = preset and preset.camera or { x = 0, y = 4, zoom = 42 }
+	local cam = customRecord and customRecord.camera or (preset and preset.camera) or { x = 0, y = 4, zoom = 42 }
 	return {
 		id = id,
 		name = I18n.t("World %d", id),
@@ -221,6 +242,8 @@ function App:newSessionState(presetName)
 		bodyList = {}, colliderList = {}, triggerList = {}, jointList = {},
 		boundaryInputs = { minX = "", minY = "", maxX = "", maxY = "" },
 		names = { body = {}, collider = {}, trigger = {}, joint = {} },
+		userdata = { body = {}, collider = {}, trigger = {}, joint = {} },
+		userdataSources = { body = {}, collider = {}, trigger = {}, joint = {} },
 		objectLayers = { collider = {}, trigger = {} },
 		scriptMounts = {},
 		scriptRuntimes = {},
@@ -253,6 +276,8 @@ function App:storeActiveSession()
 	s.jointList = self.jointList or {}
 	s.boundaryInputs = self.boundaryInputs
 	s.names = self.names
+	s.userdata = self.userdata or s.userdata or { body = {}, collider = {}, trigger = {}, joint = {} }
+	s.userdataSources = self.userdataSources or s.userdataSources or { body = {}, collider = {}, trigger = {}, joint = {} }
 	s.objectLayers = self.objectLayers
 	s.scriptMounts = self.scriptMounts
 	s.scriptRuntimes = self.scriptRuntimes
@@ -290,6 +315,8 @@ function App:activateSession(index)
 	self.boundaryInputs = s.boundaryInputs
 	self.names = s.names
 	self.names.joint = self.names.joint or {}
+	self.userdata = s.userdata or { body = {}, collider = {}, trigger = {}, joint = {} }
+	self.userdataSources = s.userdataSources or { body = {}, collider = {}, trigger = {}, joint = {} }
 	self.objectLayers = s.objectLayers or { collider = {}, trigger = {} }
 	self.scriptMounts = s.scriptMounts or {}
 	self.scriptRuntimes = s.scriptRuntimes or {}
@@ -358,6 +385,20 @@ function App:duplicateSession()
 		copies[kind] = copies[kind] or {}
 		for id, name in pairs(map) do copies[kind][id] = name end
 	end
+	local userdataCopies = { body = {}, collider = {}, trigger = {}, joint = {} }
+	local userdataSourceCopies = { body = {}, collider = {}, trigger = {}, joint = {} }
+	for kind, map in pairs(srcSession.userdata or {}) do
+		for id, value in pairs(map) do
+			userdataCopies[kind] = userdataCopies[kind] or {}
+			userdataCopies[kind][id] = copyPlainData(value)
+		end
+	end
+	for kind, map in pairs(srcSession.userdataSources or {}) do
+		for id, value in pairs(map) do
+			userdataSourceCopies[kind] = userdataSourceCopies[kind] or {}
+			userdataSourceCopies[kind][id] = value
+		end
+	end
 	local presetName = self.currentPreset
 	local baseName = srcSession.name
 	local newSession = self:createSession(presetName, baseName .. " " .. I18n.t("copy"))
@@ -366,6 +407,8 @@ function App:duplicateSession()
 		self:addLog(I18n.t("Duplicate load failed: %s", tostring(err)), UI.theme.red)
 	else
 		self.names = copies
+		self.userdata = userdataCopies
+		self.userdataSources = userdataSourceCopies
 		self:storeActiveSession()
 		for _, scriptName in ipairs(srcSession.scriptMounts or {}) do self:mountScript(scriptName) end
 		self:refreshLists()
@@ -576,6 +619,9 @@ function App:syncBoundaryInputs()
 end
 
 function App:loadPreset(name)
+	if self.customPresets and name and self.customPresets[name] then
+		return self:applyCustomPreset(name)
+	end
 	local T = self.T
 	local W = T.World
 	if self.ui then self.ui.activeField = nil end
@@ -587,11 +633,15 @@ function App:loadPreset(name)
 	self:clearOverlaps()
 	for k in pairs(self.eventCounts) do self.eventCounts[k] = 0 end
 	for _, map in pairs(self.names) do for id in pairs(map) do map[id] = nil end end
+	for _, map in pairs(self.userdata or {}) do for id in pairs(map) do map[id] = nil end end
+	for _, map in pairs(self.userdataSources or {}) do for id in pairs(map) do map[id] = nil end end
 	for _, map in pairs(self.objectLayers) do for id in pairs(map) do map[id] = nil end end
 	if self.scriptMounts then for key in pairs(self.scriptMounts) do self.scriptMounts[key] = nil end end
 	if self.scriptRuntimes then for key in pairs(self.scriptRuntimes) do self.scriptRuntimes[key] = nil end end
 	local preset = self.presets[name] or self.presets[self.presetOrder[1]]
 	self.currentPreset = preset.name
+	self.presetNameInput = ""
+	self.presetDescInput = ""
 	self.selection.kind, self.selection.id = nil, nil
 	self.spawnCounter = 0
 	self.leftScroll, self.rightScroll = 0, 0
@@ -630,7 +680,10 @@ function App:setEngine(name)
 	self.engineName = name
 	self:setupRegistries()
 	self:installEvents()
-	self:loadPreset(self.presets[previousPreset] and previousPreset or "Stack")
+	local nextPreset = "Stack"
+	if self.customPresets and self.customPresets[previousPreset] then nextPreset = previousPreset
+	elseif self.presets[previousPreset] then nextPreset = previousPreset end
+	self:loadPreset(nextPreset)
 	self:addLog(I18n.t("Switched engine build to %s", name), UI.theme.accent)
 	return true
 end
@@ -740,6 +793,16 @@ function App:refreshLists()
 			if not exists(nameKind, objectID) then map[objectID] = nil end
 		end
 	end
+	for kindName, map in pairs(self.userdata or {}) do
+		for objectID in pairs(map) do
+			if not exists(kindName, objectID) then map[objectID] = nil end
+		end
+	end
+	for kindName, map in pairs(self.userdataSources or {}) do
+		for objectID in pairs(map) do
+			if not exists(kindName, objectID) then map[objectID] = nil end
+		end
+	end
 	if self.objectLayers then
 		for kindName, map in pairs(self.objectLayers) do
 			for objectID in pairs(map) do
@@ -834,6 +897,57 @@ function App:setObjectName(kind, id, text)
 	local kindTitle = I18n.t(kind == "body" and "Body" or (kind == "collider" and "Collider" or (kind == "joint" and "Joint" or "Trigger")))
 	if clean == "" then self:addLog(I18n.t("Reset name for %s #%d", kindTitle, id), UI.theme.muted)
 	else self:addLog(I18n.t("Renamed %s #%d to '%s'", kindTitle, id, clean), UI.theme.accent) end
+	if self.ui then self.ui:beginFrame() end
+	return true
+end
+
+local function objectKindExists(app, kind, id)
+	local W, w = app.T.World, app.worldID
+	if not (w and W.exists(w)) then return false end
+	if kind == "body" then return W.hasBody(w, id) end
+	if kind == "collider" then return W.containsCollider(w, id) end
+	if kind == "trigger" then return W.containsTrigger(w, id) end
+	if kind == "joint" then return W.hasJoint(w, id) end
+	return false
+end
+
+function App:getObjectUserdataSource(kind, id)
+	local map = self.userdataSources and self.userdataSources[kind]
+	return map and map[id] or nil
+end
+
+function App:getObjectUserdata(kind, id)
+	local map = self.userdata and self.userdata[kind]
+	local value = map and map[id]
+	if value == nil then return nil end
+	return copyPlainData(value)
+end
+
+function App:setObjectUserdata(kind, id, text)
+	if not objectKindExists(self, kind, id) then
+		self:addLog(I18n.t("Userdata change failed: object no longer exists"), UI.theme.red)
+		return false
+	end
+	self.userdata = self.userdata or { body = {}, collider = {}, trigger = {}, joint = {} }
+	self.userdataSources = self.userdataSources or { body = {}, collider = {}, trigger = {}, joint = {} }
+	self.userdata[kind] = self.userdata[kind] or {}
+	self.userdataSources[kind] = self.userdataSources[kind] or {}
+	local clean = trim(text or "")
+	if clean == "" then
+		self.userdata[kind][id] = nil
+		self.userdataSources[kind][id] = nil
+		self:addLog(I18n.t("Cleared userdata for %s #%d", I18n.t(kind == "body" and "Body" or (kind == "collider" and "Collider" or (kind == "joint" and "Joint" or "Trigger"))), id), UI.theme.muted)
+		if self.ui then self.ui:beginFrame() end
+		return true
+	end
+	local value, err = Scripts.loadUserdata(clean)
+	if not value then
+		self:addLog(I18n.t("Userdata change failed: %s", tostring(err)), UI.theme.red)
+		return false
+	end
+	self.userdataSources[kind][id] = clean
+	self.userdata[kind][id] = value
+	self:addLog(I18n.t("Updated userdata for %s #%d", I18n.t(kind == "body" and "Body" or (kind == "collider" and "Collider" or (kind == "joint" and "Joint" or "Trigger"))), id), UI.theme.accent)
 	if self.ui then self.ui:beginFrame() end
 	return true
 end
@@ -1001,14 +1115,101 @@ function App:frameAll()
 	self.camera.zoom = clamp(math.min(v.w / spanX, v.h / spanY) / UI.scale, 4, 200)
 end
 
-function App:select(kind, id)
+function App:select(kind, id, locate)
 	if self.ui and self.ui.activeField then self.ui:commitField() end
 	self.selection.kind, self.selection.id = kind, id
 	if kind then
 		self.rightTab = "inspector"
-		self.rightScroll = 0
+		if locate then self.rightScroll = 0 end
 	end
 	self.drag = nil
+end
+
+function App:locateObject(kind, id)
+	local W, w = self.T.World, self.worldID
+	if not (w and W.exists(w)) then return false end
+	local minX, minY, maxX, maxY
+	local function expand(a, b, c, d)
+		if type(a) ~= "number" then return end
+		if not minX or a < minX then minX = a end
+		if not minY or b < minY then minY = b end
+		if not maxX or c > maxX then maxX = c end
+		if not maxY or d > maxY then maxY = d end
+	end
+	local ok = false
+	if kind == "body" and W.hasBody(w, id) then
+		local okA, a, b, c, d = pcall(W.getBodyAABB, w, id)
+		if okA then expand(a, b, c, d); ok = true end
+	elseif kind == "collider" and W.containsCollider(w, id) then
+		local okA, a, b, c, d = pcall(W.getColliderAABB, w, id)
+		if okA then expand(a, b, c, d); ok = true end
+	elseif kind == "trigger" and W.containsTrigger(w, id) then
+		local okA, a, b, c, d = pcall(W.getTriggerAABB, w, id)
+		if okA then expand(a, b, c, d); ok = true end
+	elseif kind == "joint" and W.hasJoint(w, id) then
+		local a1x, a1y = W.getJointAnchor1(w, id)
+		local a2x, a2y = W.getJointAnchor2(w, id)
+		expand(a1x, a1y, a1x, a1y)
+		expand(a2x, a2y, a2x, a2y)
+		ok = true
+	end
+	if not ok or not minX then return false end
+	self.camera.x = (minX + maxX) * 0.5
+	self.camera.y = (minY + maxY) * 0.5
+	return true
+end
+
+function App:clickSelect(kind, id)
+	if not kind then
+		self.lastSelectClick = nil
+		self:select(nil, nil)
+		return
+	end
+	local now = self:now()
+	local last = self.lastSelectClick
+	local isDouble = last and last.kind == kind and last.id == id and (now - (self.lastSelectClickTime or -1)) <= 0.4
+	self.lastSelectClick = { kind = kind, id = id }
+	self.lastSelectClickTime = now
+	if isDouble then
+		self.lastSelectClick = nil
+		self:select(kind, id, true)
+		self:locateObject(kind, id)
+	else
+		self:select(kind, id, false)
+	end
+end
+
+function App:setScrollValue(target, value)
+	value = value or 0
+	if target == "left" then
+		self.leftScroll = clamp(value, 0, self.leftScrollMax or 0)
+	elseif target == "right" then
+		self.rightScroll = clamp(value, 0, self.rightScrollMax or 0)
+	elseif target == "layerEditor" then
+		self.layerEditorScroll = clamp(value, 0, self.layerEditorScrollMax or 0)
+	elseif target == "scriptEditor" then
+		self.scriptEditor.scroll = math.floor(clamp(value, 0, self.scriptEditorScrollMax or 0))
+	end
+end
+
+function App:beginScrollDrag(scroll, y)
+	if not scroll or not scroll.target then return end
+	local current = 0
+	if scroll.target == "left" then current = self.leftScroll or 0
+	elseif scroll.target == "right" then current = self.rightScroll or 0
+	elseif scroll.target == "layerEditor" then current = self.layerEditorScroll or 0
+	elseif scroll.target == "scriptEditor" then current = self.scriptEditor.scroll or 0 end
+	local travel = scroll.trackH - scroll.thumbH
+	local value = current
+	if scroll.thumbH < scroll.trackH and (y < scroll.thumbY or y > scroll.thumbY + scroll.thumbH) then
+		local ratio = clamp((y - scroll.trackY - scroll.thumbH * 0.5) / travel, 0, 1)
+		value = ratio * scroll.maxScroll
+		self:setScrollValue(scroll.target, value)
+	end
+	self.scrollDrag = {
+		target = scroll.target, startY = y, startValue = value,
+		trackH = scroll.trackH, thumbH = scroll.thumbH, maxScroll = scroll.maxScroll,
+	}
 end
 
 local VALID_TOOLS = { move = true, rotate = true, push = true, torque = true, scale = true }
@@ -2248,10 +2449,17 @@ function App:saveSlot(slot)
 		local scriptNames = {}
 		for i, scriptName in ipairs(self.scriptMounts or {}) do scriptNames[i] = scriptName end
 		local scriptsBuffer = Json.encode({ version = 1, mounts = scriptNames }, { indent = 2 }) .. "\n"
+		local userdataData = {}
+		for _, kind in ipairs({ "body", "collider", "trigger", "joint" }) do
+			local out = {}
+			for id, source in pairs(self.userdataSources and self.userdataSources[kind] or {}) do out[tostring(id)] = source end
+			userdataData[kind] = out
+		end
+		local userdataBuffer = Json.encode({ version = 1, kinds = userdataData }, { indent = 2 }) .. "\n"
 		local files = {
 			{ ".world", worldBuffer }, { ".material", materialBuffer }, { ".shape", shapeBuffer },
 			{ ".layer", layerBuffer }, { ".layerMatrix", layerMatrixBuffer }, { ".meta", metaBuffer }, { ".names", namesBuffer },
-			{ ".scripts", scriptsBuffer },
+			{ ".scripts", scriptsBuffer }, { ".userdata", userdataBuffer },
 		}
 		for i = 1, #files do
 			local name = self:slotFile(slot, files[i][1])
@@ -2272,6 +2480,7 @@ function App:loadSlot(slot)
 	local root = Savedir.getRoot()
 	local layerMatrixBuffer = Savedir.read(root, self:slotFile(slot, ".layerMatrix"))
 	local scriptsBuffer = Savedir.read(root, self:slotFile(slot, ".scripts"))
+	local userdataBuffer = Savedir.read(root, self:slotFile(slot, ".userdata"))
 	for _, kind in ipairs({ "body", "collider", "trigger", "joint" }) do self.names[kind] = self.names[kind] or {} end
 	local ok, err = pcall(function()
 		local worldBuffer, er = Savedir.read(root, self:slotFile(slot, ".world"))
@@ -2316,6 +2525,36 @@ function App:loadSlot(slot)
 	else
 		for _, kind in ipairs({ "body", "collider", "trigger", "joint" }) do
 			for key in pairs(self.names[kind]) do self.names[kind][key] = nil end
+		end
+	end
+	self.userdata = self.userdata or { body = {}, collider = {}, trigger = {}, joint = {} }
+	self.userdataSources = self.userdataSources or { body = {}, collider = {}, trigger = {}, joint = {} }
+	for _, kind in ipairs({ "body", "collider", "trigger", "joint" }) do
+		self.userdata[kind] = self.userdata[kind] or {}
+		self.userdataSources[kind] = self.userdataSources[kind] or {}
+		for key in pairs(self.userdata[kind]) do self.userdata[kind][key] = nil end
+		for key in pairs(self.userdataSources[kind]) do self.userdataSources[kind][key] = nil end
+	end
+	if userdataBuffer then
+		local decodedUserdata = Json.decode(userdataBuffer)
+		local kinds = type(decodedUserdata) == "table" and decodedUserdata.kinds or nil
+		if type(kinds) == "table" then
+			for _, kind in ipairs({ "body", "collider", "trigger", "joint" }) do
+				if type(kinds[kind]) == "table" then
+					for key, source in pairs(kinds[kind]) do
+						local id = tonumber(key)
+						if id and type(source) == "string" then
+							local value, loadErr = Scripts.loadUserdata(source)
+							if value then
+								self.userdataSources[kind][id] = source
+								self.userdata[kind][id] = value
+							else
+								self:addLog(I18n.t("Userdata change failed: %s", tostring(loadErr)), UI.theme.yellow)
+							end
+						end
+					end
+				end
+			end
 		end
 	end
 	self:clearOverlaps()
@@ -2371,6 +2610,7 @@ function App:setSaveDirectory(path)
 	self.pendingDeleteSlot = nil
 	self.pendingDeleteAll = false
 	self:persistLayers()
+	self:reloadCustomPresets()
 	self:addLog(I18n.t("Save directory: %s", tostring(result)), UI.theme.muted)
 	return true, result
 end
@@ -2384,6 +2624,7 @@ function App:resetSaveDirectory()
 	self.pendingDeleteSlot = nil
 	self.pendingDeleteAll = false
 	self:persistLayers()
+	self:reloadCustomPresets()
 	self:addLog(I18n.t("Save directory: %s", tostring(result)), UI.theme.muted)
 	return true, result
 end
@@ -2426,7 +2667,7 @@ function App:browseSaveDirectory(opts)
 	return self:setSaveDirectory(trim(path))
 end
 
-local SLOT_EXTENSIONS = { ".world", ".material", ".shape", ".layer", ".layerMatrix", ".meta", ".names", ".scripts" }
+local SLOT_EXTENSIONS = { ".world", ".material", ".shape", ".layer", ".layerMatrix", ".meta", ".names", ".scripts", ".userdata" }
 
 function App:deleteSlot(slot)
 	local root = Savedir.getRoot()
@@ -2461,7 +2702,7 @@ function App:deleteAllSlots()
 	local entries = Savedir.listDir(root)
 	for _, filename in ipairs(entries) do
 		local slot, ext = filename:match("^playground_slot_(%d+)%.([%w]+)$")
-		if slot and (ext == "world" or ext == "material" or ext == "shape" or ext == "layer" or ext == "layerMatrix" or ext == "meta" or ext == "names" or ext == "scripts") then
+		if slot and (ext == "world" or ext == "material" or ext == "shape" or ext == "layer" or ext == "layerMatrix" or ext == "meta" or ext == "names" or ext == "scripts" or ext == "userdata") then
 			local ok, err = Savedir.remove(root, filename)
 			if not ok then
 				self:addLog(I18n.t("Delete failed: %s", tostring(err)), UI.theme.red)
@@ -2512,6 +2753,7 @@ function App:mousepressed(x, y, button)
 		if self.ui.activeField and hit and not hit.isField then self.ui:commitField()
 		elseif self.ui.activeField and not hit then self.ui:commitField() end
 		if hit then
+			if button == 1 and hit.scroll then self:beginScrollDrag(hit.scroll, y); return true end
 			if button == 1 and hit.onClick then hit.onClick() end
 			return true
 		end
@@ -2527,6 +2769,10 @@ function App:mousepressed(x, y, button)
 		self.ui:commitField()
 	end
 	if hit then
+		if button == 1 and hit.scroll then
+			self:beginScrollDrag(hit.scroll, y)
+			return true
+		end
 		if button == 1 and hit.onClick then
 			hit.onClick()
 			return true
@@ -2540,7 +2786,7 @@ function App:mousepressed(x, y, button)
 		local wx, wy = Render.screenToWorld(self, x, y)
 		local kind, id = self:pickAt(wx, wy)
 		if kind then
-			self:select(kind, id)
+			self:clickSelect(kind, id)
 			if kind == "joint" then return true end
 			local T, W, w = self.T, self.T.World, self.worldID
 			local bodyID = kind == "collider" and W.getColliderBody(w, id) or W.getTriggerBody(w, id)
@@ -2573,6 +2819,15 @@ end
 
 function App:mousemoved(x, y, dx, dy)
 	self.mouseScreenX, self.mouseScreenY = x, y
+	if self.scrollDrag then
+		local sd = self.scrollDrag
+		local travel = sd.trackH - sd.thumbH
+		if travel > 0 then
+			local value = sd.startValue + ((y - sd.startY) / travel) * sd.maxScroll
+			self:setScrollValue(sd.target, value)
+		end
+		return
+	end
 	if self.drag then
 		local W, w = self.T.World, self.worldID
 		local bodyID = self.drag.bodyID
@@ -2614,6 +2869,7 @@ end
 
 function App:mousereleased(x, y, button)
 	if button == 1 then
+		self.scrollDrag = nil
 		if self.forceHold then self:stopForceHold() end
 		local drag = self.drag
 		self.drag = nil
@@ -3319,6 +3575,304 @@ function App:draw()
 	end
 end
 
+-- Custom presets -----------------------------------------------------------
+
+function App:getBuiltinPresetOrder()
+	return App.builtinPresetOrder or App.presetOrder or {}
+end
+
+function App:reloadCustomPresets(silent)
+	local builtinNames = {}
+	for _, id in ipairs(self:getBuiltinPresetOrder()) do
+		builtinNames[id:lower()] = true
+		local translated = I18n.t(id)
+		if translated and translated ~= "" then builtinNames[translated:lower()] = true end
+	end
+	local docs, warnings, ids = PresetStore.loadAll(Savedir.getRoot(), builtinNames)
+	self.customPresets = docs
+	self.presetWarnings = warnings or {}
+	self:rebuildPresetOrder()
+	if not silent then
+		for _, warning in ipairs(self.presetWarnings) do
+			self:addLog(I18n.t("Warning: %s", tostring(warning)), UI.theme.yellow)
+		end
+	end
+	if self.currentPreset and not self.presets[self.currentPreset] and not self.customPresets[self.currentPreset] then
+		self.currentPreset = nil
+	end
+	return ids
+end
+
+function App:rebuildPresetOrder()
+	local order = {}
+	for _, id in ipairs(self:getBuiltinPresetOrder()) do order[#order + 1] = id end
+	local customIds = {}
+	for id in pairs(self.customPresets or {}) do customIds[#customIds + 1] = id end
+	table.sort(customIds)
+	for _, id in ipairs(customIds) do order[#order + 1] = id end
+	self.presetOrder = order
+end
+
+function App:presetIsBuiltin(id)
+	for _, builtin in ipairs(self:getBuiltinPresetOrder()) do
+		if builtin == id then return true end
+	end
+	return false
+end
+
+function App:presetLabel(id)
+	local record = self.customPresets and self.customPresets[id]
+	if record then return record.name end
+	return id
+end
+
+function App:setPresetInput(field, text)
+	text = trim(text or "")
+	if field == "name" then
+		self.presetNameInput = text
+	elseif field == "description" then
+		self.presetDescInput = text
+	end
+end
+
+function App:collectPresetSettings()
+	local W, w = self.T.World, self.worldID
+	local settings = {
+		quietEvents = self.session and self.session.logQuiet == true or false,
+		tool = self.tool,
+		forceSettings = {},
+		debug = {},
+		stayEvents = W.getSleepingStayEvents(w),
+	}
+	for key, value in pairs(self.debug or {}) do settings.debug[key] = value == true end
+	for key, value in pairs(self.forceSettings or {}) do settings.forceSettings[key] = value end
+	return settings
+end
+
+function App:reloadCustomPresetIds()
+	local ids = {}
+	for id in pairs(self.customPresets or {}) do ids[#ids + 1] = id end
+	return ids
+end
+
+function App:saveCurrentAsPreset()
+	local T, W, w = self.T, self.T.World, self.worldID
+	local name = PresetStore.normalizeName(self.presetNameInput)
+	local description = PresetStore.normalizeDescription(self.presetDescInput)
+	if name == "" then self:addLog(I18n.t("Preset name cannot be empty"), UI.theme.yellow); return false end
+	if #name > PresetStore.MAX_NAME then self:addLog(I18n.t("Preset name is too long"), UI.theme.yellow); return false end
+	if #description > PresetStore.MAX_DESCRIPTION then self:addLog(I18n.t("Preset description is too long"), UI.theme.yellow); return false end
+	local lower = name:lower()
+	local builtinNames = {}
+	for _, id in ipairs(self:getBuiltinPresetOrder()) do
+		builtinNames[id:lower()] = true
+		local translated = I18n.t(id)
+		if translated and translated ~= "" then builtinNames[translated:lower()] = true end
+	end
+	if builtinNames[lower] then
+		self:addLog(I18n.t("Preset name matches a built-in preset"), UI.theme.yellow)
+		return false
+	end
+	local existingId = nil
+	for id, record in pairs(self.customPresets or {}) do
+		if record.name:lower() == lower then existingId = id break end
+	end
+	local flags = 31
+	local ok, record = pcall(function()
+		local namesData = {}
+		for _, kind in ipairs({ "body", "collider", "trigger", "joint" }) do
+			local out = {}
+			for id, customName in pairs(self.names[kind] or {}) do out[tostring(id)] = customName end
+			namesData[kind] = out
+		end
+		local userdataData = {}
+		for _, kind in ipairs({ "body", "collider", "trigger", "joint" }) do
+			local out = {}
+			for id, source in pairs(self.userdataSources and self.userdataSources[kind] or {}) do out[tostring(id)] = source end
+			userdataData[kind] = out
+		end
+		local scripts = {}
+		for i, scriptName in ipairs(self.scriptMounts or {}) do scripts[i] = scriptName end
+		return {
+			version = PresetStore.VERSION,
+			name = name,
+			description = description,
+			engine = self.engineName,
+			worldFlags = flags,
+			world = W.serialize(w, flags),
+			material = T.Material.serialize(),
+			shape = T.Shape.serialize(),
+			layer = T.Layer.serialize(),
+			layerMatrix = self:buildLayerStateData(),
+			names = namesData,
+			userdata = { version = 1, kinds = userdataData },
+			scripts = scripts,
+			camera = { x = self.camera.x, y = self.camera.y, zoom = self.camera.zoom },
+			settings = self:collectPresetSettings(),
+			debug = {},
+		}
+	end)
+	if not ok then self:addLog(I18n.t("Save preset failed: %s", tostring(record)), UI.theme.red); return false end
+	for key, value in pairs(record.settings.debug or {}) do record.debug[key] = value end
+	local existingIds = {}
+	local ids = self:reloadCustomPresetIds()
+	for _, id in ipairs(ids) do existingIds[id] = true end
+	local id = existingId or PresetStore.makeId(name, existingIds, builtinNames)
+	record.id = id
+	local valid, validErr = PresetStore.validate(record, id, builtinNames)
+	if not valid then self:addLog(I18n.t("Save preset failed: %s", tostring(validErr)), UI.theme.red); return false end
+	local saved, saveErr = PresetStore.save(Savedir.getRoot(), record)
+	if not saved then self:addLog(I18n.t("Save preset failed: %s", tostring(saveErr)), UI.theme.red); return false end
+	self.customPresets[id] = record
+	self:rebuildPresetOrder()
+	self.currentPreset = id
+	self.presetNameInput = record.name
+	self.presetDescInput = record.description or ""
+	self:storeActiveSession()
+	self:refreshLists()
+	self:refreshStats()
+	self:addLog(I18n.t("Saved preset '%s'", record.name), UI.theme.green)
+	return true, id
+end
+
+function App:deleteCurrentCustomPreset()
+	local id = self.currentPreset
+	if not id or not (self.customPresets and self.customPresets[id]) then
+		self:addLog(I18n.t("Only custom presets can be deleted"), UI.theme.yellow)
+		return false
+	end
+	local record = self.customPresets[id]
+	local ok, err = PresetStore.remove(Savedir.getRoot(), id)
+	if not ok then self:addLog(I18n.t("Preset delete failed: %s", tostring(err)), UI.theme.red); return false end
+	self.customPresets[id] = nil
+	self:rebuildPresetOrder()
+	self.currentPreset = nil
+	self.presetNameInput = ""
+	self.presetDescInput = ""
+	self:storeActiveSession()
+	self:refreshLists()
+	self:refreshStats()
+	self:addLog(I18n.t("Deleted preset '%s'", record.name), UI.theme.muted)
+	return true
+end
+
+function App:applyCustomPreset(name)
+	local record = self.customPresets and self.customPresets[name]
+	if not record then return false end
+	local T, W = self.T, self.T.World
+	local flags = record.worldFlags or 31
+	local validatedUserdata = {}
+	local ok, err = pcall(function()
+		-- Validate the snapshot against a fresh engine module before touching the live scene.
+		local testT = Engine.load(self.engineName)
+		local testW = testT.World
+		testT.Material.reset(true)
+		testT.Material.deserialize(record.material)
+		testT.Shape.reset()
+		testT.Shape.deserialize(record.shape)
+		testT.Layer.reset()
+		testT.Layer.deserialize(record.layer)
+		local testWorldID = testW.create()
+		local deserializeOK, deserializeErr = pcall(testW.deserialize, testWorldID, record.world, flags)
+		if not deserializeOK then error(deserializeErr, 0) end
+		testW.destroy(testWorldID)
+		local kinds = type(record.userdata) == "table" and record.userdata.kinds or nil
+		if type(kinds) == "table" then
+			for _, kind in ipairs({ "body", "collider", "trigger", "joint" }) do
+				if type(kinds[kind]) == "table" then
+					for key, source in pairs(kinds[kind]) do
+						local id = tonumber(key)
+						if not id then error("invalid userdata object ID", 0) end
+						if type(source) ~= "string" then error("invalid userdata source", 0) end
+						local value, loadErr = Scripts.loadUserdata(source)
+						if not value then error(loadErr, 0) end
+						validatedUserdata[#validatedUserdata + 1] = { kind = kind, id = id, source = source, value = value }
+					end
+				end
+			end
+		end
+		for _, scriptName in ipairs(record.scripts or {}) do
+			if not Scripts.exists(scriptName) then error("script '" .. tostring(scriptName) .. "' does not exist", 0) end
+		end
+	end)
+	if not ok then
+		self:addLog(I18n.t("Load preset '%s' failed: %s", tostring(name), tostring(err)), UI.theme.red)
+		return false
+	end
+	-- Commit: replace active world, registries and metadata from the validated snapshot.
+	if self.ui then self.ui.activeField = nil end
+	if self.worldID then self.sessionByWorldID[self.worldID] = nil end
+	if self.worldID and W.exists(self.worldID) then W.destroy(self.worldID) end
+	self.worldID = W.create()
+	self.drag, self.pan, self.forceHold = nil, nil, nil
+	self.objectFilter = "all"
+	self:clearOverlaps()
+	for k in pairs(self.eventCounts) do self.eventCounts[k] = 0 end
+	for _, map in pairs(self.names) do for id in pairs(map) do map[id] = nil end end
+	for _, map in pairs(self.userdata or {}) do for id in pairs(map) do map[id] = nil end end
+	for _, map in pairs(self.userdataSources or {}) do for id in pairs(map) do map[id] = nil end end
+	for _, map in pairs(self.objectLayers) do for id in pairs(map) do map[id] = nil end end
+	if self.scriptMounts then for key in pairs(self.scriptMounts) do self.scriptMounts[key] = nil end end
+	if self.scriptRuntimes then for key in pairs(self.scriptRuntimes) do self.scriptRuntimes[key] = nil end end
+	self.currentPreset = name
+	self.selection.kind, self.selection.id = nil, nil
+	self.spawnCounter = 0
+	self.leftScroll, self.rightScroll = 0, 0
+	self.leftScrollMax, self.rightScrollMax = 0, 0
+	self.searchText = ""
+	T.Material.reset(true)
+	T.Material.deserialize(record.material)
+	T.Shape.reset()
+	T.Shape.deserialize(record.shape)
+	T.Layer.reset()
+	T.Layer.deserialize(record.layer)
+	Layers.syncNamesFromEngine(T)
+	W.deserialize(self.worldID, record.world, flags)
+	self:restoreLayerStateData(record.layerMatrix)
+	local namesData = record.names or {}
+	for _, kind in ipairs({ "body", "collider", "trigger", "joint" }) do
+		local map = self.names[kind]
+		for key in pairs(map) do map[key] = nil end
+		if type(namesData[kind]) == "table" then
+			for key, value in pairs(namesData[kind]) do
+				local id = tonumber(key)
+				if id and type(value) == "string" and #value > 0 then map[id] = value:sub(1, App.MAX_OBJECT_NAME) end
+			end
+		end
+	end
+	self.userdata = self.userdata or { body = {}, collider = {}, trigger = {}, joint = {} }
+	self.userdataSources = self.userdataSources or { body = {}, collider = {}, trigger = {}, joint = {} }
+	for _, entry in ipairs(validatedUserdata) do
+		self.userdata[entry.kind][entry.id] = entry.value
+		self.userdataSources[entry.kind][entry.id] = entry.source
+	end
+	local camera = record.camera or {}
+	self.camera.x, self.camera.y, self.camera.zoom = tonumber(camera.x) or 0, tonumber(camera.y) or 4, tonumber(camera.zoom) or 42
+	for key, value in pairs(record.debug or {}) do
+		if type(value) == "boolean" then self.debug[key] = value end
+	end
+	local settings = record.settings or {}
+	if self.session then self.session.logQuiet = settings.quietEvents == true end
+	if settings.tool and ({ move = true, rotate = true, push = true, torque = true, scale = true })[settings.tool] then self.tool = settings.tool end
+	if type(settings.forceSettings) == "table" then
+		for key, value in pairs(settings.forceSettings) do
+			if type(value) == "number" and value == value and value >= 0 then self.forceSettings[key] = value end
+		end
+	end
+	self.presetNameInput = record.name or ""
+	self.presetDescInput = record.description or ""
+	self:syncBoundaryInputs()
+	self:refreshLists()
+	self:refreshStats()
+	for _, scriptName in ipairs(record.scripts or {}) do
+		local mounted = self:mountScript(scriptName)
+		if not mounted then self:addLog(I18n.t("Warning: script '%s' could not be mounted", tostring(scriptName)), UI.theme.yellow) end
+	end
+	self:storeActiveSession()
+	self:addLog(I18n.t("Loaded custom preset '%s'", record.name), UI.theme.accent)
+	return true
+end
+
 -- Built-in scenes.
 local Presets = {}
 Presets.Stack = {
@@ -3536,7 +4090,7 @@ Presets.Performance = {
 	name = "Performance",
 	description = "240 dynamic circles and boxes rolling over a dense field of 10,000 static bodies.",
 	camera = { x = 0, y = 6, zoom = 30 },
-	settings = { gravityX = 0, gravityY = -9.81, gridSize = 2, maximumCells = 8192, broadphase = "hybrid", velocityIterations = 8, positionIterations = 4, subSteps = 1, fixedStep = 1 / 60, maxSubSteps = 4, sleepingEnabled = false, quietEvents = true },
+	settings = { gravityX = 0, gravityY = -9.81, gridSize = 2, maximumCells = 8192, broadphase = "hybrid", velocityIterations = 8, positionIterations = 4, subSteps = 1, fixedStep = 1 / 60, maxSubSteps = 4, sleepingEnabled = true, quietEvents = true },
 	build = function(app)
 		local T, W, w = app.T, app.T.World, app.worldID
 		local size = 0.48
@@ -3576,6 +4130,7 @@ Presets.Performance = {
 		end
 	end,
 }
+App.builtinPresetOrder = { "Stack", "Pyramid", "Pile", "Bounce", "Joints", "Sensors", "CCD", "Grid", "Performance" }
 App.presetOrder = { "Stack", "Pyramid", "Pile", "Bounce", "Joints", "Sensors", "CCD", "Grid", "Performance" }
 App.presets = Presets
 

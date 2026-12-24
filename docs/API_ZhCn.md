@@ -2,7 +2,7 @@
 
 [English](API.md) | **简体中文** · [README](../README_ZhCn.md) · [基准测试](BENCHMARKS_ZhCn.md) · [更新日志](CHANGELOG_ZhCn.md)
 
-本参考对应 TinyLuaPhysics2D **0.12.0**。本库是单文件纯 Lua 实现，无外部依赖。所有公开模块都挂在 `require` 返回的表上（直接加载文件时即全局 `TLP2D`）。
+本参考对应 TinyLuaPhysics2D **0.12.1**。本库是单文件纯 Lua 实现，无外部依赖。所有公开模块都挂在 `require` 返回的表上（直接加载文件时即全局 `TLP2D`）。
 
 ## 1. 约定与类型
 
@@ -494,7 +494,7 @@ end
 | `World.setColliderLayerMask(worldID, colliderID, layerMask)` | — | 校验并克隆整数或混合掩码；清除该碰撞体接触 |
 | `World.getColliderSerializable` / `setColliderSerializable` | boolean / — | 是否纳入快照 |
 
-`World.setColliderShape` 接收形状枚举与载荷（圆半径、`{width, height}`、顶点、Point 的 `0`、Line 的 `{x1, y1, x2, y2}`、或 Grid 的 `{width, height, rows, cols, cells}`）；类型/载荷无效时抛错并保留原形状。形状、局部位置/旋转以及重新绑定刚体时会清除该碰撞体接触，并唤醒受影响的相邻休眠 Dynamic 刚体（旧/新 AABB 重叠与接触/关节岛屿），避免几何修改后上层堆叠物体仍悬空休眠。Point 与 Line 是可运动形状：Point 质量 = 密度（转动惯量 = 质量 × 偏移²），Line 质量 = 密度 × 长度（转动惯量含 L²/12 与中心偏移²）。Point–Point、Point–Line、Line–Line 永不碰撞或触发。Line-多边形接触使用严格支撑线分离判定、相对于所选多边形面的逐接触点深度与沿用上一法线的滞后机制，避免角点误判与抖动。Point/Line/Grid 碰撞体跳过 CCD 扫掠（常规窄相仍生效）。触发器对应提供 `setTriggerShapePoint`、`setTriggerShapeLine`、`getTriggerPoint`、`getTriggerLineEndpoints`、`setTriggerShapeGrid`、`setTriggerShapePredefinedGrid`、`getTriggerGrid`；触发器形状使用同样的严格重叠规则。
+`World.setColliderShape` 接收形状枚举与载荷（圆半径、`{width, height}`、顶点、Point 的 `0`、Line 的 `{x1, y1, x2, y2}`、或 Grid 的 `{width, height, rows, cols, cells}`）；类型/载荷无效时抛错并保留原形状。形状、局部位置/旋转以及重新绑定刚体时会清除该碰撞体接触，并唤醒受影响的相邻休眠 Dynamic 刚体（旧/新 AABB 重叠与接触/关节岛屿），避免几何修改后上层堆叠物体仍悬空休眠。Point 与 Line 是可运动形状：Point 质量 = 密度（转动惯量 = 质量 × 偏移²），Line 质量 = 密度 × 长度（转动惯量含 L²/12 与中心偏移²）。Point–Point、Point–Line、Line–Line 永不碰撞或触发。Line-多边形接触使用严格支撑线分离判定、相对于所选多边形面的逐接触点深度与沿用上一法线的滞后机制，避免角点误判与抖动。Point、Line 与 Grid 碰撞体同样支持 CCD 扫掠（Point/Line 的零面积组合仍永不碰撞）。触发器对应提供 `setTriggerShapePoint`、`setTriggerShapeLine`、`getTriggerPoint`、`getTriggerLineEndpoints`、`setTriggerShapeGrid`、`setTriggerShapePredefinedGrid`、`getTriggerGrid`；触发器形状使用同样的严格重叠规则。
 
 ### 触发器
 
@@ -663,7 +663,7 @@ TriggerObject：除材质方法外与 ColliderObject 相同：`getID`、`getWorl
 
 - 按刚体开启：`World.setBodyCCD(worldID, bodyID, true)`（默认 false）。对 Dynamic 与 Kinematic 及其全部附属有形状碰撞体生效；Static 永不扫掠。
 - 精确保守推进，分段处理：扫掠 AABB 剪枝，带符号距离/SAT 距离函数求最早碰撞时间，旋转用弧长细分处理（每个子扫掠最多 0.5 弧度，每阶段最多 128 次子扫掠）。遵守层掩码。涉及 Dynamic 的 TOI 对会停在极小重叠（skin），由常规离散求解器处理接触；不含 Dynamic 的对（Kinematic 撞 Static）停在正间隙。
-- CCD 可防止高速穿墙/穿杆，但不是所有旋转角落情形的完整解；极端角速度仍受子扫掠预算限制。关闭 CCD 只有一次标志检查的开销；启用 CCD 的刚体承担扫掠成本。
+- CCD 支持所有形状：Circle、Polygon/Rectangle、Point、Line 与 Grid（Grid-Grid 逐实心单元对扫掠）。Point–Point、Point–Line 与 Line–Line 永不碰撞，也不会产生 TOI。CCD 可防止高速穿墙/穿杆，但不是所有旋转角落情形的完整解；极端角速度仍受子扫掠预算限制。关闭 CCD 只有一次标志检查的开销；启用 CCD 的刚体承担扫掠成本。
 
 ### 运行时与沙箱兼容
 
@@ -683,7 +683,7 @@ TriggerObject：除材质方法外与 ColliderObject 相同：`getID`、`getWorl
 - 世界快照按名称保存材质，不内嵌材质/形状/层注册表；恢复前需确保这些注册表已有引用项。
 - `Serializer.Default` 仅支持有限数、布尔、字符串与表；任意 userdata/函数不能序列化。
 
-## 17. 迁移说明（0.6.x → 0.12.0）
+## 17. 迁移说明（0.6.x → 0.12.1）
 
 - 刚体不再携带形状或材质。创建碰撞体（`World.createCollider(worldID)`），设置形状/材质/层，再用 `World.setColliderBody(worldID, colliderID, bodyID, ...)` 绑定。刚体工厂只接收 `worldID` 并在 `(0, 0)` 创建；用 `setBodyPosition`/`setBodyRotation` 设置位姿。旧 `setBodyShape*`、`getBodyShape*`、`setBodyMaterial`、`getBodyMaterial`、`getBodyData`、`getBodyRadius`、`getBodyVertices`、`getBodyShapeRadiusOrVertices` 已移除。
 - `TLP2D.Body.DefaultMaterial` → `TLP2D.Collider.DefaultMaterial`。`Material.reset(true)` 移除内置材质并令默认材质为 nil（推进有形状 Dynamic 碰撞体前需先创建/注册材质）。
@@ -702,7 +702,7 @@ TriggerObject：除材质方法外与 ColliderObject 相同：`getID`、`getWorl
 - 0.10.4 将两个材质接触时的恢复系数改为取**较大值**（此前取较小值），因此 Bouncy（0.95）撞到 Stone（0.1）无论顺序如何都会明显反弹。Physics Playground 增大默认字号，新增主题字体/字号/界面缩放与独立全局界面缩放、从 `fonts/` 发现字体、可配置存档目录和槽位/全部删除，并修复 Bounce 预设。详见 [CHANGELOG_ZhCn.md](CHANGELOG_ZhCn.md)。
 - 0.10.3 修复了仅注册整数层时使用混合表掩码的崩溃：引擎层掩码快速路径遇到表掩码会自动回退到混合处理；Physics Playground 新增主题、本地化、图标、多世界会话、对象命名/搜索和调试材质标签，引擎 API 未变。详见 [CHANGELOG_ZhCn.md](CHANGELOG_ZhCn.md)。
 
-- 0.12.0 引擎新增 **Grid** 形状（`Shape.Type.Grid = 6`），支持预定义/内联实心单元网格、碰撞体/触发器 setter 与 getter、OO/脚本门面与序列化（快照仍为 v3）；新增休眠事件 `Event.bodyAwake`/`Event.bodySleep`、按世界的 `get/setSleepingStayEvents`、只读刚体 getter（`getBodySleepTime`、`getBodyLinearDrag`、`getBodyAngularDrag`、`getBodyColliderIDs`、`getBodyTriggerIDs`、`getBodyJointIDs`）以及针对位姿/速度/力/关节/Static/Kinematic 编辑的受限岛屿唤醒。Line-多边形接触重写（严格支撑线分离、逐接触点深度与法线滞后）以消除角点/45° 抖动。Playground 新增 Grid 编辑/预设、只统计 Dynamic 的 Awake HUD、鼠标世界坐标、性能监测浮层、可编辑的工具力度/阻尼、Kinematic 拖动速度、碰撞体/触发器/关节检查器中的刚体摘要，以及默认跳过休眠 stay 事件与 sleep_watch 示例脚本。引擎测试：32 个文件共 5400 项。
+- 0.12.0 引擎新增 **Grid** 形状（`Shape.Type.Grid = 6`），支持预定义/内联实心单元网格、碰撞体/触发器 setter 与 getter、OO/脚本门面与序列化（快照仍为 v3）；新增休眠事件 `Event.bodyAwake`/`Event.bodySleep`、按世界的 `get/setSleepingStayEvents`、只读刚体 getter（`getBodySleepTime`、`getBodyLinearDrag`、`getBodyAngularDrag`、`getBodyColliderIDs`、`getBodyTriggerIDs`、`getBodyJointIDs`）以及针对位姿/速度/力/关节/Static/Kinematic 编辑的受限岛屿唤醒。Line-多边形接触重写（严格支撑线分离、逐接触点深度与法线滞后）以消除角点/45° 抖动。Playground 新增 Grid 编辑/预设、只统计 Dynamic 的 Awake HUD、鼠标世界坐标、性能监测浮层、可编辑的工具力度/阻尼、Kinematic 拖动速度、碰撞体/触发器/关节检查器中的刚体摘要，以及默认跳过休眠 stay 事件与 sleep_watch 示例脚本。引擎测试：33 个文件共 5544 项。
 
 ### 当前 API 快速对照
 

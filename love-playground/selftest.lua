@@ -13,6 +13,7 @@ local Icons = require("icons")
 local Layers = require("layers")
 local Scripts = require("scripts")
 local Platform = require("platform")
+local PresetStore = require("presetstore")
 
 local SelfTest = {}
 SelfTest.__index = SelfTest
@@ -976,6 +977,7 @@ function SelfTest:run()
 		self:runV112()
 		self:runV120()
 		self:runV113()
+		self:runV121()
 
 		-- Localization catalogs, live language switch, CJK wrapping and unchanged hit names.
 		clickHit("tab_inspector")
@@ -1537,10 +1539,23 @@ function SelfTest:runV11()
 	app.running = false
 	app:storeActiveSession()
 	app:select("body", freeBody)
-	app.rightScroll = 1000000
+	app.rightScroll = 0
 	yieldFrame()
 	yieldFrame()
 	local pushHit = findHit("body_push_right")
+	if pushHit and pushHit.clip then
+		local clip = pushHit.clip
+		local delta = 0
+		if pushHit.y + pushHit.h > clip.y + clip.h then delta = pushHit.y + pushHit.h - (clip.y + clip.h) + 4
+		elseif pushHit.y < clip.y then delta = pushHit.y - clip.y - 4 end
+		if delta ~= 0 then
+			app.rightScroll = math.max(0, math.min(app.rightScrollMax or 0, app.rightScroll + delta))
+			yieldFrame()
+			yieldFrame()
+			pushHit = findHit("body_push_right")
+		end
+	end
+	check(pushHit ~= nil, "push button exists after scrolling")
 	local cx, cy = pushHit.x + pushHit.w * 0.5, pushHit.y + pushHit.h * 0.5
 	app:mousepressed(cx, cy, 1)
 	check(app.forceHold ~= nil, "holding mouse on force button starts hold")
@@ -2518,7 +2533,7 @@ function SelfTest:runV113()
 	check(#app.bodyList == 10240 and #app.colliderList == 10240 and #app.triggerList == 0, "Performance preset object counts")
 	local gx, gy = W.getGravity(w)
 	check(math.abs(gx) < 1e-9 and math.abs(gy + 9.81) < 1e-9, "Performance preset uses gravity -9.81")
-	check(W.getSleepingEnabled(w) == false and app.session.logQuiet == true, "Performance preset disables sleeping and quiets logs")
+	check(W.getSleepingEnabled(w) == true and app.session.logQuiet == true, "Performance preset enables sleeping and quiets logs")
 	check(buildMs < 20000, "Performance preset builds within 20 seconds (actual " .. string.format("%.1f", buildMs) .. " ms)")
 	local beforeLog = #app.eventLog
 	local stepStart = love.timer.getTime()
@@ -2602,10 +2617,27 @@ function SelfTest:runV120()
 	local function clickHit(name)
 		local hit = visibleHit(name)
 		if not hit then
-			local isRight = app.rightTab == "inspector" and (tostring(name):match("^body_") or tostring(name):match("^collider_") or tostring(name):match("^trigger_") or tostring(name):match("^joint_") or tostring(name):match("^tool_") or tostring(name):match("^delete_"))
+			local isRight = app.rightTab == "inspector" and (tostring(name):match("^body_") or tostring(name):match("^collider_") or tostring(name):match("^trigger_") or tostring(name):match("^joint_") or tostring(name):match("^tool_") or tostring(name):match("^delete_") or tostring(name):match("^linked") or tostring(name):match("^inspector_") or tostring(name):match("^shape_"))
 			if isRight then
-				for step = 0, 14 do
-					app.rightScroll = (app.rightScrollMax or 0) * step / 14
+				for _ = 1, 4 do
+					local raw = findHit(name)
+					if not raw or not raw.clip then break end
+					local delta = 0
+					if raw.y + raw.h > raw.clip.y + raw.clip.h then delta = raw.y + raw.h - (raw.clip.y + raw.clip.h) + 4
+					elseif raw.y < raw.clip.y then delta = raw.y - raw.clip.y - 4 end
+					if delta == 0 then break end
+					app.rightScroll = math.max(0, math.min(app.rightScrollMax or 0, app.rightScroll + delta))
+					yieldFrame(); yieldFrame()
+					hit = visibleHit(name)
+					if hit then break end
+				end
+			end
+		end
+		if not hit then
+			local isRight = app.rightTab == "inspector"
+			if isRight then
+				for step = 0, 30 do
+					app.rightScroll = (app.rightScrollMax or 0) * step / 30
 					yieldFrame()
 					hit = visibleHit(name)
 					if hit then break end
@@ -2623,6 +2655,13 @@ function SelfTest:runV120()
 		check(hit ~= nil, "missing visible UI hit '" .. tostring(name) .. "'")
 		if not hit then return nil end
 		local cx, cy = hit.x + hit.w * 0.5, hit.y + hit.h * 0.5
+		if hit.clip then
+			local x1 = math.max(hit.x, hit.clip.x)
+			local y1 = math.max(hit.y, hit.clip.y)
+			local x2 = math.min(hit.x + hit.w, hit.clip.x + hit.clip.w)
+			local y2 = math.min(hit.y + hit.h, hit.clip.y + hit.clip.h)
+			if x2 > x1 and y2 > y1 then cx, cy = (x1 + x2) * 0.5, (y1 + y2) * 0.5 end
+		end
 		local consumed = app:mousepressed(cx, cy, 1)
 		check(consumed == true, "UI click not consumed for '" .. tostring(name) .. "'")
 		return hit
@@ -2661,7 +2700,7 @@ function SelfTest:runV120()
 	check(#p.samples == 0, "performance clear empties samples")
 	p:beginFrame(); p:addEngine(2.5); p:addScript(1.25); p:finishFrame(12.5, 2048)
 	local sample = p.samples[#p.samples]
-	check(sample and sample.engine == 2.5 and sample.script == 1.25 and sample.frame == 12.5 and sample.memory == 2048, "performance records engine, script, frame and memory")
+	check(sample and sample.engine == 2.5 and sample.script == 1.25 and sample.frame == 12.5 and sample.memory == 2 and type(sample.alloc) == "number" and type(sample.gcRate) == "number", "performance records engine, script, frame, memory MB and GC fields")
 	p.paused = true
 	local countPaused = #p.samples
 	p:finishFrame(99, 999)
@@ -2863,6 +2902,418 @@ function SelfTest:runV120()
 	yieldFrame(); syncWorld()
 	app.running = false
 	app:storeActiveSession()
+	return true
+end
+
+function SelfTest:runV121()
+	local app = self.app
+	local PresetStore = require("presetstore")
+	local function check(c, m) self:check(c, m) end
+	local function yieldFrame() coroutine.yield("frame") end
+	local function clamp(v, lo, hi)
+		if v < lo then return lo end
+		if v > hi then return hi end
+		return v
+	end
+	local T, W, w = app.T, app.T.World, app.worldID
+	local function syncWorld()
+		T = app.T; W = T.World; w = app.worldID
+	end
+	local function findHit(name)
+		for i = #app.ui.hits, 1, -1 do
+			if app.ui.hits[i].name == name then return app.ui.hits[i] end
+		end
+		return nil
+	end
+	local function visibleHit(name)
+		local hit = findHit(name)
+		if not hit then return nil end
+		if hit.clip then
+			local x1 = math.max(hit.x, hit.clip.x)
+			local y1 = math.max(hit.y, hit.clip.y)
+			local x2 = math.min(hit.x + hit.w, hit.clip.x + hit.clip.w)
+			local y2 = math.min(hit.y + hit.h, hit.clip.y + hit.clip.h)
+			if x2 <= x1 + 1 or y2 <= y1 + 1 then return nil end
+		end
+		return hit
+	end
+	local function hitCenter(hit)
+		local cx, cy = hit.x + hit.w * 0.5, hit.y + hit.h * 0.5
+		if hit.clip then
+			local x1 = math.max(hit.x, hit.clip.x)
+			local y1 = math.max(hit.y, hit.clip.y)
+			local x2 = math.min(hit.x + hit.w, hit.clip.x + hit.clip.w)
+			local y2 = math.min(hit.y + hit.h, hit.clip.y + hit.clip.h)
+			if x2 > x1 and y2 > y1 then cx, cy = (x1 + x2) * 0.5, (y1 + y2) * 0.5 end
+		end
+		return cx, cy
+	end
+	local function scrollHitIntoView(name)
+		local hit = visibleHit(name)
+		if hit then return hit end
+		local raw = findHit(name)
+		if not raw then return nil end
+		local width, height = love.graphics.getDimensions()
+		local layout = Layout.compute(width, height)
+		local function tryScroll(setter, value)
+			if setter then setter(value) end
+			yieldFrame()
+			hit = visibleHit(name)
+			return hit
+		end
+		if raw.clip then
+			for _ = 1, 5 do
+				raw = findHit(name)
+				if not raw or not raw.clip then break end
+				local delta = 0
+				if raw.y + raw.h > raw.clip.y + raw.clip.h then delta = raw.y + raw.h - (raw.clip.y + raw.clip.h) + 4
+				elseif raw.y < raw.clip.y then delta = raw.y - raw.clip.y - 4 end
+				if delta == 0 then break end
+				if math.abs(raw.clip.x - math.floor(layout.right.x)) <= 2 then
+					hit = tryScroll(function(v) app.rightScroll = clamp((app.rightScroll or 0) + delta, 0, app.rightScrollMax or 0) end)
+				elseif math.abs(raw.clip.x - math.floor(layout.left.x)) <= 2 then
+					hit = tryScroll(function(v) app.leftScroll = clamp((app.leftScroll or 0) + delta, 0, app.leftScrollMax or 0) end)
+				else
+					break
+				end
+				if hit then break end
+			end
+		end
+		if hit then return hit end
+		local isRight = app.rightTab == "inspector" and (tostring(name):match("^body_") or tostring(name):match("^collider_") or tostring(name):match("^trigger_") or tostring(name):match("^joint_") or tostring(name):match("^linked") or tostring(name):match("^shape_") or tostring(name):match("^tool_") or tostring(name):match("^delete_") or tostring(name):match("^inspector_"))
+		for step = 0, 40 do
+			if isRight then
+				app.rightScroll = (app.rightScrollMax or 0) * step / 40
+			else
+				app.leftScroll = (app.leftScrollMax or 0) * step / 40
+			end
+			yieldFrame()
+			hit = visibleHit(name)
+			if hit then break end
+		end
+		return hit
+	end
+	local function clickHit(name)
+		local hit = scrollHitIntoView(name)
+		check(hit ~= nil, "missing visible UI hit '" .. tostring(name) .. "'")
+		if not hit then return nil end
+		local cx, cy = hitCenter(hit)
+		local consumed = app:mousepressed(cx, cy, 1)
+		check(consumed == true, "UI click not consumed for '" .. tostring(name) .. "'")
+		return hit
+	end
+	local function setFieldViaUI(name, value)
+		clickHit(name)
+		check(app.ui.activeField ~= nil, "field did not activate: " .. tostring(name))
+		while app.ui.activeField and #app.ui.activeField.text > 0 do app:keypressed("backspace") end
+		if value ~= nil and value ~= "" then app:textinput(tostring(value)) end
+		app:keypressed("return")
+		check(app.ui.activeField == nil, "field did not commit: " .. tostring(name))
+	end
+	local function removeTree(dir)
+		if not dir then return end
+		for _, sub in ipairs({ "presets", "scripts", "theme" }) do
+			for _, name in ipairs(Savedir.listDir(dir, sub)) do os.remove(Savedir.join(dir, sub .. "/" .. name)) end
+			pcall(os.execute, 'rmdir "' .. Savedir.join(dir, sub):gsub("/", "\\") .. '" >nul 2>nul')
+		end
+		for _, name in ipairs(Savedir.listDir(dir)) do os.remove(Savedir.join(dir, name)) end
+		pcall(os.execute, 'rmdir "' .. dir:gsub("/", "\\") .. '" >nul 2>nul')
+	end
+
+	-- Isolated save root for userdata, custom presets and slots.
+	app:loadPreset("Stack")
+	yieldFrame()
+	syncWorld()
+	app.running = false
+	app:storeActiveSession()
+	local base = love.filesystem.getSaveDirectory()
+	local testBase = base .. "/selftest-v121"
+	local tempDefault = testBase .. "/default root"
+	local tempConfig = testBase .. "/playground_settings.json"
+	local tempSource = base .. "/selftest-v121/source-settings.json"
+	Savedir.init({ defaultRoot = tempDefault, configPath = tempConfig, sourceDir = tempSource })
+	app:refreshUIMetrics()
+	app:reloadCustomPresets(true)
+	app.presetWarnings = {}
+	app:loadPreset("Stack")
+	yieldFrame()
+	syncWorld()
+	app.running = false
+	app:storeActiveSession()
+	local root = Savedir.getRoot()
+
+	-- Userdata: safe 'return <table>' execution, deep copies, validation, clearing.
+	check(app:setObjectUserdata("body", 2, "return { tag = 'crate', hp = 3 }") == true, "valid body userdata accepted")
+	local bodyUD = app:getObjectUserdata("body", 2)
+	check(type(bodyUD) == "table" and bodyUD.tag == "crate" and bodyUD.hp == 3, "body userdata evaluates to a table")
+	bodyUD.hp = 99
+	check(app:getObjectUserdata("body", 2).hp == 3, "userdata getter returns a deep copy")
+	local sourceBefore = app:getObjectUserdataSource("body", 2)
+	check(app:setObjectUserdata("body", 2, "return 5") == false, "userdata that is not a table is rejected")
+	check(app:setObjectUserdata("body", 2, "hp = {}") == false, "userdata without return is rejected")
+	check(app:setObjectUserdata("body", 2, "return {") == false, "invalid userdata syntax is rejected")
+	check(app:getObjectUserdataSource("body", 2) == sourceBefore and app:getObjectUserdata("body", 2).hp == 3, "rejected userdata keeps previous value")
+	check(app:setObjectUserdata("body", 99999, "return {}") == false, "userdata for missing object rejected")
+
+	-- Inspector: collider userdata field, linked body editor and read-only body info.
+	app:select("collider", 2)
+	app.rightTab = "inspector"
+	app.rightScroll = 0
+	yieldFrame(); yieldFrame()
+	check(scrollHitIntoView("collider_userdata") ~= nil, "collider inspector has a Userdata field")
+	setFieldViaUI("collider_userdata", "return { label = 'slab' }")
+	check(app:getObjectUserdata("collider", 2).label == "slab", "collider userdata edited through Inspector")
+	app:select("collider", 2)
+	app.rightScroll = 0
+	yieldFrame(); yieldFrame()
+	check(scrollHitIntoView("linked_body_name") ~= nil, "collider inspector appends editable linked Body fields")
+	check(scrollHitIntoView("linked_body_x") ~= nil and scrollHitIntoView("linked_wake_body") ~= nil, "linked body transform and wake controls exist")
+	check(scrollHitIntoView("linked_body_userdata") ~= nil, "linked body editor includes userdata")
+	app:select("collider", 2)
+	app.rightScroll = 0
+	yieldFrame(); yieldFrame()
+	app.rightScroll = app.rightScrollMax or 0
+	yieldFrame(); yieldFrame()
+	check(findHit("collider_userdata") ~= nil or findHit("delete_collider") ~= nil, "linked inspector draws to the bottom without error")
+	app:select("body", 2)
+	app.rightScroll = 0
+	yieldFrame(); yieldFrame()
+	check(scrollHitIntoView("body_userdata") ~= nil and findHit("body_name") ~= nil, "body inspector includes Name and Userdata fields")
+
+	-- Single click keeps scroll; double-click locates and resets scroll.
+	app:select("body", 2)
+	app.rightScroll = 0
+	yieldFrame(); yieldFrame()
+	app.rightScroll = math.min(40, app.rightScrollMax or 0)
+	yieldFrame()
+	local scrollPreserved = app.rightScroll
+	check(scrollPreserved > 0, "body inspector scrolls")
+	app:clickSelect("body", 2)
+	yieldFrame()
+	check(app.rightScroll == scrollPreserved and app.selection.kind == "body" and app.selection.id == 2, "single click on selected row keeps inspector scroll")
+	local bx, by = W.getBodyPosition(w, 2)
+	app:clickSelect("body", 2)
+	yieldFrame()
+	check(app.rightScroll == 0 and math.abs(app.camera.x - bx) < 0.001 and math.abs(app.camera.y - by) < 0.001, "double click locates the object and resets inspector scroll")
+	app:clickSelect("collider", 1)
+	yieldFrame()
+	check(app.rightScroll == 0 and app.selection.kind == "collider" and app.selection.id == 1, "single click on another object selects it")
+
+	-- Draggable scrollbars on left and right panels.
+	app:select("collider", 2)
+	app.rightScroll = 0
+	yieldFrame(); yieldFrame()
+	local rightBar = findHit("scroll_right")
+	check(rightBar ~= nil and rightBar.scroll ~= nil and rightBar.scroll.target == "right" and (app.rightScrollMax or 0) > 0, "right scrollbar exposes drag metadata")
+	if rightBar and rightBar.scroll then
+		local sc = rightBar.scroll
+		local thumbCenter = sc.thumbY + sc.thumbH * 0.5
+		local barX = rightBar.x + rightBar.w * 0.5
+		app:mousepressed(barX, thumbCenter, 1)
+		check(app.scrollDrag ~= nil and app.scrollDrag.target == "right", "pressing scrollbar thumb starts drag")
+		local travel = math.max(1, sc.trackH - sc.thumbH)
+		app:mousemoved(barX, thumbCenter + travel * 0.5, 0, travel * 0.5)
+		yieldFrame()
+		check((app.rightScroll or 0) > 0, "dragging right scrollbar changes inspector scroll")
+		app:mousereleased(barX, thumbCenter + travel * 0.5, 1)
+		check(app.scrollDrag == nil, "releasing mouse ends scrollbar drag")
+	end
+	app.leftScroll = 0
+	yieldFrame()
+	local leftBar = findHit("scroll_left")
+	if not leftBar then
+		app.leftScrollMax = app.leftScrollMax or 0
+	end
+	check(leftBar ~= nil and leftBar.scroll ~= nil and leftBar.scroll.target == "left", "left scrollbar hit exists")
+	if leftBar and leftBar.scroll then
+		local sc = leftBar.scroll
+		local barX = leftBar.x + leftBar.w * 0.5
+		app:mousepressed(barX, sc.trackY + sc.trackH - 2, 1)
+		check(app.scrollDrag ~= nil and app.scrollDrag.target == "left", "clicking left scrollbar track starts drag")
+		app:mousemoved(barX, sc.trackY + 2, 0, 0)
+		yieldFrame()
+		check((app.leftScroll or 0) >= 0 and app.scrollDrag ~= nil, "dragging left scrollbar keeps a valid scroll value")
+		app:mousereleased(barX, sc.trackY + 2, 1)
+		check(app.scrollDrag == nil, "left scrollbar drag release clears state")
+		app.leftScroll = 0
+		yieldFrame()
+	end
+
+	-- Save slot stores .userdata and restores evaluated tables.
+	local savedNameBefore = app:getObjectName("body", 2)
+	app:setObjectName("body", 2, "Crate")
+	check(app:saveSlot(1) == true, "slot with userdata saves")
+	check(Savedir.exists(root, "playground_slot_1.userdata") == true, "slot writes .userdata file")
+	app:setObjectUserdata("body", 2, "")
+	check(app:getObjectUserdata("body", 2) == nil, "clearing userdata removes it")
+	check(app:loadSlot(1) == true, "slot with userdata loads")
+	yieldFrame(); syncWorld(); app.running = false
+	check(app:getObjectUserdata("body", 2).tag == "crate" and app:getObjectUserdata("collider", 2).label == "slab", "slot load restores body and collider userdata")
+	check(app:getObjectName("body", 2) == "Crate", "slot load restores object name with userdata")
+
+	-- Script facade reads names and userdata as deep copies.
+	local scriptName = "selftest_ud121"
+	local scriptSource = "calls = {}\nfunction update(dt)\n  local body = world.getBodyUserData(2)\n  calls.tag = body and body.tag\n  if body then body.tag = 'mutated' end\n  calls.name = world.getBodyName(2)\n  calls.colliderName = world.getColliderName(2)\n  calls.collider = world.getColliderUserData(2)\n  calls.body = world.getUserData('body', 2)\n  calls.joint = world.getJointName(1)\nend\n"
+	local saved, saveErr = Scripts.save(scriptName, scriptSource)
+	check(saved == true, "facade test script saved: " .. tostring(saveErr))
+	check(app:mountScript(scriptName) == true, "facade test script mounted")
+	app.running = true
+	app:storeActiveSession()
+	app:update(1 / 60)
+	app.running = false
+	app:storeActiveSession()
+	local runtime = app.session.scriptRuntimes[scriptName]
+	check(runtime ~= nil and runtime.env.calls.tag == "crate" and runtime.env.calls.name == "Crate", "script reads userdata and name")
+	check(runtime.env.calls.collider and runtime.env.calls.collider.label == "slab" and (runtime.env.calls.colliderName or "") == (app:getObjectName("collider", 2) or ""), "script reads per-kind getters")
+	check(runtime.env.calls.body.tag == "crate" and (runtime.env.calls.joint or "") == (app:getObjectName("joint", 1) or ""), "script reads generic userdata and joint name")
+	check(app:getObjectUserdata("body", 2).tag == "crate", "script mutating userdata does not affect stored data")
+	app:unmountScript(scriptName, true)
+	Scripts.remove(scriptName)
+
+	-- Joints preset: joint userdata and linked bodies.
+	app:loadPreset("Joints")
+	yieldFrame(); syncWorld(); app.running = false
+	app:select("joint", 1)
+	app.rightScroll = 0
+	yieldFrame(); yieldFrame()
+	check(scrollHitIntoView("joint_userdata") ~= nil, "joint inspector has a Userdata field")
+	app:select("joint", 4)
+	app.rightScroll = 0
+	yieldFrame(); yieldFrame()
+	check(scrollHitIntoView("linked1_body_name") ~= nil and scrollHitIntoView("linked2_body_name") ~= nil, "joint inspector appends both connected bodies")
+	app:select("joint", 4)
+	app.rightScroll = 0
+	yieldFrame(); yieldFrame()
+	check(scrollHitIntoView("delete_joint") ~= nil, "joint inspector keeps delete joint control")
+
+	-- Performance monitor: MB units, GC/reclaim fields, summary strip, pause.
+	local p = app.performance
+	p:clear()
+	p.paused = false
+	p.open = true
+	yieldFrame(); yieldFrame()
+	check(visibleHit("perf_close") ~= nil and visibleHit("perf_pause") ~= nil and visibleHit("perf_clear") ~= nil, "performance overlay controls exist")
+	check(visibleHit("perf_backdrop") ~= nil, "performance monitor uses an in-page dimmed overlay")
+	p:clear()
+	p:beginFrame(); p:finishFrame(10, 2048, 1 / 60)
+	local s1 = p.samples[#p.samples]
+	check(s1 and s1.memory == 2 and s1.alloc == 0 and s1.reclaimed == 0, "performance memory is recorded in MB")
+	p:beginFrame(); p:finishFrame(10, 3072, 1 / 60)
+	local s2 = p.samples[#p.samples]
+	check(s2 and s2.memory == 3 and math.abs(s2.alloc - 1) < 1e-9, "performance records positive memory delta")
+	p:beginFrame(); p:finishFrame(10, 2048, 1 / 60)
+	local s3 = p.samples[#p.samples]
+	check(s3 and math.abs(s3.alloc + 1) < 1e-9 and s3.reclaimed == 1 and s3.gcRate == 60, "performance detects GC reclaim and rate")
+	local summary = p:summary()
+	check(summary.peakMemoryMB == 3 and summary.reclaimedMB == 1 and summary.gcEvents == 1 and summary.fps == 100, "performance summary reports FPS, peak memory and GC")
+	check(#p.samples == 3, "performance keeps collected samples")
+	p.paused = true
+	p:beginFrame(); p:finishFrame(99, 9999, 1 / 60)
+	check(#p.samples == 3, "performance pause stops sampling")
+	p.paused = false
+	p:clear()
+	app:keypressed("escape")
+	check(p.open == false, "Escape closes the performance overlay")
+	check(#p.samples == 0, "performance clear resets samples")
+
+	-- Custom presets save/load/delete, built-in protection and corruption rejection.
+	app:loadPreset("Stack")
+	yieldFrame(); syncWorld(); app.running = false
+	app:setObjectName("body", 2, "Crate")
+	app:setObjectUserdata("body", 2, "return { tag = 'crate' }")
+	app:setForceSetting("pushX", "17")
+	app:setTool("push")
+	app.debug.grid = false
+	app.camera.x, app.camera.y, app.camera.zoom = 2, 3, 50
+	check(app:mountScript("custom_draw") == true, "custom preset script mount")
+	app:setPresetInput("name", "My Test Preset")
+	app:setPresetInput("description", "Saved scene")
+	check(app:saveCurrentAsPreset() == true, "custom preset saves current scene")
+	local customId = app.currentPreset
+	check(type(customId) == "string" and app.customPresets[customId] ~= nil and app.customPresets[customId].name == "My Test Preset", "custom preset registered")
+	check(Savedir.exists(root, "presets/" .. customId .. ".json") == true, "custom preset writes JSON in presets/")
+	check(app.customPresets[customId].scripts[1] == "custom_draw", "custom preset stores mounted scripts")
+	check(app.customPresets[customId].userdata.kinds.body["2"] == "return { tag = 'crate' }", "custom preset stores userdata source")
+	check(app.presetOrder[#app.presetOrder] == customId, "custom preset added to preset order")
+	yieldFrame(); yieldFrame()
+	check(findHit("preset_" .. customId) ~= nil, "custom preset button drawn")
+	app:reloadCustomPresets(true)
+	check(app.customPresets[customId] ~= nil, "custom preset reloads from disk")
+	app:loadPreset("Stack")
+	yieldFrame(); syncWorld(); app.running = false
+	check(app:getObjectName("body", 2) == nil and app.currentPreset == "Stack", "built-in preset reset clears prior scene")
+	check(app:loadPreset(customId) == true, "custom preset loads")
+	yieldFrame(); syncWorld(); app.running = false
+	check(app:getObjectName("body", 2) == "Crate" and app:getObjectUserdata("body", 2).tag == "crate", "custom preset restores names and userdata")
+	check(app.forceSettings.pushX == 17 and app.tool == "push" and app.debug.grid == false, "custom preset restores tool settings and debug flags")
+	check(math.abs(app.camera.x - 2) < 1e-6 and math.abs(app.camera.y - 3) < 1e-6 and math.abs(app.camera.zoom - 50) < 1e-6, "custom preset restores camera")
+	check(app:scriptMounted("custom_draw") == true, "custom preset remounts scripts")
+	check(app.presetNameInput == "My Test Preset" and app.presetDescInput == "Saved scene", "custom preset fills name and description fields")
+	-- Same name overwrites the custom preset; built-in names are protected.
+	app:setPresetInput("description", "Updated")
+	check(app:saveCurrentAsPreset() == true and app.currentPreset == customId and app.customPresets[customId].description == "Updated", "same custom name overwrites its preset")
+	app:setPresetInput("name", "Stack")
+	check(app:saveCurrentAsPreset() == false, "built-in preset name cannot be reused")
+	app:setPresetInput("name", "Performance")
+	check(app:saveCurrentAsPreset() == false, "another built-in name is rejected")
+	app:setPresetInput("name", "")
+	check(app:saveCurrentAsPreset() == false, "empty preset name is rejected")
+	app:setPresetInput("name", "我的场景")
+	check(app:saveCurrentAsPreset() == true, "unicode preset name saves")
+	local unicodeId = app.currentPreset
+	yieldFrame(); yieldFrame()
+	check(findHit("preset_" .. unicodeId) ~= nil and app.customPresets[unicodeId].name == "我的场景", "unicode preset name round-trips")
+	app:deleteCurrentCustomPreset()
+	check(app.customPresets[unicodeId] == nil and Savedir.exists(root, "presets/" .. unicodeId .. ".json") == false, "custom preset deletion removes file")
+	-- Corrupt file is ignored with a warning; corrupt snapshot does not destroy the scene.
+	Savedir.write(root, "presets/broken.json", "{ not valid json")
+	local badDoc = Json.decode(Savedir.read(root, "presets/" .. customId .. ".json"))
+	badDoc.id = "bad_snapshot"
+	badDoc.name = "Bad Snapshot"
+	badDoc.world = "not a world snapshot"
+	Savedir.write(root, "presets/bad_snapshot.json", PresetStore.encode(badDoc))
+	app:reloadCustomPresets(true)
+	check(app.customPresets.broken == nil and app.customPresets.bad_snapshot ~= nil, "corrupt preset JSON is rejected and valid envelope kept")
+	local warningFound = false
+	for _, warning in ipairs(app.presetWarnings or {}) do if tostring(warning):find("broken", 1, true) then warningFound = true end end
+	check(warningFound, "corrupt preset warning recorded")
+	app:loadPreset(customId)
+	yieldFrame(); syncWorld(); app.running = false
+	local worldBeforeBad = app.worldID
+	local bodiesBeforeBad = #app.bodyList
+	local okBad = app:loadPreset("bad_snapshot")
+	check(okBad == false and app.worldID == worldBeforeBad and #app.bodyList == bodiesBeforeBad, "corrupt snapshot is rejected without destroying the live scene")
+	check(app.currentPreset == customId, "rejected custom preset keeps current preset")
+	-- Delete custom preset keeps the scene alive.
+	local worldBeforeDelete = app.worldID
+	check(app:deleteCurrentCustomPreset() == true, "custom preset deletes")
+	check(app.customPresets[customId] == nil and app.worldID == worldBeforeDelete and #app.bodyList == bodiesBeforeBad, "deleting a custom preset keeps the live scene")
+	check(app.currentPreset == nil, "deleting current custom preset clears active preset marker")
+	Savedir.remove(root, "presets/broken.json")
+	Savedir.remove(root, "presets/bad_snapshot.json")
+	app:reloadCustomPresets(true)
+	app:keypressed("r")
+	yieldFrame(); syncWorld(); app.running = false
+	check(app.currentPreset == "Stack", "R reloads built-in Stack after a deleted custom preset")
+
+	-- Cleanup isolated files and restore default save root.
+	app.performance:close()
+	app:unmountScript("custom_draw", true)
+	removeTree(tempDefault)
+	os.remove(tempConfig)
+	os.remove(tempSource)
+	removeTree(testBase)
+	Savedir.init({ args = {} })
+	app:refreshUIMetrics()
+	app:reloadCustomPresets(true)
+	app:loadPreset("Stack")
+	yieldFrame(); syncWorld(); app.running = false
+	app:storeActiveSession()
+	app:setTool("move")
+	app.debug.grid = true
+	app.forceSettings.pushX, app.forceSettings.pushY, app.forceSettings.torque = 12, 12, 4
+	app.leftScroll = 0
+	app.rightScroll = 0
 	return true
 end
 

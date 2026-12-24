@@ -38,6 +38,7 @@ local function shapeLabel(T, shape)
 	if shape == T.Shape.Type.Polygon then return t("Polygon") end
 	if shape == T.Shape.Type.Point then return t("Point") end
 	if shape == T.Shape.Type.Line then return t("Line") end
+	if shape == T.Shape.Type.Grid then return t("Grid") end
 	return t("None")
 end
 
@@ -109,13 +110,20 @@ local function shapeBadgeColors(shape, T)
 	return theme.violetText, theme.violetBg
 end
 
-local function drawScrollbar(ui, x, y, w, h, scroll, maxScroll)
+local function drawScrollbar(ui, x, y, w, h, scroll, maxScroll, opts)
 	if maxScroll <= 0 then return end
+	local dragging = opts and opts.target and opts.app and opts.app.scrollDrag and opts.app.scrollDrag.target == opts.target
 	ui:rect(x, y, w, h, w * 0.5, theme.border, 0.65)
 	local ratio = h / (h + maxScroll)
 	local thumbH = math.max(UI.px(28), math.floor(h * ratio))
 	local thumbY = y + math.floor((h - thumbH) * (scroll / maxScroll))
-	ui:rect(x, thumbY, w, thumbH, w * 0.5, theme.borderStrong)
+	ui:rect(x, thumbY, w, thumbH, w * 0.5, dragging and theme.action or theme.borderStrong)
+	local hitW = math.max(w, UI.px(14))
+	local hitX = x - math.floor((hitW - w) * 0.5)
+	ui:addHit(hitX, y, hitW, h, nil, {
+		name = opts and opts.name or "scrollbar",
+		scroll = { target = opts and opts.target, trackY = y, trackH = h, thumbY = thumbY, thumbH = thumbH, maxScroll = maxScroll, scroll = scroll },
+	})
 end
 
 local function drawTop(app, layout)
@@ -344,18 +352,31 @@ local function drawLeft(app, layout)
 	y = y + space.xs
 
 	y = section(ui, "PRESETS", x, y)
+	local customPresets = app.customPresets or {}
 	for i = 1, #app.presetOrder do
 		local name = app.presetOrder[i]
 		local col = (i - 1) % 2
 		local row = math.floor((i - 1) / 2)
 		local bx = x + col * (half + colGap)
 		local by = y + row * (size.controlSm + UI.px(4))
-		ui:button(name, bx, by, half, size.controlSm, function() app:loadPreset(name) end, {
+		local customRecord = customPresets[name]
+		ui:button(customRecord and customRecord.name or name, bx, by, half, size.controlSm, function() app:loadPreset(name) end, {
 			variant = "segment", active = app.currentPreset == name, small = true, name = "preset_" .. name,
+			rawLabel = customRecord ~= nil,
 		})
 	end
 	local presetRows = math.ceil(#app.presetOrder / 2)
-	y = y + presetRows * (size.controlSm + UI.px(4)) - UI.px(4) + space.md
+	y = y + presetRows * (size.controlSm + UI.px(4)) - UI.px(4) + UI.px(2)
+	y = addField(ui, "preset_name", "Preset name", app.presetNameInput or "", x, y, w, UI.px(86), function(text) app:setPresetInput("name", text) end)
+	y = addField(ui, "preset_desc", "Preset description", app.presetDescInput or "", x, y, w, UI.px(86), function(text) app:setPresetInput("description", text) end)
+	ui:button("Save preset", x, y, half, size.controlSm, function() app:saveCurrentAsPreset() end, {
+		variant = "secondary", small = true, name = "preset_save", icon = "save", padX = 4,
+	})
+	local canDeletePreset = customPresets[app.currentPreset or ""] ~= nil
+	ui:button("Delete preset", x + half + colGap, y, w - half - colGap, size.controlSm, function() app:deleteCurrentCustomPreset() end, {
+		variant = "danger", small = true, name = "preset_delete", disabled = not canDeletePreset, padX = 4,
+	})
+	y = y + size.controlSm + space.md
 
 	y = section(ui, "CREATE", x, y)
 	local rows = {
@@ -427,7 +448,7 @@ local function drawLeft(app, layout)
 		for i = firstVisible, lastVisible do
 			local id = filtered[i]
 			local selected = app.selection.kind == kind and app.selection.id == id
-			ui:button(app:objectDisplayName(kind, id), x, top + (i - 1) * rowStep, w, size.listRow, function() app:select(kind, id) end, {
+			ui:button(app:objectDisplayName(kind, id), x, top + (i - 1) * rowStep, w, size.listRow, function() app:clickSelect(kind, id) end, {
 				variant = "list", active = selected, small = true, name = namePrefix .. id, rawLabel = true,
 			})
 			drawn = drawn + 1
@@ -445,7 +466,7 @@ local function drawLeft(app, layout)
 	local contentBottom = y + app.leftScroll
 	app.leftScrollMax = math.max(0, contentBottom - (left.y + left.h) + UI.px(8))
 	if app.leftScroll > app.leftScrollMax then app.leftScroll = app.leftScrollMax end
-	drawScrollbar(ui, left.x + left.w - size.scrollbar - UI.px(4), clipY + UI.px(4), size.scrollbar, viewH - UI.px(8), app.leftScroll, app.leftScrollMax)
+	drawScrollbar(ui, left.x + left.w - size.scrollbar - UI.px(4), clipY + UI.px(4), size.scrollbar, viewH - UI.px(8), app.leftScroll, app.leftScrollMax, { target = "left", name = "scroll_left", app = app })
 end
 
 local function drawMaskEditor(app, kind, id, x, y, w)
@@ -557,6 +578,11 @@ local function formatIDList(list)
 	return table.concat(parts, ", ")
 end
 
+local function divider(ui, x, y, w)
+	ui:hline(x, y, w, theme.border)
+	return y + space.md
+end
+
 local function drawBodySummary(app, bodyID, x, y, w, labelW)
 	local ui, T, W, wid = app.ui, app.T, app.T.World, app.worldID
 	if not bodyID or bodyID == 0 or not W.hasBody(wid, bodyID) then return y end
@@ -571,12 +597,38 @@ local function drawBodySummary(app, bodyID, x, y, w, labelW)
 	row("Body", bodyName and (bodyName .. " (#" .. tostring(bodyID) .. ")") or t("Body #%d", bodyID))
 	row("Type", bodyTypeLabel(T, bodyType))
 	local materials = {}
+	local materialProps = {}
 	local seen = {}
 	for _, colliderID in ipairs(W.getBodyColliderIDs(wid, bodyID) or {}) do
-		local ok, matName = pcall(T.Material.getName, W.getColliderMaterial(wid, colliderID))
-		if ok and matName and not seen[matName] then seen[matName] = true; materials[#materials + 1] = matName end
+		local materialID = W.getColliderMaterial(wid, colliderID)
+		local ok, matName = pcall(T.Material.getName, materialID)
+		if ok and matName and not seen[materialID] then
+			seen[materialID] = true
+			materials[#materials + 1] = matName
+			local okProps, density, restitution, sf, df, fc, ld, ad = pcall(function()
+				return T.Material.getDensity(materialID), T.Material.getRestitution(materialID),
+					T.Material.getStaticFriction(materialID), T.Material.getDynamicFriction(materialID),
+					T.Material.getFrictionCombine(materialID), T.Material.getLinearDrag(materialID),
+					T.Material.getAngularDrag(materialID)
+			end)
+			if okProps then
+				local combineName = tostring(fc)
+				if T.Material.FrictionCombine then
+					for key, value in pairs(T.Material.FrictionCombine) do
+						if value == fc then combineName = key break end
+					end
+				end
+				materialProps[#materialProps + 1] = string.format("%s: d %s, e %s, f %s/%s (%s), drag %s/%s",
+					matName, fmt(density), fmt(restitution), fmt(sf), fmt(df), combineName, fmt(ld), fmt(ad))
+			end
+		end
 	end
 	row("Materials", #materials > 0 and table.concat(materials, ", ") or "-")
+	if #materialProps > 0 then
+		ui:print("Material props", x, y, theme.textMuted, "small")
+		local bottom = ui:wrapText(table.concat(materialProps, "; "), x + labelW, y, w - labelW, theme.text, "small")
+		y = math.max(y + size.field + UI.px(6), bottom + UI.px(6))
+	end
 	local mass, inverseMass = W.getBodyMass(wid, bodyID)
 	local inertia, inverseInertia = W.getBodyAngularMass(wid, bodyID)
 	row("Mass", t("%.4g (1/m %.4g)", mass, inverseMass))
@@ -594,6 +646,76 @@ local function drawBodySummary(app, bodyID, x, y, w, labelW)
 	return y
 end
 
+local function drawBodyEditor(app, bodyID, x, y, w, labelW, prefix, includeUserdata)
+	local ui, T, W, wid = app.ui, app.T, app.T.World, app.worldID
+	prefix = prefix or ""
+	if not bodyID or bodyID == 0 or not W.hasBody(wid, bodyID) then return y end
+	local bodyType = W.getBodyType(wid, bodyID)
+	local customName = app:getObjectName("body", bodyID)
+	y = addField(ui, prefix .. "body_name", "Name", customName or "", x, y, w, labelW, function(text) app:setObjectName("body", bodyID, text) end)
+	if includeUserdata then
+		y = addField(ui, prefix .. "body_userdata", "Userdata", app:getObjectUserdataSource("body", bodyID) or "", x, y, w, labelW, function(text) app:setObjectUserdata("body", bodyID, text) end, { mono = true })
+	end
+	y = y + space.xs
+	y = section(ui, "TRANSFORM", x, y)
+	local pxPos, pyPos = W.getBodyPosition(wid, bodyID)
+	local rotation = W.getBodyRotation(wid, bodyID)
+	y = addField(ui, prefix .. "body_x", "Position X", fmt(pxPos), x, y, w, labelW, function(text) app:setFieldValue("body", bodyID, "x", text) end)
+	y = addField(ui, prefix .. "body_y", "Position Y", fmt(pyPos), x, y, w, labelW, function(text) app:setFieldValue("body", bodyID, "y", text) end)
+	y = addField(ui, prefix .. "body_rotation", "Rotation", fmt(rotation), x, y, w, labelW, function(text) app:setFieldValue("body", bodyID, "rotation", text) end)
+	y = y + space.sm
+	y = section(ui, "DYNAMICS", x, y)
+	local vx, vy = W.getBodyVelocity(wid, bodyID)
+	local angularVelocity = W.getBodyAngularVelocity(wid, bodyID)
+	y = addField(ui, prefix .. "body_vx", "Velocity X", fmt(vx), x, y, w, labelW, function(text) app:setFieldValue("body", bodyID, "vx", text) end)
+	y = addField(ui, prefix .. "body_vy", "Velocity Y", fmt(vy), x, y, w, labelW, function(text) app:setFieldValue("body", bodyID, "vy", text) end)
+	y = addField(ui, prefix .. "body_angularVelocity", "Angular vel", fmt(angularVelocity), x, y, w, labelW, function(text) app:setFieldValue("body", bodyID, "angularVelocity", text) end)
+	if bodyType == T.Body.Type.Dynamic then
+		local mass, inverseMass = W.getBodyMass(wid, bodyID)
+		local inertia, inverseInertia = W.getBodyAngularMass(wid, bodyID)
+		ui:print(t("mass %.4g (1/m %.4g)  inertia %.4g (1/I %.4g)", mass, inverseMass, inertia, inverseInertia), x, y, theme.textMuted, "small", true)
+		y = y + ui.fonts.small:getHeight() + UI.px(4)
+	end
+	local awake = W.isBodyAwake(wid, bodyID)
+	if bodyType == T.Body.Type.Dynamic then
+		local stateText = awake and t("State: Awake") or t("State: Sleeping")
+		ui:print(stateText, x, y, awake and theme.success or theme.warning, "small", true)
+	else
+		ui:print("State: Prescribed motion", x, y, theme.textMuted, "small")
+	end
+	y = y + ui.fonts.small:getHeight() + UI.px(4)
+	if bodyType == T.Body.Type.Static then
+		y = ui:wrapText("Static body: never integrated and not affected by gravity or collisions. Move/Rotate teleport it directly; it still pushes Dynamic bodies out of its shape.", x, y, w, theme.textMuted, "small") + UI.px(6)
+	elseif bodyType == T.Body.Type.Kinematic then
+		y = ui:wrapText("Kinematic body: ignores gravity and collisions, but follows its velocity and angular velocity. Move/Rotate drive it through those velocities so it pushes Dynamic bodies.", x, y, w, theme.textMuted, "small") + UI.px(6)
+	end
+	y = y + UI.px(4)
+	local btnW = math.floor((w - space.sm) * 0.5)
+	ui:button("Wake", x, y, btnW, size.controlSm, function()
+		local ok, err = pcall(W.wakeBody, wid, bodyID)
+		if not ok then app:addLog(tostring(err), theme.red) end
+		app:refreshStats()
+	end, { variant = "secondary", small = true, name = prefix .. "wake_body" })
+	ui:button("Sleep", x + btnW + space.sm, y, btnW, size.controlSm, function()
+		local ok, err = pcall(W.sleepBody, wid, bodyID)
+		if not ok then app:addLog(tostring(err), theme.red) end
+		app:refreshStats()
+	end, { variant = "secondary", small = true, name = prefix .. "sleep_body" })
+	y = y + size.controlSm + space.md
+	y = section(ui, "FLAGS", x, y)
+	local ccdOpts = nil
+	local serializableOpts = nil
+	if prefix ~= "" then
+		ccdOpts = { name = prefix .. "body_ccd" }
+		serializableOpts = { name = prefix .. "body_serializable" }
+	end
+	ui:toggle("CCD continuous collision", x, y, w, W.getBodyCCD(wid, bodyID), function() app:setFieldValue("body", bodyID, "ccd", tostring(not W.getBodyCCD(wid, bodyID))) end, ccdOpts)
+	y = y + size.toggle + UI.px(2)
+	ui:toggle("Serializable", x, y, w, W.getBodySerializable(wid, bodyID), function() app:setFieldValue("body", bodyID, "serializable", tostring(not W.getBodySerializable(wid, bodyID))) end, serializableOpts)
+	y = y + size.toggle + space.md
+	return y
+end
+
 local function drawJointInspector(app, id, x, y, w, labelW)
 	local ui, T, W, wid = app.ui, app.T, app.T.World, app.worldID
 	if not W.hasJoint(wid, id) then app:select(nil, nil); return y end
@@ -607,6 +729,7 @@ local function drawJointInspector(app, id, x, y, w, labelW)
 	badge(ui, typeText, theme.violetText, theme.violetBg, x + w - bw, y + UI.px(2))
 	y = y + ui.fonts.title:getHeight() + space.md
 	y = addField(ui, "joint_name", "Name", customName or "", x, y, w, labelW, function(text) app:setObjectName("joint", id, text) end)
+	y = addField(ui, "joint_userdata", "Userdata", app:getObjectUserdataSource("joint", id) or "", x, y, w, labelW, function(text) app:setObjectUserdata("joint", id, text) end, { mono = true })
 	y = y + space.xs
 	y = section(ui, "CONNECTION", x, y)
 	local function readOnly(label, value)
@@ -675,11 +798,21 @@ local function drawJointInspector(app, id, x, y, w, labelW)
 		y = ui:wrapText("A weld locks the relative position and angle of the two bodies.", x, y, w, theme.textSecondary, "small") + space.sm
 	end
 	y = y + space.sm
-	local body1, body2 = W.getJointBodies(wid, id)
-	if body1 and body1 ~= 0 then y = drawBodySummary(app, body1, x, y, w, labelW) + space.sm end
-	if body2 and body2 ~= 0 then y = drawBodySummary(app, body2, x, y, w, labelW) + space.sm end
 	ui:button("Delete Joint", x, y, w, size.controlSm, function() app:deleteSelection() end, { variant = "danger", small = true, name = "delete_joint" })
 	y = y + size.controlSm
+	local bodies = {}
+	if body1 and body1 ~= 0 and W.hasBody(wid, body1) then bodies[#bodies + 1] = body1 end
+	if body2 and body2 ~= 0 and W.hasBody(wid, body2) and body2 ~= body1 then bodies[#bodies + 1] = body2 end
+	for i = 1, #bodies do
+		local bodyID = bodies[i]
+		y = divider(ui, x, y, w)
+		y = section(ui, t("Body #%d  %s", bodyID, bodyTypeLabel(T, W.getBodyType(wid, bodyID))), x, y)
+		y = drawBodyEditor(app, bodyID, x, y, w, labelW, "linked" .. i .. "_", true)
+	end
+	for i = 1, #bodies do
+		y = divider(ui, x, y, w)
+		y = drawBodySummary(app, bodies[i], x, y, w, labelW)
+	end
 	return y
 end
 
@@ -705,6 +838,7 @@ local function drawInspector(app, layout, x, y, w)
 	bottomLeft = toolField("tool_torque_spring", "Spin spring", fs.torqueSpring, "torqueSpring", 0)
 	y = bottomLeft + UI.px(4)
 	y = y + space.sm
+	y = divider(ui, x, y, w)
 	if not kind then
 		local emptyBottom = ui:emptyState(
 			"Nothing selected",
@@ -734,53 +868,7 @@ local function drawInspector(app, layout, x, y, w)
 		local bw = font:getWidth(typeText) + UI.px(16)
 		badge(ui, typeText, fg, bg, x + w - bw, y + UI.px(2))
 		y = y + ui.fonts.title:getHeight() + space.md
-		y = addField(ui, "body_name", "Name", customName or "", x, y, w, labelW, function(text) app:setObjectName("body", id, text) end)
-		y = y + space.xs
-		y = section(ui, "TRANSFORM", x, y)
-		local pxPos, pyPos = W.getBodyPosition(wid, id)
-		local rotation = W.getBodyRotation(wid, id)
-		y = addField(ui, "body_x", "Position X", fmt(pxPos), x, y, w, labelW, function(text) app:setFieldValue("body", id, "x", text) end)
-		y = addField(ui, "body_y", "Position Y", fmt(pyPos), x, y, w, labelW, function(text) app:setFieldValue("body", id, "y", text) end)
-		y = addField(ui, "body_rotation", "Rotation", fmt(rotation), x, y, w, labelW, function(text) app:setFieldValue("body", id, "rotation", text) end)
-		y = y + space.sm
-		y = section(ui, "DYNAMICS", x, y)
-		local vx, vy = W.getBodyVelocity(wid, id)
-		local angularVelocity = W.getBodyAngularVelocity(wid, id)
-		y = addField(ui, "body_vx", "Velocity X", fmt(vx), x, y, w, labelW, function(text) app:setFieldValue("body", id, "vx", text) end)
-		y = addField(ui, "body_vy", "Velocity Y", fmt(vy), x, y, w, labelW, function(text) app:setFieldValue("body", id, "vy", text) end)
-		y = addField(ui, "body_angularVelocity", "Angular vel", fmt(angularVelocity), x, y, w, labelW, function(text) app:setFieldValue("body", id, "angularVelocity", text) end)
-		if bodyType == T.Body.Type.Dynamic then
-			local mass, inverseMass = W.getBodyMass(wid, id)
-			local inertia, inverseInertia = W.getBodyAngularMass(wid, id)
-			ui:print(t("mass %.4g (1/m %.4g)  inertia %.4g (1/I %.4g)", mass, inverseMass, inertia, inverseInertia), x, y, theme.textMuted, "small", true)
-			y = y + ui.fonts.small:getHeight() + UI.px(4)
-		end
-		local awake = W.isBodyAwake(wid, id)
-		if bodyType == T.Body.Type.Dynamic then
-			local stateText = awake and t("State: Awake") or t("State: Sleeping")
-			ui:print(stateText, x, y, awake and theme.success or theme.warning, "small", true)
-		else
-			ui:print("State: Prescribed motion", x, y, theme.textMuted, "small")
-		end
-		y = y + ui.fonts.small:getHeight() + UI.px(4)
-		if bodyType == T.Body.Type.Static then
-			y = ui:wrapText("Static body: never integrated and not affected by gravity or collisions. Move/Rotate teleport it directly; it still pushes Dynamic bodies out of its shape.", x, y, w, theme.textMuted, "small") + UI.px(6)
-		elseif bodyType == T.Body.Type.Kinematic then
-			y = ui:wrapText("Kinematic body: ignores gravity and collisions, but follows its velocity and angular velocity. Move/Rotate drive it through those velocities so it pushes Dynamic bodies.", x, y, w, theme.textMuted, "small") + UI.px(6)
-		end
-		y = y + UI.px(4)
-		local btnW = math.floor((w - space.sm) * 0.5)
-		ui:button("Wake", x, y, btnW, size.controlSm, function()
-			local ok, err = pcall(W.wakeBody, wid, id)
-			if not ok then app:addLog(tostring(err), theme.red) end
-			app:refreshStats()
-		end, { variant = "secondary", small = true, name = "wake_body" })
-		ui:button("Sleep", x + btnW + space.sm, y, btnW, size.controlSm, function()
-			local ok, err = pcall(W.sleepBody, wid, id)
-			if not ok then app:addLog(tostring(err), theme.red) end
-			app:refreshStats()
-		end, { variant = "secondary", small = true, name = "sleep_body" })
-		y = y + size.controlSm + space.md
+		y = drawBodyEditor(app, id, x, y, w, labelW, "", true)
 		if bodyType == T.Body.Type.Dynamic then
 			y = section(ui, "FORCES", x, y)
 			y = addField(ui, "body_force_x", "Force X", fmt(app.forceSettings.pushX), x, y, w, labelW, function(text) app:setForceSetting("pushX", text) end)
@@ -798,16 +886,13 @@ local function drawInspector(app, layout, x, y, w)
 			y = y + size.controlSm + UI.px(4)
 			y = ui:wrapText("Hold a button while simulating, or use the arrow keys and [ ] for force and torque. The Push and Torque tools pull the grabbed body toward the cursor; the Scale tool resizes colliders.", x, y, w, theme.textMuted, "small") + space.md
 		end
-		y = section(ui, "FLAGS", x, y)
-		ui:toggle("CCD continuous collision", x, y, w, W.getBodyCCD(wid, id), function() app:setFieldValue("body", id, "ccd", tostring(not W.getBodyCCD(wid, id))) end)
-		y = y + size.toggle + UI.px(2)
-		ui:toggle("Serializable", x, y, w, W.getBodySerializable(wid, id), function() app:setFieldValue("body", id, "serializable", tostring(not W.getBodySerializable(wid, id))) end)
-		y = y + size.toggle + space.md
 		y = section(ui, "ACTIONS", x, y)
 		y = addButton(ui, "Add Collider", x, y, w, size.controlSm, function() app:addColliderToSelectedBody() end, { variant = "secondary", small = true, name = "inspector_add_collider" })
 		y = addButton(ui, "Add Trigger", x, y, w, size.controlSm, function() app:addTriggerToSelectedBody() end, { variant = "secondary", small = true, name = "inspector_add_trigger" })
 		ui:button("Delete Body", x, y, w, size.controlSm, function() app:deleteSelection() end, { variant = "danger", small = true, name = "delete_body" })
 		y = y + size.controlSm
+		y = divider(ui, x, y, w)
+		y = drawBodySummary(app, id, x, y, w, labelW)
 		return y
 	elseif kind == "collider" then
 		if not W.containsCollider(wid, id) then app:select(nil, nil); return y end
@@ -821,6 +906,7 @@ local function drawInspector(app, layout, x, y, w)
 		badge(ui, shapeLabelText, fg, bg, x + w - bw, y + UI.px(2))
 		y = y + ui.fonts.title:getHeight() + space.md
 		y = addField(ui, "collider_name", "Name", customName or "", x, y, w, labelW, function(text) app:setObjectName("collider", id, text) end)
+		y = addField(ui, "collider_userdata", "Userdata", app:getObjectUserdataSource("collider", id) or "", x, y, w, labelW, function(text) app:setObjectUserdata("collider", id, text) end, { mono = true })
 		y = y + space.xs
 		y = section(ui, "BINDING", x, y)
 		local bodyID = W.getColliderBody(wid, id)
@@ -844,9 +930,15 @@ local function drawInspector(app, layout, x, y, w)
 		ui:toggle("Serializable", x, y + UI.px(2), w, W.getColliderSerializable(wid, id), function() app:setFieldValue("collider", id, "serializable", tostring(not W.getColliderSerializable(wid, id))) end)
 		y = y + size.toggle + UI.px(6)
 		y = y + space.sm
-		y = drawBodySummary(app, W.getColliderBody(wid, id), x, y, w, labelW) + space.sm
 		ui:button("Delete Collider", x, y, w, size.controlSm, function() app:deleteSelection() end, { variant = "danger", small = true, name = "delete_collider" })
 		y = y + size.controlSm
+		if bodyID and bodyID ~= 0 and W.hasBody(wid, bodyID) then
+			y = divider(ui, x, y, w)
+			y = section(ui, t("Body #%d  %s", bodyID, bodyTypeLabel(T, W.getBodyType(wid, bodyID))), x, y)
+			y = drawBodyEditor(app, bodyID, x, y, w, labelW, "linked_", true)
+			y = divider(ui, x, y, w)
+			y = drawBodySummary(app, bodyID, x, y, w, labelW)
+		end
 		return y
 	elseif kind == "trigger" then
 		if not W.containsTrigger(wid, id) then app:select(nil, nil); return y end
@@ -860,6 +952,7 @@ local function drawInspector(app, layout, x, y, w)
 		badge(ui, shapeLabelText, fg, bg, x + w - bw, y + UI.px(2))
 		y = y + ui.fonts.title:getHeight() + space.md
 		y = addField(ui, "trigger_name", "Name", customName or "", x, y, w, labelW, function(text) app:setObjectName("trigger", id, text) end)
+		y = addField(ui, "trigger_userdata", "Userdata", app:getObjectUserdataSource("trigger", id) or "", x, y, w, labelW, function(text) app:setObjectUserdata("trigger", id, text) end, { mono = true })
 		y = y + space.xs
 		y = section(ui, "BINDING", x, y)
 		local bodyID = W.getTriggerBody(wid, id)
@@ -879,9 +972,15 @@ local function drawInspector(app, layout, x, y, w)
 		ui:toggle("Serializable", x, y + UI.px(2), w, W.getTriggerSerializable(wid, id), function() app:setFieldValue("trigger", id, "serializable", tostring(not W.getTriggerSerializable(wid, id))) end)
 		y = y + size.toggle + UI.px(6)
 		y = y + space.sm
-		y = drawBodySummary(app, bodyID, x, y, w, labelW) + space.sm
 		ui:button("Delete Trigger", x, y, w, size.controlSm, function() app:deleteSelection() end, { variant = "danger", small = true, name = "delete_trigger" })
 		y = y + size.controlSm
+		if bodyID and bodyID ~= 0 and W.hasBody(wid, bodyID) then
+			y = divider(ui, x, y, w)
+			y = section(ui, t("Body #%d  %s", bodyID, bodyTypeLabel(T, W.getBodyType(wid, bodyID))), x, y)
+			y = drawBodyEditor(app, bodyID, x, y, w, labelW, "linked_", true)
+			y = divider(ui, x, y, w)
+			y = drawBodySummary(app, bodyID, x, y, w, labelW)
+		end
 		return y
 	end
 	return y
@@ -1201,7 +1300,7 @@ local function drawRight(app, layout)
 	local contentBottom = y + app.rightScroll
 	app.rightScrollMax = math.max(0, contentBottom - (right.y + right.h) + UI.px(10))
 	if app.rightScroll > app.rightScrollMax then app.rightScroll = app.rightScrollMax end
-	drawScrollbar(ui, right.x + right.w - size.scrollbar - UI.px(5), clipY + UI.px(4), size.scrollbar, viewH - UI.px(8), app.rightScroll, app.rightScrollMax)
+	drawScrollbar(ui, right.x + right.w - size.scrollbar - UI.px(5), clipY + UI.px(4), size.scrollbar, viewH - UI.px(8), app.rightScroll, app.rightScrollMax, { target = "right", name = "scroll_right", app = app })
 end
 
 local function drawLayerEditor(app)
@@ -1272,6 +1371,7 @@ local function drawLayerEditor(app)
 	local contentH = headerH + #names * rowH + UI.px(4)
 	app.layerEditorScrollMax = math.max(0, contentH - viewH)
 	if app.layerEditorScroll > app.layerEditorScrollMax then app.layerEditorScroll = app.layerEditorScrollMax end
+	drawScrollbar(ui, x + w - UI.px(8), clipY + UI.px(4), UI.px(6), viewH - UI.px(8), app.layerEditorScroll or 0, app.layerEditorScrollMax, { target = "layerEditor", name = "layer_scrollbar", app = app })
 	if maxColsShown then
 		-- Still usable: cells remain clickable; layer names can be shortened for many layers.
 	end
@@ -1371,6 +1471,7 @@ local function drawScriptEditor(app)
 	local lines = ed.lines
 	local maxScroll = math.max(0, #lines - rows)
 	ed.scroll = math.max(0, math.min(ed.scroll or 0, maxScroll))
+	app.scriptEditorScrollMax = maxScroll
 	ed.rect = { x = rightX, y = codeTop, w = rightW, h = codeH, codeX = codeX, codeY = codeY, codeW = codeW, codeH = codeH - padY * 2, lineH = lineH, rows = rows }
 	local selAR, selAC, selCR, selCC = app:scriptSelectionRange()
 	ui:pushClip(rightX, codeTop, rightW, codeH)
@@ -1396,11 +1497,9 @@ local function drawScriptEditor(app)
 	end
 	ui:popClip()
 	if maxScroll > 0 then
-		local sbW = UI.px(4)
+		local sbW = UI.px(5)
 		local trackH = codeH - padY * 2
-		local thumbH = math.max(UI.px(18), math.floor(trackH * rows / #lines))
-		local thumbY = codeTop + padY + math.floor((trackH - thumbH) * (ed.scroll / maxScroll))
-		ui:rect(rightX + rightW - sbW - UI.px(3), thumbY, sbW, thumbH, sbW * 0.5, theme.borderStrong)
+		drawScrollbar(ui, rightX + rightW - sbW - UI.px(3), codeTop + padY, sbW, trackH, ed.scroll or 0, maxScroll, { target = "scriptEditor", name = "script_scrollbar", app = app })
 	end
 
 	-- Footer: status and guidance

@@ -377,6 +377,7 @@ function UI:addHit(x, y, w, h, onClick, opts)
 	if opts then
 		if opts.cursor then hit.cursor = opts.cursor end
 		if opts.isField then hit.isField = true end
+		if opts.scroll then hit.scroll = opts.scroll end
 	end
 	self.hits[#self.hits + 1] = hit
 	return hit

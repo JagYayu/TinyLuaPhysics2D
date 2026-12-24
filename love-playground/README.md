@@ -17,7 +17,7 @@ with mouse world coordinates and Dynamic-only Awake counts, and sleeping-aware
 stay events with a sleep_watch sample script.
 
 > **Recommended distribution:** download
-> [`../dist/TinyLuaPhysics2D-Playground-win64-v0.12.0.zip`](../dist/TinyLuaPhysics2D-Playground-win64-v0.12.0.zip),
+> [`../dist/TinyLuaPhysics2D-Playground-win64-v0.12.1.zip`](../dist/TinyLuaPhysics2D-Playground-win64-v0.12.1.zip),
 > extract it, and run `TinyLuaPhysics2D-Playground.exe`; it bundles the LOVE 11.5
 > runtime and both engine builds, so no LOVE installation is needed. Running
 > `python .tools/dev/tools/package_playground.py` locally generates the extracted
@@ -30,6 +30,15 @@ resolves `../dist/TinyLuaPhysics2D.lua` (standard build) or
 that contains `main.lua`. Rebuild the distributions with
 `python .tools/dev/tools/build.py` and the playground picks them up on the next
 launch (or press the build button in the toolbar).
+
+## v0.12.1 highlights
+
+- **Inspector linkage**: selecting a Collider, Trigger or Joint appends an editable **belonging body** editor (name, userdata, transform, dynamics, wake/sleep, flags) followed by a read-only **BODY INFO** summary; divider rules separate Tool Strength, the object and the linked body.
+- **Click vs locate**: a single click preserves the Inspector scroll position; double-click a viewport object or list row to locate it and center the camera. Left, right, layer matrix and script editor scrollbars can be dragged.
+- **Object userdata**: each Body, Collider, Trigger and Joint has a Name and a Userdata source beginning with `return` and returning a table. Sources run in a safe sandbox and mounted scripts read deep copies via `world.get<Kind>UserData`.
+- **Custom presets**: the Presets section gains Preset name/description fields plus Save preset and Delete preset. Custom presets are stored as `presets/<id>.json` under the active save directory, reload from disk, and validate completely before replacing the live scene.
+- **Performance Monitor overlay**: dimmed in-page panel with six charts — Script callbacks, Engine physics, Frame total, Lua memory (MB), allocation delta (MB/frame) and GC reclaimed (MB/s) — plus FPS, peak memory, GC events and uptime summary. Pause, Clear and Escape still work.
+- **Performance preset and engine**: the Performance preset enables sleeping by default; CCD now supports Point, Line and Grid shapes; SpatialHashMap and the dirty-collider queue were made allocation-free in steady state.
 
 ## v0.12.0 highlights
 
@@ -114,7 +123,7 @@ launch (or press the build button in the toolbar).
 - **Standalone release package.** `python .tools/dev/tools/package_playground.py`
   builds `dist/TinyLuaPhysics2D-Playground-win64/` (fused
   `TinyLuaPhysics2D-Playground.exe` plus LOVE DLLs, README, license) and
-  `dist/TinyLuaPhysics2D-Playground-win64-v0.12.0.zip`. The `.love` archive includes
+  `dist/TinyLuaPhysics2D-Playground-win64-v0.12.1.zip`. The `.love` archive includes
   `engine/standard.lua` and `engine/minified.lua` fallbacks; the source folder
   keeps no separate engine copy.
 
@@ -273,7 +282,7 @@ prismatic slider, and a welded pair resting on the floor.
 
 ## Automated checks
 
-Both builds pass 45 smoke checks and **2195 selftest checks** (including JSON and
+Both builds pass 45 smoke checks and **2314 selftest checks** (including JSON and
 theme round-trips/export, theme typography and live font/font-scale/UI-scale
 application, font discovery and fallback, configurable save directories with
 redirect/CLI-override/corrupt-config fallback, slot and bulk deletion, Bounce

@@ -5,6 +5,7 @@
 
 local Savedir = require("savedir")
 local Platform = require("platform")
+local Json = require("json")
 
 local Scripts = {}
 
@@ -270,6 +271,43 @@ local function makeDrawAPI(app, Render, UI)
 	return draw
 end
 
+local function loadUserdata(source)
+	if type(source) ~= "string" then return nil, "userdata source must be a string" end
+	local clean = trim(source)
+	if clean == "" then return nil end
+	local rest = clean:sub(7)
+	if clean:sub(1, 6) ~= "return" or rest:match("^[%w_]") then
+		return nil, "userdata source must start with 'return'"
+	end
+	local env = {}
+	local base = {
+		assert = assert, error = error, ipairs = ipairs, next = next, pairs = pairs,
+		pcall = pcall, xpcall = xpcall, select = select, tonumber = tonumber, tostring = tostring,
+		type = type, unpack = table.unpack or unpack, setmetatable = setmetatable, getmetatable = getmetatable,
+		rawget = rawget, rawset = rawset, rawequal = rawequal,
+	}
+	for k, v in pairs(base) do env[k] = v end
+	for _, libName in ipairs({ "math", "string", "table", "utf8", "bit" }) do
+		local lib = rawget(_G, libName)
+		if type(lib) == "table" then env[libName] = copyLib(lib) end
+	end
+	env._G = env
+	local chunk, err = load(clean, "@userdata.lua", "t", env)
+	if not chunk then return nil, "load error: " .. tostring(err) end
+	if jitOff then pcall(jitOff, chunk, true) end
+	local ok, result = runBudget(function() return chunk() end, Scripts.CALLBACK_BUDGET)
+	if not ok then return nil, tostring(result) end
+	if type(result) ~= "table" then return nil, "userdata source must return a table" end
+	local encodedOk, encoded = pcall(Json.encode, result, { indent = 2 })
+	if not encodedOk then return nil, "userdata must contain JSON-compatible data: " .. tostring(encoded) end
+	local decoded
+	local decodeOk, decodeErr = pcall(function() decoded = Json.decode(encoded) end)
+	if not decodeOk or type(decoded) ~= "table" then return nil, "userdata must return a table" end
+	return decoded
+end
+
+Scripts.loadUserdata = loadUserdata
+
 local function makeWorldAPI(app, session, runtime)
 	local W = app.T.World
 	local T = app.T
@@ -380,6 +418,36 @@ local function makeWorldAPI(app, session, runtime)
 	function api.getJointBodies(id) check(); return W.getJointBodies(worldID, id) end
 	function api.getJointAnchor1(id) check(); return W.getJointAnchor1(worldID, id) end
 	function api.getJointAnchor2(id) check(); return W.getJointAnchor2(worldID, id) end
+	local function checkKind(kind)
+		if kind ~= "body" and kind ~= "collider" and kind ~= "trigger" and kind ~= "joint" then
+			error("unknown object kind: " .. tostring(kind), 0)
+		end
+	end
+	function api.getName(kind, id)
+		check()
+		checkKind(kind)
+		if app.getObjectName then return app:getObjectName(kind, id) end
+		return nil
+	end
+	function api.getUserData(kind, id)
+		check()
+		checkKind(kind)
+		if app.getObjectUserdata then return app:getObjectUserdata(kind, id) end
+		return nil
+	end
+	for _, kind in ipairs({ "body", "collider", "trigger", "joint" }) do
+		local kindTitle = kind:sub(1, 1):upper() .. kind:sub(2)
+		api["get" .. kindTitle .. "Name"] = function(id)
+			check()
+			if app.getObjectName then return app:getObjectName(kind, id) end
+			return nil
+		end
+		api["get" .. kindTitle .. "UserData"] = function(id)
+			check()
+			if app.getObjectUserdata then return app:getObjectUserdata(kind, id) end
+			return nil
+		end
+	end
 	function api.log(...)
 		local parts = {}
 		for i = 1, select("#", ...) do parts[#parts + 1] = tostring(select(i, ...)) end
