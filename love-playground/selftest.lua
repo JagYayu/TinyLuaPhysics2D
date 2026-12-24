@@ -2383,7 +2383,7 @@ function SelfTest:runV113()
 	Savedir.init({ args = {} })
 	app:refreshUIMetrics()
 	removeTree(baseRel)
-	check(Savedir.getRoot() ~= rootAbs and saveRootNow == rootAbs, "temporary v0.11.3 save root cleaned")
+	check(Savedir.getRoot() ~= rootAbs and saveRootNow == rootAbs, "temporary v0.11.4 save root cleaned")
 	app.running = false
 	app:storeActiveSession()
 	yieldFrame()

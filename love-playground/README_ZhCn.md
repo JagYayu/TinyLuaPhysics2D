@@ -9,7 +9,7 @@ TinyLuaPhysics2D：查看与编辑实体、拖动刚体、调节求解器与固�
 删除、调试材质标签、关节（Joints）预设与叠加显示、五种编辑工具、按住持续施力、
 层与碰撞矩阵编辑器、沙盒脚本运行时与编辑器，以及检查器中对动态刚体的施力/旋转控件。
 
-> **推荐使用方式：** 下载 [`../dist/TinyLuaPhysics2D-Playground-win64-v0.11.3.zip`](../dist/TinyLuaPhysics2D-Playground-win64-v0.11.3.zip)，
+> **推荐使用方式：** 下载 [`../dist/TinyLuaPhysics2D-Playground-win64-v0.11.4.zip`](../dist/TinyLuaPhysics2D-Playground-win64-v0.11.4.zip)，
 > 解压后运行 `TinyLuaPhysics2D-Playground.exe` 即可；它已内置 LOVE 11.5 运行时与两份引擎构建，
 > 无需安装 LOVE。在本地运行 `python .tools/dev/tools/package_playground.py` 会生成解压好的
 > `../dist/TinyLuaPhysics2D-Playground-win64/` 文件夹（已被 git 忽略）。下方的源码启动方式
@@ -19,6 +19,10 @@ TinyLuaPhysics2D：查看与编辑实体、拖动刚体、调节求解器与固�
 读取仓库里的 `../dist/TinyLuaPhysics2D.lua`（standard 构建）或
 `../dist/TinyLuaPhysics2DMinified.lua`（minified 构建）。重新执行
 `python .tools/dev/tools/build.py` 后，重启游乐场或点击工具栏里的构建切换按钮即可加载最新版本。
+
+## v0.11.4 更新要点
+
+- **大世界性能**：增量维护 Dynamic/Kinematic/Static 碰撞体索引列表、脏碰撞体同步、材质校验缓存与活跃宽相列表。在 Performance 预设的合成 LuaJIT 基准中，全部清醒从 45.9 ms/步降到 12.1 ms/步，全部动态刚体休眠从 21.2 ms/步降到 0.13 ms/步；行为保持不变。
 
 ## v0.11.3 更新要点
 
@@ -70,7 +74,7 @@ TinyLuaPhysics2D：查看与编辑实体、拖动刚体、调节求解器与固�
   以及二次确认删除单个或全部存档；`--save-dir=<路径>` 可单次启动覆盖。
 - **独立发布包**：运行 `python .tools/dev/tools/package_playground.py` 生成
   `dist/TinyLuaPhysics2D-Playground-win64/`（融合 LOVE 11.5 的 `TinyLuaPhysics2D-Playground.exe`、
-  DLL、README 与许可证）以及 `dist/TinyLuaPhysics2D-Playground-win64-v0.11.3.zip`。
+  DLL、README 与许可证）以及 `dist/TinyLuaPhysics2D-Playground-win64-v0.11.4.zip`。
   `.love` 归档内置 `engine/standard.lua` 与 `engine/minified.lua` 回退副本；源码目录不额外放置引擎副本。
 
 ## 环境要求

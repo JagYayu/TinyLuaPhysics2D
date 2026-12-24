@@ -2,7 +2,7 @@
 
 [English](API.md) | **简体中文** · [README](../README_ZhCn.md) · [基准测试](BENCHMARKS_ZhCn.md) · [更新日志](CHANGELOG_ZhCn.md)
 
-本参考对应 TinyLuaPhysics2D **0.11.3**。本库是单文件纯 Lua 实现，无外部依赖。所有公开模块都挂在 `require` 返回的表上（直接加载文件时即全局 `TLP2D`）。
+本参考对应 TinyLuaPhysics2D **0.11.4**。本库是单文件纯 Lua 实现，无外部依赖。所有公开模块都挂在 `require` 返回的表上（直接加载文件时即全局 `TLP2D`）。
 
 ## 1. 约定与类型
 
@@ -666,7 +666,7 @@ TriggerObject：除材质方法外与 ColliderObject 相同：`getID`、`getWorl
 - 世界快照按名称保存材质，不内嵌材质/形状/层注册表；恢复前需确保这些注册表已有引用项。
 - `Serializer.Default` 仅支持有限数、布尔、字符串与表；任意 userdata/函数不能序列化。
 
-## 17. 迁移说明（0.6.x → 0.11.3）
+## 17. 迁移说明（0.6.x → 0.11.4）
 
 - 刚体不再携带形状或材质。创建碰撞体（`World.createCollider(worldID)`），设置形状/材质/层，再用 `World.setColliderBody(worldID, colliderID, bodyID, ...)` 绑定。刚体工厂只接收 `worldID` 并在 `(0, 0)` 创建；用 `setBodyPosition`/`setBodyRotation` 设置位姿。旧 `setBodyShape*`、`getBodyShape*`、`setBodyMaterial`、`getBodyMaterial`、`getBodyData`、`getBodyRadius`、`getBodyVertices`、`getBodyShapeRadiusOrVertices` 已移除。
 - `TLP2D.Body.DefaultMaterial` → `TLP2D.Collider.DefaultMaterial`。`Material.reset(true)` 移除内置材质并令默认材质为 nil（推进有形状 Dynamic 碰撞体前需先创建/注册材质）。
@@ -678,6 +678,7 @@ TriggerObject：除材质方法外与 ColliderObject 相同：`getID`、`getWorl
 - 0.10.1 中移除了 `WorldObject:createCollider` / `createTrigger`，改用 `WorldObject:newCollider` / `newTrigger`（`BodyObject` 仍保留 `createCollider` / `createTrigger`）。OO 方法改为显式定义，不再在加载时生成；内部嵌套的 `physicsInternal.*` 辅助表已展平；标准版分发文件由 StyLua 格式化。
 - 0.10.2 以 DPI 感知的设计 token 系统重构了 Physics Playground 界面，并修复输入框双击/再次点击时的崩溃；引擎物理 API 未变。详见 [CHANGELOG_ZhCn.md](CHANGELOG_ZhCn.md) 与 [love-playground/DESIGN.md](../love-playground/DESIGN.md)。
 - 0.11.0 为刚体和关节新增力/冲量接口（`World.applyForce`、`applyTorque`、`applyForceAtPoint`、`applyImpulse`、`applyAngularImpulse`、`applyImpulseAtPoint`、`clearBodyForces`、`clearForces`、`getBodyForce`、`getBodyTorque`）以及四种关节（`TLP2D.Joint.Type`：Distance、Revolute、Weld、Prismatic）的 `World.createJoint`/`destroyJoint`/访问器、`JointObject` 和 BodyObject 力方法。快照升级为版本 3，`WorldFlags.Joints = 16`（默认 flags 31 表示全部）；仍可读取旧 v2 快照。`World.clearBodies` 与 `destroyBody` 会级联清理关节。0.11.0 以增补为主；Physics Playground 新增 Joints 预设、关节叠加显示、推力/旋转控件及关节存档/复制支持。详见 [CHANGELOG_ZhCn.md](CHANGELOG_ZhCn.md)。
+- 0.11.4 的 Physics Playground/引擎不再在每个物理步扫描所有刚体与碰撞体：Dynamic/Kinematic 刚体、有形状的 Static 碰撞体、边界命中、脏碰撞体与活跃宽相碰撞体都维护在增量索引列表中；触发器同步只处理脏碰撞体；材质校验与静态广播缓存改为增量更新。公开 API 与行为不变，但大型世界（例如 10,000 静态体的 Performance 预设）在刚体静止/休眠时快得多。引擎测试：30 个文件、5130 项。
 - 0.11.3 引擎新增 Point（点质量）与 Line（零厚度线段）形状（`Shape.Type.Point = 4`、`Shape.Type.Line = 5`），带碰撞体/触发器 setter、getter、OO 包装器、脚本门面与序列化支持（仍为快照 v3），并遵循严格零面积碰撞规则。几何编辑（形状、局部位置/旋转、碰撞体重新绑定刚体）现在会通过旧/新 AABB 与接触/关节岛屿唤醒相邻休眠 Dynamic 刚体。游乐场修复了打开存档/脚本文件夹按钮（通过加载 `shell32.ShellExecuteW`），新增 Performance 性能预设（10,000 个静态 + 240 个动态刚体）、视口裁剪、对象列表虚拟化与 Point/Line 形状编辑。生成的打包文件夹仍被 git 忽略；其余引擎 API 保持增补兼容。
 - 0.11.2 的引擎 API 与 0.11.1 保持一致，本版本主要更新 Physics Playground：关节列表与筛选、视口关节拾取、关节检查器编辑、自定义关节名称与槽位持久化、自动创建缺失目录的文件夹打开修复，以及独立可执行文件内嵌应用图标。生成的独立文件夹 `dist/TinyLuaPhysics2D-Playground-win64/` 已被 git 忽略，发布压缩包仍随 git 跟踪。
 - 0.11.1 的引擎 API 与 0.11.0 保持一致，本版本主要更新 Physics Playground（SemiBold 默认字体、预设重力 −9.81、Move/Rotate/Push/Torque/Scale 工具、按住持续施力、碰撞体/触发器列表筛选、自定义层与碰撞矩阵编辑、沙盒脚本与编辑器、修复嵌套存档目录创建、在 `dist/` 中提供 Windows 独立发布包）。

@@ -569,11 +569,18 @@ over recomputing values in hot loops.
    scaling and non-colour state cues, update `DESIGN.md` if the system changes,
    and re-run both builds' smoke/selftest plus a real-window check.
 
+### Large-world incremental tracking (v0.11.4)
+
+- Maintain per-world index lists instead of scanning every body/collider: dynamicBodyIDs, kinematicBodyIDs, shaped Static collider list (staticShapedColliderIDs + index), dirtyColliderIDs, activeColliderIDs, and boundaryBodyIDs. Keep them in sync in create/destroy/clear/restore/attach/remove/shape changes.
+- Queue a collider only when its transform/AABB changes (markShapeCacheDirty(cache, worldData, colliderID) with dirtyQueued guard); sync the queue at the start of broadphase/trigger events and never allocate a new list per step.
+- Cache material validation behind physicsInternal.materialsRevision and worldData.materialValidationDirty; bump the revision in Material.register/reset/deserialize and mark the world dirty on collider material/attach/shape changes.
+- Regression coverage lives in .tools/dev/tests/test_world_optimization.lua; behaviour must remain identical to full scans. Verification gates: 5130 engine tests across 18 configs and 30 files.
+
 ### Point/Line shapes, geometry wake and large-scene UI (v0.11.3)
 
 - Shapes: `Point = 4` (payload `0`, point mass = density, inertia = mass × offset²) and `Line = 5` (`{x1,y1,x2,y2}`, mass = density × length, inertia includes L²/12 and center offset²). Zero-area pairs (Point–Point, Point–Line, Line–Line) never collide or trigger. CCD skips Point/Line colliders; regular narrowphase still runs.
 - Any collider geometry mutation (shape, local position/rotation, rebind) must collect the old AABB, current contact/joint islands and the new AABB, wake the Dynamic bodies in that set, then reset contacts. Trigger mutations never wake colliders. Keep the helper logic on `worldInternal` (no new top-level locals; Lua 5.1 has a ~200-local main-chunk limit).
 - Playground large scenes: never build per-frame full lists of object hit buttons. `panels.lua` `drawList` creates only visible rows and records `app.listVirtualStats`; `render.lua` culls by visible world bounds and records `app.renderStats`. Throttle automatic refresh (`App:refreshLists`/`refreshStats` at most every 0.15 s) and keep `logQuiet` event classes counting without logging.
 - File opening on Windows must load `shell32` with `ffi.load` before calling `ShellExecuteW` and resolve symbols in `Platform.checkWindowsOpener()`; keep the `explorer.exe` fallback. `openDirectory` remains injectable (`opener`, `dryRun`) for tests.
-- Verification gates: LOVE smoke 45 / selftest 2057 both builds and packaged `.love`/fused exe; engine suite 5040 tests across 18 configs and 29 files; globals audit GSET=0; StyLua check; README examples; rockspec lint.
+- Verification gates: LOVE smoke 45 / selftest 2057 both builds and packaged `.love`/fused exe; engine suite 5130 tests across 18 configs and 30 files; globals audit GSET=0; StyLua check; README examples; rockspec lint.
 - Planning: use the planning-with-files skill. Initialize with `powershell.exe -NoProfile -ExecutionPolicy Bypass -File <skill>/scripts/init-session.ps1 "<task>"` (execution policy blocks direct `&` in this environment); validate with `check-complete.ps1 -Validate -PlanFile <abs path>`; keep `.planning/` untracked/local.

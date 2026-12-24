@@ -6,6 +6,18 @@ All notable versions of TinyLuaPhysics2D. The library is a single pure-Lua file 
 
 Maintenance: TinyLuaPhysics was originally created and maintained by JagYayu (v0.3). Since v0.4.0, TinyLuaPhysics2D has been directed and maintained by JagYayu, with AI assisting in implementation, testing, documentation, and benchmarking.
 
+## 0.11.4
+
+### Changed
+
+- **Large-world performance.** Removed per-step scans over every body and collider. Dynamic and Kinematic bodies, shaped Static colliders, boundary-hit bodies, dirty colliders and active broadphase colliders are now maintained in incremental index lists; only awake dynamics and moving kinematics are integrated/queried/calculated, static colliders are broadcast from a cached list, trigger sync runs only for dirty colliders, material validation is invalidated by a Material registry revision instead of scanning colliders every substep, and pending forces are cleared only from Dynamic bodies. Behaviour and public APIs are unchanged.
+- On a 10,000-static / 240-dynamic synthetic preset (LuaJIT 2.1, 8 velocity / 4 position iterations, fixed 1/60), old v0.11.3 averaged **45.9 ms/step** awake and **21.2 ms/step** with all dynamics manually asleep; v0.11.4 averages **12.1 ms/step** awake and **0.13 ms/step** asleep, with zero-dynamics worlds at **0.02 ms/step**. Build time drops from ~2.4 s to ~0.2 s.
+
+### Tests
+
+- New test_world_optimization.lua (5 tests): large static field with sleeping dynamics stays quiescent and in contact; dirty collider/trigger sync; dynamic/kinematic body list removal and re-add; material revision cache invalidation; deserialize rebuilds all tracking lists.
+- Engine suite: 5130 tests across 18 runtime/build configurations and 30 files. LOVE smoke 45 checks and selftest 2057 checks pass for standard, minified and packaged builds.
+
 ## 0.11.3
 
 ### Added

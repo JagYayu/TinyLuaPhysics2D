@@ -14,7 +14,7 @@ forces, a layer/collision-matrix editor, a sandboxed script runtime and editor,
 and Inspector force controls for Dynamic bodies.
 
 > **Recommended distribution:** download
-> [`../dist/TinyLuaPhysics2D-Playground-win64-v0.11.3.zip`](../dist/TinyLuaPhysics2D-Playground-win64-v0.11.3.zip),
+> [`../dist/TinyLuaPhysics2D-Playground-win64-v0.11.4.zip`](../dist/TinyLuaPhysics2D-Playground-win64-v0.11.4.zip),
 > extract it, and run `TinyLuaPhysics2D-Playground.exe`; it bundles the LOVE 11.5
 > runtime and both engine builds, so no LOVE installation is needed. Running
 > `python .tools/dev/tools/package_playground.py` locally generates the extracted
@@ -27,6 +27,10 @@ resolves `../dist/TinyLuaPhysics2D.lua` (standard build) or
 that contains `main.lua`. Rebuild the distributions with
 `python .tools/dev/tools/build.py` and the playground picks them up on the next
 launch (or press the build button in the toolbar).
+
+## v0.11.4 highlights
+
+- **Large-world speed**: incremental Dynamic/Kinematic/Static-collider index lists, dirty-collider sync, cached material validation and active-list broadphase. On the Performance preset a synthetic LuaJIT benchmark improved from 45.9 ms/step awake and 21.2 ms/step with all dynamics asleep to 12.1 ms/step awake and 0.13 ms/step asleep; behaviour is unchanged.
 
 ## v0.11.3 highlights
 
@@ -97,7 +101,7 @@ launch (or press the build button in the toolbar).
 - **Standalone release package.** `python .tools/dev/tools/package_playground.py`
   builds `dist/TinyLuaPhysics2D-Playground-win64/` (fused
   `TinyLuaPhysics2D-Playground.exe` plus LOVE DLLs, README, license) and
-  `dist/TinyLuaPhysics2D-Playground-win64-v0.11.3.zip`. The `.love` archive includes
+  `dist/TinyLuaPhysics2D-Playground-win64-v0.11.4.zip`. The `.love` archive includes
   `engine/standard.lua` and `engine/minified.lua` fallbacks; the source folder
   keeps no separate engine copy.
 

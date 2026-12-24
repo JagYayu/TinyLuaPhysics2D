@@ -410,10 +410,14 @@ slot/bulk deletion and corruption fallbacks on both builds.
 - **Packaging.** `pe_icon.py` embeds the 16–256 px icon set into the fused LOVE executable before the `.love` archive is appended. The generated `dist/TinyLuaPhysics2D-Playground-win64/` folder is git-ignored; the versioned ZIP is the tracked release artifact.
 - **Verification.** LOVE smoke 45 / selftest 1946 for standard, minified and packaged `.love`; fused executable smoke/selftest; icon resources checked with pefile and by extracting the associated icon.
 
+## v0.11.4 large-world performance tracking
+
+The engine tracks Dynamic and Kinematic bodies, shaped Static colliders, boundary-hit bodies, dirty colliders and active broadphase colliders in maintained lists instead of scanning every body/collider each substep. The Playground needs no UI changes for this release; its Performance preset benefits directly. Verification: engine suite 5130 tests across 30 files; LOVE smoke 45 + selftest 2057 both builds and packaged builds.
+
 ## v0.11.3 point/line shapes, performance preset and wake propagation
 
 - **Point/Line shapes.** Shape sections offer None/Circle/Rect/Poly/Point/Line in a two-row grid. Point renders as a dot with a crosshair; Line renders as a segment with endpoint handles, and the Inspector edits `line_x1`, `line_y1`, `line_x2`, `line_y2` in collider-local coordinates. Picking computes point distance and segment distance with screen-space tolerances.
 - **Performance preset.** 10,000 static bodies in a 100×100 grid and 240 dynamic bodies; viewport culling uses `app.renderBounds` for colliders, triggers, debug AABBs, material labels and body markers, and the renderer records `app.renderStats`. Left object lists are virtualized to visible rows using `app.listVirtualStats`; list and stat refresh is throttled during simulation. Event logging can be quieted while counts still increment.
 - **Wake propagation.** Collider geometry changes (shape, local pose, owner rebind) wake Dynamic bodies in the old/new AABB plus contact/joint islands before resetting contacts. Trigger edits do not wake bodies.
 - **Folder actions.** `platform.lua` loads `shell32` and `kernel32` with `ffi.load` and resolves symbols before any open action, with an explorer fallback.
-- **Verification.** LOVE smoke 45 / selftest 2057 for standard, minified, packaged `.love` and fused executable; engine suite 5040 tests (29 files).
+- **Verification.** LOVE smoke 45 / selftest 2057 for standard, minified, packaged `.love` and fused executable; engine suite 5130 tests (30 files).
