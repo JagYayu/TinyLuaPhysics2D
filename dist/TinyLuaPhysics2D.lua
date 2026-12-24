@@ -1,4 +1,4 @@
--- TinyLuaPhysics2D v0.11.2
+-- TinyLuaPhysics2D v0.11.3
 -- A tiny 2D physics engine written in pure Lua, licensed under WTFPL.
 -- Original v0.3 by JagYayu; hardening and completion of unfinished modules.
 --
@@ -19,7 +19,7 @@ local physicsInternal = {}
 
 --- Semantic version of the library.
 ---@type string
-TLP2D.version = "0.11.2"
+TLP2D.version = "0.11.3"
 
 --#region Public type definitions
 
@@ -2853,6 +2853,295 @@ function TLP2D.Collision.contactPolygonWithCircle(vertices1, x2, y2)
 	return collisionNewContact(1, closestX, closestY)
 end
 
+do
+	local function collisionPointStrictlyInsidePolygon(vertices, x, y)
+		if not collisionPointInConvexPolygon(vertices, x, y) then
+			return nil, 0, 0, 0, 0, 0
+		end
+		local closestX, closestY, sqDist, edgeIndex = collisionClosestPointOnPolygon(vertices, x, y)
+		if sqDist <= epsilon * epsilon then
+			return nil, 0, 0, 0, 0, 0
+		end
+		local distance = math_sqrt(sqDist)
+		return distance, (x - closestX) / distance, (y - closestY) / distance, edgeIndex, closestX, closestY
+	end
+
+	local function collisionLineWithCircle(x1, y1, x2, y2, circleX, circleY, radius)
+		if not (isNumber(x1) and isNumber(y1) and isNumber(x2) and isNumber(y2)) then
+			return nil, 0, 0, 0, 0
+		end
+		local lineDX, lineDY = x2 - x1, y2 - y1
+		if lineDX * lineDX + lineDY * lineDY <= epsilon * epsilon then
+			return nil, 0, 0, 0, 0
+		end
+		if not isNumber(circleX) or not isNumber(circleY) or not isNumber(radius) or radius <= 0 then
+			return nil, 0, 0, 0, 0
+		end
+		local closestX, closestY, sqDist = TLP2D_Vector_findClosestPointToSegment(circleX, circleY, x1, y1, x2, y2)
+		if sqDist >= radius * radius then
+			return nil, 0, 0, 0, 0
+		end
+		local distance = math_sqrt(sqDist)
+		local normalX, normalY
+		if distance > epsilon then
+			normalX, normalY = (circleX - closestX) / distance, (circleY - closestY) / distance
+		else
+			local length = math_sqrt(lineDX * lineDX + lineDY * lineDY)
+			normalX, normalY = -lineDY / length, lineDX / length
+		end
+		return radius - distance, normalX, normalY, closestX, closestY
+	end
+
+	local function collisionClipLineToPolygon(vertices, x1, y1, x2, y2)
+		local count = #vertices
+		for i = 1, count do
+			local vertex = vertices[i]
+			local nx, ny = collisionEdgeOutwardNormal(vertices, i)
+			local s1 = (x1 - vertex[1]) * nx + (y1 - vertex[2]) * ny
+			local s2 = (x2 - vertex[1]) * nx + (y2 - vertex[2]) * ny
+			if s1 > 0 and s2 > 0 then
+				return {}
+			elseif s1 > 0 then
+				local t = s1 / (s1 - s2)
+				x1, y1 = x1 + (x2 - x1) * t, y1 + (y2 - y1) * t
+			elseif s2 > 0 then
+				local t = s1 / (s1 - s2)
+				x2, y2 = x1 + (x2 - x1) * t, y1 + (y2 - y1) * t
+			end
+		end
+		local dx, dy = x2 - x1, y2 - y1
+		if dx * dx + dy * dy <= epsilon * epsilon then
+			return { { x1, y1 } }
+		end
+		return { { x1, y1 }, { x2, y2 } }
+	end
+
+	local function collisionLineWithPolygon(vertices, x1, y1, x2, y2)
+		if not collisionPolygonIsUsable(vertices) then
+			return nil, 0, 0, 0, nil
+		end
+		if not (isNumber(x1) and isNumber(y1) and isNumber(x2) and isNumber(y2)) then
+			return nil, 0, 0, 0, nil
+		end
+		local dx, dy = x2 - x1, y2 - y1
+		if dx * dx + dy * dy <= epsilon * epsilon then
+			return nil, 0, 0, 0, nil
+		end
+		local count = #vertices
+		local minDepth = math_huge
+		local bestEdge = 0
+		local bestNX, bestNY = 0, 0
+		for i = 1, count do
+			local vertex = vertices[i]
+			local nx, ny = collisionEdgeOutwardNormal(vertices, i)
+			local s1 = (x1 - vertex[1]) * nx + (y1 - vertex[2]) * ny
+			local s2 = (x2 - vertex[1]) * nx + (y2 - vertex[2]) * ny
+			if s1 >= 0 and s2 >= 0 then
+				return nil, 0, 0, 0, nil
+			end
+			local smaller = s1 < s2 and s1 or s2
+			local depth = -smaller
+			if depth > epsilon and depth < minDepth then
+				minDepth = depth
+				bestEdge = i
+				bestNX, bestNY = nx, ny
+			end
+		end
+		if bestEdge == 0 then
+			return nil, 0, 0, 0, nil
+		end
+		local clipped = collisionClipLineToPolygon(vertices, x1, y1, x2, y2)
+		if #clipped == 0 then
+			return nil, 0, 0, 0, nil
+		end
+		return minDepth, bestNX, bestNY, bestEdge, clipped
+	end
+
+	local function collisionWorldShapeParts(shape, shapeData, cache)
+		if shape == TLP2D.Shape.Type.Circle then
+			return "circle", cache.worldX, cache.worldY, shapeData
+		elseif shape == TLP2D.Shape.Type.Rectangle or shape == TLP2D.Shape.Type.Polygon then
+			return "polygon", cache.transformedVertices
+		elseif shape == TLP2D.Shape.Type.Point then
+			return "point", cache.worldX, cache.worldY
+		elseif shape == TLP2D.Shape.Type.Line then
+			local verts = cache.transformedVertices
+			local p1, p2 = verts[1], verts[2]
+			if not p1 or not p2 then
+				return "empty"
+			end
+			return "line", p1[1], p1[2], p2[1], p2[2]
+		end
+		return "empty"
+	end
+
+	local function overlapPointOrLineWithOther(kindA, ax, ay, az, aw, kindB, bx, by, bz, bw)
+		if kindA == "point" and kindB == "circle" then
+			local dx, dy = ax - bx, ay - by
+			return bz > 0 and dx * dx + dy * dy < bz * bz
+		elseif kindA == "point" and kindB == "polygon" then
+			return collisionPointStrictlyInsidePolygon(bz, ax, ay) ~= nil
+		elseif kindA == "line" and kindB == "circle" then
+			return collisionLineWithCircle(ax, ay, az, aw, bx, by, bz) ~= nil
+		elseif kindA == "line" and kindB == "polygon" then
+			return collisionLineWithPolygon(bz, ax, ay, az, aw) ~= nil
+		end
+		return nil
+	end
+
+	function physicsInternal.strictShapeOverlap(shapeA, dataA, cacheA, shapeB, dataB, cacheB)
+		local T = TLP2D.Shape.Type
+		if shapeA == T.None or shapeB == T.None then
+			return false
+		end
+		local kindA, ax, ay, az, aw = collisionWorldShapeParts(shapeA, dataA, cacheA)
+		local kindB, bx, by, bz, bw = collisionWorldShapeParts(shapeB, dataB, cacheB)
+		if kindA == "empty" or kindB == "empty" then
+			return false
+		end
+		if kindA == "circle" and kindB == "circle" then
+			return TLP2D.Collision.checkCircleWithCircle(ax, ay, az, bx, by, bz)
+		elseif kindA == "polygon" and kindB == "polygon" then
+			return collisionPolygonSAT(ax, bx)
+		elseif kindA == "circle" and kindB == "polygon" then
+			return collisionCircleWithPolygon(bx, ax, ay, az) ~= nil
+		elseif kindA == "polygon" and kindB == "circle" then
+			return collisionCircleWithPolygon(ax, bx, by, bz) ~= nil
+		end
+		local result = overlapPointOrLineWithOther(kindA, ax, ay, az, aw, kindB, bx, by, bz, bw)
+		if result ~= nil then
+			return result
+		end
+		result = overlapPointOrLineWithOther(kindB, bx, by, bz, bw, kindA, ax, ay, az, aw)
+		return result == true
+	end
+
+	function physicsInternal.buildPointCircleManifold(pointX, pointY, circleX, circleY, radius, manifold)
+		local dx, dy = pointX - circleX, pointY - circleY
+		local sqDist = dx * dx + dy * dy
+		if radius <= 0 or sqDist >= radius * radius then
+			manifold.pointCount = 0
+			return false
+		end
+		local distance = math_sqrt(sqDist)
+		local nx, ny
+		if distance > epsilon then
+			nx, ny = -dx / distance, -dy / distance
+		else
+			nx, ny = 0, -1
+		end
+		local depth = radius - distance
+		manifold.normalX, manifold.normalY = nx, ny
+		manifold.depth = depth
+		manifold.pointCount = 1
+		manifold.referenceSide, manifold.referenceEdge, manifold.incidentEdge = 0, 0, 0
+		local point = manifold.points[1]
+		point.x, point.y, point.depth, point.featureID = pointX, pointY, depth, 1
+		return true
+	end
+
+	function physicsInternal.buildPointPolygonManifold(pointX, pointY, vertices, manifold)
+		local depth, nx, ny, edgeIndex = collisionPointStrictlyInsidePolygon(vertices, pointX, pointY)
+		if not depth then
+			manifold.pointCount = 0
+			return false
+		end
+		manifold.normalX, manifold.normalY = nx, ny
+		manifold.depth = depth
+		manifold.pointCount = 1
+		manifold.referenceSide, manifold.referenceEdge, manifold.incidentEdge = 0, edgeIndex, 0
+		local point = manifold.points[1]
+		point.x, point.y, point.depth, point.featureID = pointX, pointY, depth, math_max(1, edgeIndex)
+		return true
+	end
+
+	function physicsInternal.buildLineCircleManifold(x1, y1, x2, y2, circleX, circleY, radius, manifold)
+		local depth, nx, ny, closestX, closestY = collisionLineWithCircle(x1, y1, x2, y2, circleX, circleY, radius)
+		if not depth then
+			manifold.pointCount = 0
+			return false
+		end
+		manifold.normalX, manifold.normalY = nx, ny
+		manifold.depth = depth
+		manifold.pointCount = 1
+		manifold.referenceSide, manifold.referenceEdge, manifold.incidentEdge = 0, 0, 0
+		local point = manifold.points[1]
+		point.x, point.y, point.depth, point.featureID = closestX, closestY, depth, 1
+		return true
+	end
+
+	function physicsInternal.buildLinePolygonManifold(x1, y1, x2, y2, vertices, manifold)
+		local depth, nxOut, nyOut, edgeIndex, clipped = collisionLineWithPolygon(vertices, x1, y1, x2, y2)
+		if not depth or not clipped or #clipped == 0 then
+			manifold.pointCount = 0
+			return false
+		end
+		manifold.normalX, manifold.normalY = -nxOut, -nyOut
+		manifold.depth = depth
+		manifold.referenceSide, manifold.referenceEdge, manifold.incidentEdge = 0, edgeIndex, 0
+		local count = #clipped
+		if count > 2 then
+			count = 2
+		end
+		manifold.pointCount = count
+		for i = 1, count do
+			local point = manifold.points[i]
+			point.x, point.y = clipped[i][1], clipped[i][2]
+			point.depth = depth
+			point.featureID = edgeIndex * 8 + i
+		end
+		return true
+	end
+
+	--- Strict overlap query for two transformed shapes (used by triggers/tests).
+	function TLP2D.Collision.checkShapeOverlap(shapeA, shapeDataA, cacheA, shapeB, shapeDataB, cacheB)
+		if type(cacheA) ~= "table" or type(cacheB) ~= "table" then
+			return false
+		end
+		return physicsInternal.strictShapeOverlap(shapeA, shapeDataA, cacheA, shapeB, shapeDataB, cacheB)
+	end
+
+	function TLP2D.Collision.intersectPointWithCircle(pointX, pointY, circleX, circleY, radius)
+		local dx, dy = pointX - circleX, pointY - circleY
+		local sqDist = dx * dx + dy * dy
+		if not isNumber(radius) or radius <= 0 or sqDist >= radius * radius then
+			return nil, 0, 0
+		end
+		local distance = math_sqrt(sqDist)
+		if distance > epsilon then
+			return radius - distance, -dx / distance, -dy / distance
+		end
+		return radius, 0, -1
+	end
+
+	function TLP2D.Collision.intersectPointWithPolygon(pointX, pointY, vertices)
+		if not collisionPolygonIsUsable(vertices) then
+			return nil, 0, 0
+		end
+		local depth, nx, ny = collisionPointStrictlyInsidePolygon(vertices, pointX, pointY)
+		if not depth then
+			return nil, 0, 0
+		end
+		return depth, nx, ny
+	end
+
+	function TLP2D.Collision.intersectLineWithCircle(x1, y1, x2, y2, circleX, circleY, radius)
+		local depth, nx, ny = collisionLineWithCircle(x1, y1, x2, y2, circleX, circleY, radius)
+		if not depth then
+			return nil, 0, 0
+		end
+		return depth, nx, ny
+	end
+
+	function TLP2D.Collision.intersectLineWithPolygon(x1, y1, x2, y2, vertices)
+		local depth, nxOut, nyOut = collisionLineWithPolygon(vertices, x1, y1, x2, y2)
+		if not depth then
+			return nil, 0, 0
+		end
+		return depth, -nxOut, -nyOut
+	end
+end
+
 --#endregion
 
 --#region Material
@@ -3425,6 +3714,8 @@ TLP2D.Shape.Type = {
 	Circle = 1, -- circle with radius stored in shape data
 	Rectangle = 2, -- rectangle with {width, height} shape data
 	Polygon = 3, -- convex local-space vertex list
+	Point = 4, -- zero-area point mass; shape data is 0
+	Line = 5, -- zero-width segment {x1, y1, x2, y2} in local space
 }
 
 local TLP2D_Shape_Type_None = TLP2D.Shape.Type.None
@@ -4272,7 +4563,20 @@ do
 	local RECT_CORNER_Y = { -1, -1, 1, 1 }
 
 	local function shapeIsValid(shape, shapeData)
-		if shape == TLP2D_Shape_Type_Circle then
+		local shapeType = TLP2D.Shape.Type
+		if shape == shapeType.Point then
+			return shapeData == 0
+		elseif shape == shapeType.Line then
+			if type(shapeData) ~= "table" or #shapeData < 4 then
+				return false
+			end
+			local x1, y1, x2, y2 = shapeData[1], shapeData[2], shapeData[3], shapeData[4]
+			if not (isNumber(x1) and isNumber(y1) and isNumber(x2) and isNumber(y2)) then
+				return false
+			end
+			local dx, dy = x2 - x1, y2 - y1
+			return dx * dx + dy * dy > 0
+		elseif shape == TLP2D_Shape_Type_Circle then
 			return isNumber(shapeData) and shapeData > 0
 		elseif shape == TLP2D_Shape_Type_Rectangle then
 			return type(shapeData) == "table"
@@ -4287,7 +4591,15 @@ do
 	end
 
 	local function cloneShapeData(shape, shapeData)
-		if shape == TLP2D_Shape_Type_Rectangle then
+		local shapeType = TLP2D.Shape.Type
+		if shape == shapeType.Point then
+			return 0
+		elseif shape == shapeType.Line then
+			if type(shapeData) == "table" then
+				return { shapeData[1], shapeData[2], shapeData[3], shapeData[4] }
+			end
+			return {}
+		elseif shape == TLP2D_Shape_Type_Rectangle then
 			if type(shapeData) == "table" then
 				return { shapeData[1], shapeData[2] }
 			end
@@ -4318,7 +4630,46 @@ do
 		cache.worldX, cache.worldY = originX, originY
 		local aabb = cache.transformedAABB
 		local vertices = cache.transformedVertices
-		if shape == TLP2D_Shape_Type_Circle then
+		local shapeType = TLP2D.Shape.Type
+		if shape == shapeType.Point then
+			for i = #vertices, 1, -1 do
+				vertices[i] = nil
+			end
+			aabb[1], aabb[2], aabb[3], aabb[4] = originX, originY, originX, originY
+			return aabb
+		elseif shape == shapeType.Line and type(shapeData) == "table" and #shapeData >= 4 then
+			local cosL, sinL = math_cos(localRot), math_sin(localRot)
+			local ox1, oy1 = shapeData[1], shapeData[2]
+			local ox2, oy2 = shapeData[3], shapeData[4]
+			local ax = localX + ox1 * cosL - oy1 * sinL
+			local ay = localY + ox1 * sinL + oy1 * cosL
+			local bx = localX + ox2 * cosL - oy2 * sinL
+			local by = localY + ox2 * sinL + oy2 * cosL
+			local wx1 = bodyX + ax * cosB - ay * sinB
+			local wy1 = bodyY + ax * sinB + ay * cosB
+			local wx2 = bodyX + bx * cosB - by * sinB
+			local wy2 = bodyY + bx * sinB + by * cosB
+			local vertex1 = vertices[1]
+			if not vertex1 then
+				vertex1 = { 0, 0 }
+				vertices[1] = vertex1
+			end
+			local vertex2 = vertices[2]
+			if not vertex2 then
+				vertex2 = { 0, 0 }
+				vertices[2] = vertex2
+			end
+			vertex1[1], vertex1[2] = wx1, wy1
+			vertex2[1], vertex2[2] = wx2, wy2
+			for i = #vertices, 3, -1 do
+				vertices[i] = nil
+			end
+			aabb[1] = wx1 < wx2 and wx1 or wx2
+			aabb[2] = wy1 < wy2 and wy1 or wy2
+			aabb[3] = wx1 > wx2 and wx1 or wx2
+			aabb[4] = wy1 > wy2 and wy1 or wy2
+			return aabb
+		elseif shape == TLP2D_Shape_Type_Circle then
 			for i = #vertices, 1, -1 do
 				vertices[i] = nil
 			end
@@ -4675,7 +5026,23 @@ do
 					local localX = colliderData[COLLIDER_DATA_LOCAL_X]
 					local localY = colliderData[COLLIDER_DATA_LOCAL_Y]
 					local area, mass, inertia
-					if shape == TLP2D_Shape_Type_Circle then
+					local shapeType = TLP2D.Shape.Type
+					if shape == shapeType.Point then
+						area = 1
+						mass = density
+						inertia = mass * (localX * localX + localY * localY)
+					elseif shape == shapeType.Line then
+						local dx, dy = shapeData[3] - shapeData[1], shapeData[4] - shapeData[2]
+						local length = math_sqrt(dx * dx + dy * dy)
+						local localRot = colliderData[COLLIDER_DATA_LOCAL_ROTATION]
+						local cosL, sinL = math_cos(localRot), math_sin(localRot)
+						local midX, midY = (shapeData[1] + shapeData[3]) * 0.5, (shapeData[2] + shapeData[4]) * 0.5
+						local cx = localX + midX * cosL - midY * sinL
+						local cy = localY + midX * sinL + midY * cosL
+						area = length
+						mass = density * length
+						inertia = mass * (length * length / 12 + cx * cx + cy * cy)
+					elseif shape == TLP2D_Shape_Type_Circle then
 						local radius = shapeData
 						area = math_pi * radius * radius
 						mass = density * area
@@ -6839,6 +7206,23 @@ local function serializerExportShape(shape, shapeData, context)
 			error(context .. ": invalid rectangle shape data", 0)
 		end
 		return { shapeData[1], shapeData[2] }
+	elseif shape == TLP2D.Shape.Type.Point then
+		return 0
+	elseif shape == TLP2D.Shape.Type.Line then
+		if
+			type(shapeData) ~= "table"
+			or not isNumber(shapeData[1])
+			or not isNumber(shapeData[2])
+			or not isNumber(shapeData[3])
+			or not isNumber(shapeData[4])
+		then
+			error(context .. ": invalid line shape data", 0)
+		end
+		local dx, dy = shapeData[3] - shapeData[1], shapeData[4] - shapeData[2]
+		if dx * dx + dy * dy <= 0 then
+			error(context .. ": invalid line shape data", 0)
+		end
+		return { shapeData[1], shapeData[2], shapeData[3], shapeData[4] }
 	elseif shape == TLP2D_Shape_Type_Polygon then
 		local ok, normalized = pcall(shapeNormalizePolygonVertices, shapeData, 3, "shapeData", 1)
 		if not ok then
@@ -7362,32 +7746,14 @@ do
 	local function shapesOverlap(triggerShape, triggerShapeData, triggerCache, colliderData, colliderCache)
 		local colliderShape = colliderData[COLLIDER_DATA_SHAPE]
 		local colliderShapeData = colliderData[COLLIDER_DATA_SHAPE_DATA]
-		if triggerShape == colliderShape then
-			if triggerShape == TLP2D_Shape_Type_Circle then
-				return checkCircleWithCircle(
-					triggerCache.worldX,
-					triggerCache.worldY,
-					triggerShapeData,
-					colliderCache.worldX,
-					colliderCache.worldY,
-					colliderShapeData
-				)
-			end
-			return checkPolygonWithPolygon(triggerCache.transformedVertices, colliderCache.transformedVertices)
-		elseif triggerShape == TLP2D_Shape_Type_Circle then
-			return intersectPolygonWithCircle(
-				colliderCache.transformedVertices,
-				triggerCache.worldX,
-				triggerCache.worldY,
-				triggerShapeData
-			) ~= nil
-		end
-		return intersectPolygonWithCircle(
-			triggerCache.transformedVertices,
-			colliderCache.worldX,
-			colliderCache.worldY,
-			colliderShapeData
-		) ~= nil
+		return physicsInternal.strictShapeOverlap(
+			triggerShape,
+			triggerShapeData,
+			triggerCache,
+			colliderShape,
+			colliderShapeData,
+			colliderCache
+		)
 	end
 
 	local function tryTriggerCandidate(
@@ -7740,6 +8106,183 @@ function worldInternal.resetContacts(worldData)
 	worldData.contactCache = {}
 end
 
+--- Collect dynamic body IDs whose colliders overlap an AABB in the current
+--- broadphase (both structures are queried so hash, tree and hybrid modes work).
+function worldInternal.collectOverlappingDynamicBodies(worldData, minX, minY, maxX, maxY, outSet)
+	local collidersData = worldData.collidersData
+	local bodiesData = worldData.bodiesData
+	local spatialHashMap = worldData.spatialHashMap
+	local broadphaseTree = worldData.broadphaseTree
+	local queryResults = worldData.queryResults
+	local function addCollider(otherID)
+		if not otherID then
+			return
+		end
+		local otherData = collidersData[otherID]
+		if not otherData then
+			return
+		end
+		local otherBodyID = otherData[COLLIDER_DATA_BODY]
+		if otherBodyID == 0 then
+			return
+		end
+		local otherBody = bodiesData[otherBodyID]
+		if otherBody and otherBody[BODY_DATA_TYPE] == TLP2D_Body_Type_Dynamic then
+			outSet[otherBodyID] = true
+		end
+	end
+	if spatialHashMap then
+		local count = physicsInternal.spatialHashMapQueryInto(
+			spatialHashMap,
+			minX,
+			minY,
+			maxX,
+			maxY,
+			worldData.spatialQueryScratch,
+			queryResults
+		)
+		for c = 1, count do
+			addCollider(queryResults[c].customData)
+			queryResults[c] = nil
+		end
+	end
+	if broadphaseTree then
+		local count =
+			physicsInternal.dynTreeQueryInto(broadphaseTree, minX, minY, maxX, maxY, worldData.queryStack, queryResults)
+		for c = 1, count do
+			addCollider(queryResults[c].customData)
+			queryResults[c] = nil
+		end
+	end
+end
+
+--- Gather the dynamic contact/joint island touched by a collider before its
+--- geometry or body binding changes. Must run before resetContacts clears the
+--- contact graph. oldAABB is the collider's AABB before the mutation (if shaped).
+function worldInternal.collectColliderWakeIsland(worldData, colliderID, bodyID, oldMinX, oldMinY, oldMaxX, oldMaxY)
+	local wake = {}
+	if bodyID == 0 then
+		return wake
+	end
+	local bodiesData = worldData.bodiesData
+	local owner = bodiesData[bodyID]
+	if not owner or owner[BODY_DATA_TYPE] ~= TLP2D_Body_Type_Dynamic then
+		return wake
+	end
+	local function addBody(id)
+		if id == 0 or wake[id] then
+			return false
+		end
+		local data = bodiesData[id]
+		if not data or data[BODY_DATA_TYPE] ~= TLP2D_Body_Type_Dynamic then
+			return false
+		end
+		wake[id] = true
+		return true
+	end
+	addBody(bodyID)
+	local contacts = worldData.contacts
+	for i = 1, #contacts do
+		local contact = contacts[i]
+		if
+			contact.colliderID1 == colliderID
+			or contact.colliderID2 == colliderID
+			or contact.bodyID1 == bodyID
+			or contact.bodyID2 == bodyID
+		then
+			addBody(contact.bodyID1)
+			addBody(contact.bodyID2)
+		end
+	end
+	if oldMinX and oldMinY and oldMaxX and oldMaxY then
+		worldInternal.collectOverlappingDynamicBodies(worldData, oldMinX, oldMinY, oldMaxX, oldMaxY, wake)
+	end
+	local changed = true
+	local jointsData = worldData.jointsData
+	local jointIDs = worldData.jointIDs
+	while changed do
+		changed = false
+		for i = 1, #contacts do
+			local contact = contacts[i]
+			local b1, b2 = contact.bodyID1, contact.bodyID2
+			if wake[b1] then
+				if addBody(b2) then
+					changed = true
+				end
+			elseif wake[b2] then
+				if addBody(b1) then
+					changed = true
+				end
+			end
+		end
+		if jointsData and jointIDs then
+			for j = 1, #jointIDs do
+				local joint = jointsData[jointIDs[j]]
+				if joint then
+					local b1, b2 = joint.bodyID1, joint.bodyID2
+					if wake[b1] then
+						if addBody(b2) then
+							changed = true
+						end
+					elseif wake[b2] then
+						if addBody(b1) then
+							changed = true
+						end
+					end
+				end
+			end
+		end
+	end
+	return wake
+end
+
+function worldInternal.wakeBodySet(worldData, wake)
+	local bodyCaches = worldData.bodyCaches
+	for bodyID in pairs(wake) do
+		local cache = bodyCaches[bodyID]
+		if cache then
+			worldInternal.wakeBodyCache(cache)
+		end
+	end
+end
+
+function worldInternal.wakeBodiesOverlappingCollider(worldData, colliderID)
+	local colliderData = worldData.collidersData[colliderID]
+	local colliderCache = worldData.colliderCaches[colliderID]
+	if
+		not colliderData
+		or not colliderCache
+		or not physicsInternal.colliderIsAttachedShaped(colliderData, colliderCache)
+	then
+		return {}
+	end
+	local aabb = physicsInternal.colliderEnsureTransform(colliderData, colliderCache)
+	local wake = {}
+	worldInternal.collectOverlappingDynamicBodies(worldData, aabb[1], aabb[2], aabb[3], aabb[4], wake)
+	return wake
+end
+
+local function colliderOldAABB(colliderData, colliderCache)
+	if not physicsInternal.colliderIsAttachedShaped(colliderData, colliderCache) then
+		return nil
+	end
+	local aabb = physicsInternal.colliderEnsureTransform(colliderData, colliderCache)
+	return aabb[1], aabb[2], aabb[3], aabb[4]
+end
+worldInternal.colliderOldAABB = colliderOldAABB
+
+function worldInternal.wakeForGeometryMutation(worldData, colliderID, colliderData, colliderCache)
+	local bodyID = colliderData[COLLIDER_DATA_BODY]
+	local minX, minY, maxX, maxY = colliderOldAABB(colliderData, colliderCache)
+	return worldInternal.collectColliderWakeIsland(worldData, colliderID, bodyID, minX, minY, maxX, maxY)
+end
+
+function worldInternal.finishGeometryMutationWake(worldData, colliderID, wake)
+	worldInternal.wakeBodySet(worldData, wake)
+	local newWake = worldInternal.wakeBodiesOverlappingCollider(worldData, colliderID)
+	worldInternal.wakeBodySet(worldData, newWake)
+end
+
 function worldInternal.clearPendingForces(worldData)
 	local bodyCaches = worldData.bodyCaches
 	local bodyIDs = worldData.bodyIDs
@@ -7989,11 +8532,14 @@ function worldInternal.removeSerializableTrigger(worldData, triggerID)
 end
 
 function worldInternal.parseShape(shape, shapeData, shapeIndex, dataIndex, dataName)
+	local shapeType = TLP2D.Shape.Type
 	if
 		shape ~= TLP2D_Shape_Type_None
 		and shape ~= TLP2D_Shape_Type_Circle
 		and shape ~= TLP2D_Shape_Type_Rectangle
 		and shape ~= TLP2D_Shape_Type_Polygon
+		and shape ~= shapeType.Point
+		and shape ~= shapeType.Line
 	then
 		error(
 			string_format("bad argument #%d 'shape': valid shape type expected got %s", shapeIndex, tostring(shape)),
@@ -8002,6 +8548,35 @@ function worldInternal.parseShape(shape, shapeData, shapeIndex, dataIndex, dataN
 	end
 	if shape == TLP2D_Shape_Type_None then
 		return shape, 0
+	elseif shape == shapeType.Point then
+		if shapeData ~= nil and shapeData ~= 0 then
+			error(
+				string_format(
+					"bad argument #%d '%s': 0 expected for Point shape got %s",
+					dataIndex,
+					dataName,
+					tostring(shapeData)
+				),
+				1
+			)
+		end
+		return shape, 0
+	elseif shape == shapeType.Line then
+		if type(shapeData) ~= "table" then
+			error(
+				string_format("bad argument #%d '%s': table expected got %s", dataIndex, dataName, type(shapeData)),
+				1
+			)
+		end
+		local x1, y1, x2, y2 = shapeData[1], shapeData[2], shapeData[3], shapeData[4]
+		if not (isNumber(x1) and isNumber(y1) and isNumber(x2) and isNumber(y2)) then
+			error(string_format("bad argument #%d '%s': line endpoints must be finite numbers", dataIndex, dataName), 1)
+		end
+		local dx, dy = x2 - x1, y2 - y1
+		if dx * dx + dy * dy <= 0 then
+			error(string_format("bad argument #%d '%s': nonzero-length line expected", dataIndex, dataName), 1)
+		end
+		return shape, { x1, y1, x2, y2 }
 	elseif shape == TLP2D_Shape_Type_Circle then
 		if not isNumber(shapeData) or shapeData <= 0 then
 			error(string_format("bad argument #%d '%s': finite number greater than 0 expected", dataIndex, dataName), 1)
@@ -8052,6 +8627,7 @@ function worldInternal.attachCollider(
 	localRotationProvided
 )
 	local oldBodyID = colliderData[COLLIDER_DATA_BODY]
+	local wake = worldInternal.wakeForGeometryMutation(worldData, colliderID, colliderData, colliderCache)
 	if oldBodyID ~= 0 and oldBodyID ~= bodyID then
 		local oldBodyCache = worldData.bodyCaches[oldBodyID]
 		if oldBodyCache then
@@ -8090,6 +8666,7 @@ function worldInternal.attachCollider(
 	colliderCache.spatialHashDirty = true
 	worldInternal.resetContacts(worldData)
 	worldInternal.syncColliderBroadphase(worldData, colliderID)
+	worldInternal.finishGeometryMutationWake(worldData, colliderID, wake)
 	if oldBodyID ~= 0 and oldBodyID ~= bodyID then
 		worldInternal.wakeBodyOrAll(worldData, oldBodyID)
 	end
@@ -8754,6 +9331,7 @@ end
 --- Apply validated geometry changes to a collider: refresh transforms, mass,
 --- broadphase placement and contacts, and wake its body (or all dynamics).
 function worldInternal.applyColliderShape(worldData, colliderID, colliderData, colliderCache, shape, shapeData)
+	local wake = worldInternal.wakeForGeometryMutation(worldData, colliderID, colliderData, colliderCache)
 	colliderData[COLLIDER_DATA_SHAPE] = shape
 	colliderData[COLLIDER_DATA_SHAPE_DATA] = shapeData
 	colliderCache.needUpdateTransform = true
@@ -8767,6 +9345,7 @@ function worldInternal.applyColliderShape(worldData, colliderID, colliderData, c
 	end
 	worldInternal.syncColliderBroadphase(worldData, colliderID)
 	worldInternal.resetContacts(worldData)
+	worldInternal.finishGeometryMutationWake(worldData, colliderID, wake)
 	if bodyID ~= 0 then
 		worldInternal.wakeBodyOrAll(worldData, bodyID)
 	else
@@ -8853,6 +9432,32 @@ function TLP2D.World.setColliderShapePolygon(worldID, colliderID, vertices)
 		normalized
 	)
 end
+--- Replace a collider's shape with a zero-area point mass.
+function TLP2D.World.setColliderShapePoint(worldID, colliderID)
+	local colliderData, colliderCache, worldData = worldInternal.getColliderDataOrError(worldID, colliderID)
+	worldInternal.applyColliderShape(worldData, colliderID, colliderData, colliderCache, TLP2D.Shape.Type.Point, 0)
+end
+
+--- Replace a collider's shape with a zero-width line segment in local space.
+function TLP2D.World.setColliderShapeLine(worldID, colliderID, x1, y1, x2, y2)
+	assertFiniteNumber(x1, 3, "x1", 1)
+	assertFiniteNumber(y1, 4, "y1", 1)
+	assertFiniteNumber(x2, 5, "x2", 1)
+	assertFiniteNumber(y2, 6, "y2", 1)
+	local dx, dy = x2 - x1, y2 - y1
+	if dx * dx + dy * dy <= 0 then
+		error("bad argument #3 'x1': nonzero-length line expected", 2)
+	end
+	local colliderData, colliderCache, worldData = worldInternal.getColliderDataOrError(worldID, colliderID)
+	worldInternal.applyColliderShape(
+		worldData,
+		colliderID,
+		colliderData,
+		colliderCache,
+		TLP2D.Shape.Type.Line,
+		{ x1, y1, x2, y2 }
+	)
+end
 
 --- Get the radius of a circle collider, or 0 for any other shape.
 ---@param worldID TLP2D.WorldID World ID.
@@ -8896,6 +9501,33 @@ function TLP2D.World.getColliderShapeRadiusOrVertices(worldID, colliderID)
 	end
 	physicsInternal.colliderEnsureTransform(colliderData, colliderCache)
 	return shapeCloneVertices(colliderCache.transformedVertices)
+end
+--- Return the world-space point of a Point collider, or nil for other shapes.
+function TLP2D.World.getColliderPoint(worldID, colliderID)
+	local colliderData, colliderCache = worldInternal.getColliderDataOrError(worldID, colliderID)
+	if colliderData[COLLIDER_DATA_SHAPE] ~= TLP2D.Shape.Type.Point then
+		return nil
+	end
+	if not physicsInternal.colliderIsAttachedShaped(colliderData, colliderCache) then
+		return nil
+	end
+	physicsInternal.colliderEnsureTransform(colliderData, colliderCache)
+	return colliderCache.worldX, colliderCache.worldY
+end
+
+--- Return world-space endpoints of a Line collider, or nil for other shapes.
+function TLP2D.World.getColliderLineEndpoints(worldID, colliderID)
+	local colliderData, colliderCache = worldInternal.getColliderDataOrError(worldID, colliderID)
+	if colliderData[COLLIDER_DATA_SHAPE] ~= TLP2D.Shape.Type.Line then
+		return nil
+	end
+	if not physicsInternal.colliderIsAttachedShaped(colliderData, colliderCache) then
+		return nil
+	end
+	physicsInternal.colliderEnsureTransform(colliderData, colliderCache)
+	local vertices = colliderCache.transformedVertices
+	local p1, p2 = vertices[1], vertices[2]
+	return p1[1], p1[2], p2[1], p2[2]
 end
 
 --- Get a collider's world-space axis-aligned bounding box. Unbound or
@@ -8990,6 +9622,7 @@ function TLP2D.World.setColliderLocalPosition(worldID, colliderID, x, y)
 	assertFiniteNumber(x, 3, "x", 1)
 	assertFiniteNumber(y, 4, "y", 1)
 	local colliderData, colliderCache, worldData = worldInternal.getColliderDataOrError(worldID, colliderID)
+	local wake = worldInternal.wakeForGeometryMutation(worldData, colliderID, colliderData, colliderCache)
 	colliderData[COLLIDER_DATA_LOCAL_X] = x
 	colliderData[COLLIDER_DATA_LOCAL_Y] = y
 	colliderCache.needUpdateTransform = true
@@ -8999,6 +9632,7 @@ function TLP2D.World.setColliderLocalPosition(worldID, colliderID, x, y)
 		worldInternal.markBodyMassDirty(worldData.bodyCaches[bodyID])
 		worldInternal.syncColliderBroadphase(worldData, colliderID)
 		worldInternal.resetContacts(worldData)
+		worldInternal.finishGeometryMutationWake(worldData, colliderID, wake)
 		worldInternal.wakeBodyOrAll(worldData, bodyID)
 	else
 		worldInternal.wakeAllDynamic(worldData)
@@ -9020,6 +9654,7 @@ end
 function TLP2D.World.setColliderLocalRotation(worldID, colliderID, rotation)
 	assertFiniteNumber(rotation, 3, "rotation", 1)
 	local colliderData, colliderCache, worldData = worldInternal.getColliderDataOrError(worldID, colliderID)
+	local wake = worldInternal.wakeForGeometryMutation(worldData, colliderID, colliderData, colliderCache)
 	colliderData[COLLIDER_DATA_LOCAL_ROTATION] = rotation
 	colliderCache.needUpdateTransform = true
 	colliderCache.spatialHashDirty = true
@@ -9028,6 +9663,7 @@ function TLP2D.World.setColliderLocalRotation(worldID, colliderID, rotation)
 		worldInternal.markBodyMassDirty(worldData.bodyCaches[bodyID])
 		worldInternal.syncColliderBroadphase(worldData, colliderID)
 		worldInternal.resetContacts(worldData)
+		worldInternal.finishGeometryMutationWake(worldData, colliderID, wake)
 		worldInternal.wakeBodyOrAll(worldData, bodyID)
 	else
 		worldInternal.wakeAllDynamic(worldData)
@@ -9296,6 +9932,25 @@ function TLP2D.World.setTriggerShapePolygon(worldID, triggerID, vertices)
 	local triggerData, triggerCache = worldInternal.getTriggerDataOrError(worldID, triggerID)
 	worldInternal.applyTriggerShape(triggerCache, triggerData, TLP2D_Shape_Type_Polygon, normalized)
 end
+--- Replace a trigger's shape with a zero-area point.
+function TLP2D.World.setTriggerShapePoint(worldID, triggerID)
+	local triggerData, triggerCache = worldInternal.getTriggerDataOrError(worldID, triggerID)
+	worldInternal.applyTriggerShape(triggerCache, triggerData, TLP2D.Shape.Type.Point, 0)
+end
+
+--- Replace a trigger's shape with a zero-width line segment in local space.
+function TLP2D.World.setTriggerShapeLine(worldID, triggerID, x1, y1, x2, y2)
+	assertFiniteNumber(x1, 3, "x1", 1)
+	assertFiniteNumber(y1, 4, "y1", 1)
+	assertFiniteNumber(x2, 5, "x2", 1)
+	assertFiniteNumber(y2, 6, "y2", 1)
+	local dx, dy = x2 - x1, y2 - y1
+	if dx * dx + dy * dy <= 0 then
+		error("bad argument #3 'x1': nonzero-length line expected", 2)
+	end
+	local triggerData, triggerCache = worldInternal.getTriggerDataOrError(worldID, triggerID)
+	worldInternal.applyTriggerShape(triggerCache, triggerData, TLP2D.Shape.Type.Line, { x1, y1, x2, y2 })
+end
 
 --- Get the radius of a circle trigger, or 0 for any other shape.
 ---@param worldID TLP2D.WorldID World ID.
@@ -9338,6 +9993,33 @@ function TLP2D.World.getTriggerShapeRadiusOrVertices(worldID, triggerID)
 	end
 	physicsInternal.triggerEnsureTransform(triggerData, triggerCache)
 	return shapeCloneVertices(triggerCache.transformedVertices)
+end
+--- Return the world-space point of a Point trigger, or nil for other shapes.
+function TLP2D.World.getTriggerPoint(worldID, triggerID)
+	local triggerData, triggerCache = worldInternal.getTriggerDataOrError(worldID, triggerID)
+	if triggerData[TRIGGER_DATA_SHAPE] ~= TLP2D.Shape.Type.Point then
+		return nil
+	end
+	if not physicsInternal.triggerIsAttachedShaped(triggerData, triggerCache) then
+		return nil
+	end
+	physicsInternal.triggerEnsureTransform(triggerData, triggerCache)
+	return triggerCache.worldX, triggerCache.worldY
+end
+
+--- Return world-space endpoints of a Line trigger, or nil for other shapes.
+function TLP2D.World.getTriggerLineEndpoints(worldID, triggerID)
+	local triggerData, triggerCache = worldInternal.getTriggerDataOrError(worldID, triggerID)
+	if triggerData[TRIGGER_DATA_SHAPE] ~= TLP2D.Shape.Type.Line then
+		return nil
+	end
+	if not physicsInternal.triggerIsAttachedShaped(triggerData, triggerCache) then
+		return nil
+	end
+	physicsInternal.triggerEnsureTransform(triggerData, triggerCache)
+	local vertices = triggerCache.transformedVertices
+	local p1, p2 = vertices[1], vertices[2]
+	return p1[1], p1[2], p2[1], p2[2]
 end
 
 --- Get a trigger's world-space AABB. Unbound or shapeless triggers return
@@ -10105,36 +10787,113 @@ end
 function worldInternal.buildManifold(contact, manifold, colliderData1, colliderCache1, colliderData2, colliderCache2)
 	local shape1 = colliderData1[COLLIDER_DATA_SHAPE]
 	local shape2 = colliderData2[COLLIDER_DATA_SHAPE]
+	local shapeType = TLP2D.Shape.Type
 	local isCircle1 = shape1 == TLP2D_Shape_Type_Circle
 	local isCircle2 = shape2 == TLP2D_Shape_Type_Circle
 	contact.isCircle1 = isCircle1
 	contact.isCircle2 = isCircle2
 	physicsInternal.colliderEnsureTransform(colliderData1, colliderCache1)
 	physicsInternal.colliderEnsureTransform(colliderData2, colliderCache2)
+	local vertices1 = colliderCache1.transformedVertices
+	local vertices2 = colliderCache2.transformedVertices
+	local shapeData1 = colliderData1[COLLIDER_DATA_SHAPE_DATA]
+	local shapeData2 = colliderData2[COLLIDER_DATA_SHAPE_DATA]
+	-- Point and Line shapes (zero-area).
+	if shape1 == shapeType.Point then
+		local px, py = colliderCache1.worldX, colliderCache1.worldY
+		if isCircle2 then
+			return physicsInternal.buildPointCircleManifold(
+				px,
+				py,
+				colliderCache2.worldX,
+				colliderCache2.worldY,
+				shapeData2,
+				manifold
+			)
+		end
+		return physicsInternal.buildPointPolygonManifold(px, py, vertices2, manifold)
+	elseif shape2 == shapeType.Point then
+		local px, py = colliderCache2.worldX, colliderCache2.worldY
+		local hit
+		if isCircle1 then
+			hit = physicsInternal.buildPointCircleManifold(
+				px,
+				py,
+				colliderCache1.worldX,
+				colliderCache1.worldY,
+				shapeData1,
+				manifold
+			)
+		else
+			hit = physicsInternal.buildPointPolygonManifold(px, py, vertices1, manifold)
+		end
+		if hit then
+			manifold.normalX = -manifold.normalX
+			manifold.normalY = -manifold.normalY
+		end
+		return hit
+	elseif shape1 == shapeType.Line then
+		local v1, v2 = vertices1[1], vertices1[2]
+		if isCircle2 then
+			return physicsInternal.buildLineCircleManifold(
+				v1[1],
+				v1[2],
+				v2[1],
+				v2[2],
+				colliderCache2.worldX,
+				colliderCache2.worldY,
+				shapeData2,
+				manifold
+			)
+		end
+		return physicsInternal.buildLinePolygonManifold(v1[1], v1[2], v2[1], v2[2], vertices2, manifold)
+	elseif shape2 == shapeType.Line then
+		local v1, v2 = vertices2[1], vertices2[2]
+		local hit
+		if isCircle1 then
+			hit = physicsInternal.buildLineCircleManifold(
+				v1[1],
+				v1[2],
+				v2[1],
+				v2[2],
+				colliderCache1.worldX,
+				colliderCache1.worldY,
+				shapeData1,
+				manifold
+			)
+		else
+			hit = physicsInternal.buildLinePolygonManifold(v1[1], v1[2], v2[1], v2[2], vertices1, manifold)
+		end
+		if hit then
+			manifold.normalX = -manifold.normalX
+			manifold.normalY = -manifold.normalY
+		end
+		return hit
+	end
 	if isCircle1 and isCircle2 then
 		return physicsInternal.buildCircleCircleManifold(
 			colliderCache1.worldX,
 			colliderCache1.worldY,
-			colliderData1[COLLIDER_DATA_SHAPE_DATA],
+			shapeData1,
 			colliderCache2.worldX,
 			colliderCache2.worldY,
-			colliderData2[COLLIDER_DATA_SHAPE_DATA],
+			shapeData2,
 			manifold
 		)
 	elseif isCircle1 then
 		return physicsInternal.buildCirclePolygonManifold(
 			colliderCache1.worldX,
 			colliderCache1.worldY,
-			colliderData1[COLLIDER_DATA_SHAPE_DATA],
-			colliderCache2.transformedVertices,
+			shapeData1,
+			vertices2,
 			manifold
 		)
 	elseif isCircle2 then
 		local hit = physicsInternal.buildCirclePolygonManifold(
 			colliderCache2.worldX,
 			colliderCache2.worldY,
-			colliderData2[COLLIDER_DATA_SHAPE_DATA],
-			colliderCache1.transformedVertices,
+			shapeData2,
+			vertices1,
 			manifold
 		)
 		if hit then
@@ -10143,8 +10902,6 @@ function worldInternal.buildManifold(contact, manifold, colliderData1, colliderC
 		end
 		return hit
 	else
-		local vertices1 = colliderCache1.transformedVertices
-		local vertices2 = colliderCache2.transformedVertices
 		local previousSide = contact.active and contact.referenceSide or 0
 		local previousEdge = contact.active and contact.referenceEdge or 0
 		local previousIncidentEdge = contact.active and contact.incidentEdge or 0
@@ -10734,6 +11491,12 @@ do
 		local offset = math_sqrt(lx * lx + ly * ly)
 		if shape == TLP2D_Shape_Type_Circle then
 			return offset + shapeData
+		elseif shape == TLP2D.Shape.Type.Point then
+			return offset
+		elseif shape == TLP2D.Shape.Type.Line then
+			local r1 = math_sqrt(shapeData[1] * shapeData[1] + shapeData[2] * shapeData[2])
+			local r2 = math_sqrt(shapeData[3] * shapeData[3] + shapeData[4] * shapeData[4])
+			return offset + (r1 > r2 and r1 or r2)
 		elseif shape == TLP2D_Shape_Type_Rectangle then
 			return offset + 0.5 * math_sqrt(shapeData[1] * shapeData[1] + shapeData[2] * shapeData[2])
 		elseif shape == TLP2D_Shape_Type_Polygon then
@@ -11010,6 +11773,17 @@ do
 	end
 
 	local function sweepPhase(colliderDataA, colliderDataB, skin)
+		local shapeA = colliderDataA[COLLIDER_DATA_SHAPE]
+		local shapeB = colliderDataB[COLLIDER_DATA_SHAPE]
+		local shapeType = TLP2D.Shape.Type
+		if
+			shapeA == shapeType.Point
+			or shapeA == shapeType.Line
+			or shapeB == shapeType.Point
+			or shapeB == shapeType.Line
+		then
+			return nil
+		end
 		local rmaxA = colliderRMax(colliderDataA)
 		local rmaxB = colliderRMax(colliderDataB)
 		local rate = math_sqrt(motionA.dx * motionA.dx + motionA.dy * motionA.dy)
@@ -13544,11 +14318,23 @@ if setObjectMetatable then
 	function TLP2D.ColliderObject:setShapePolygon(vertices)
 		return TLP2D.World.setColliderShapePolygon(self._world._worldID, self._colliderID, vertices)
 	end
+	function TLP2D.ColliderObject:setShapePoint()
+		return TLP2D.World.setColliderShapePoint(self._world._worldID, self._colliderID)
+	end
+	function TLP2D.ColliderObject:setShapeLine(x1, y1, x2, y2)
+		return TLP2D.World.setColliderShapeLine(self._world._worldID, self._colliderID, x1, y1, x2, y2)
+	end
 	function TLP2D.ColliderObject:getRadius()
 		return TLP2D.World.getColliderRadius(self._world._worldID, self._colliderID)
 	end
 	function TLP2D.ColliderObject:getVertices()
 		return TLP2D.World.getColliderVertices(self._world._worldID, self._colliderID)
+	end
+	function TLP2D.ColliderObject:getPoint()
+		return TLP2D.World.getColliderPoint(self._world._worldID, self._colliderID)
+	end
+	function TLP2D.ColliderObject:getLineEndpoints()
+		return TLP2D.World.getColliderLineEndpoints(self._world._worldID, self._colliderID)
 	end
 	function TLP2D.ColliderObject:getAABB()
 		return TLP2D.World.getColliderAABB(self._world._worldID, self._colliderID)
@@ -13678,11 +14464,23 @@ if setObjectMetatable then
 	function TLP2D.TriggerObject:setShapePolygon(vertices)
 		return TLP2D.World.setTriggerShapePolygon(self._world._worldID, self._triggerID, vertices)
 	end
+	function TLP2D.TriggerObject:setShapePoint()
+		return TLP2D.World.setTriggerShapePoint(self._world._worldID, self._triggerID)
+	end
+	function TLP2D.TriggerObject:setShapeLine(x1, y1, x2, y2)
+		return TLP2D.World.setTriggerShapeLine(self._world._worldID, self._triggerID, x1, y1, x2, y2)
+	end
 	function TLP2D.TriggerObject:getRadius()
 		return TLP2D.World.getTriggerRadius(self._world._worldID, self._triggerID)
 	end
 	function TLP2D.TriggerObject:getVertices()
 		return TLP2D.World.getTriggerVertices(self._world._worldID, self._triggerID)
+	end
+	function TLP2D.TriggerObject:getPoint()
+		return TLP2D.World.getTriggerPoint(self._world._worldID, self._triggerID)
+	end
+	function TLP2D.TriggerObject:getLineEndpoints()
+		return TLP2D.World.getTriggerLineEndpoints(self._world._worldID, self._triggerID)
 	end
 	function TLP2D.TriggerObject:getAABB()
 		return TLP2D.World.getTriggerAABB(self._world._worldID, self._triggerID)

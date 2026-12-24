@@ -14,7 +14,7 @@ forces, a layer/collision-matrix editor, a sandboxed script runtime and editor,
 and Inspector force controls for Dynamic bodies.
 
 > **Recommended distribution:** download
-> [`../dist/TinyLuaPhysics2D-Playground-win64-v0.11.2.zip`](../dist/TinyLuaPhysics2D-Playground-win64-v0.11.2.zip),
+> [`../dist/TinyLuaPhysics2D-Playground-win64-v0.11.3.zip`](../dist/TinyLuaPhysics2D-Playground-win64-v0.11.3.zip),
 > extract it, and run `TinyLuaPhysics2D-Playground.exe`; it bundles the LOVE 11.5
 > runtime and both engine builds, so no LOVE installation is needed. Running
 > `python .tools/dev/tools/package_playground.py` locally generates the extracted
@@ -27,6 +27,13 @@ resolves `../dist/TinyLuaPhysics2D.lua` (standard build) or
 that contains `main.lua`. Rebuild the distributions with
 `python .tools/dev/tools/build.py` and the playground picks them up on the next
 launch (or press the build button in the toolbar).
+
+## v0.11.3 highlights
+
+- **Point and Line shapes** for colliders and triggers (Point point mass, Line zero-thickness segment with four local endpoint fields); picking, rendering, scale tool and inspector all support them.
+- **Geometry-edit wake propagation**: changing a collider shape (for example Rect → Hexagon in a sleeping stack), local position/rotation or owner body wakes sleeping bodies in the old/new AABB and contact/joint islands so upper boxes never stay asleep in mid-air.
+- **Performance preset**: 10,000 static bodies + 240 dynamic bodies, with viewport culling, virtualized left lists, throttled list/stat refresh, quiet event logging and HUD render counts.
+- **Folder actions fixed**: `platform.lua` loads `shell32` with `ffi.load` before calling `ShellExecuteW` and keeps an explorer fallback; Open save/scripts folder create missing directories recursively.
 
 ## v0.11.2 highlights
 
@@ -90,7 +97,7 @@ launch (or press the build button in the toolbar).
 - **Standalone release package.** `python .tools/dev/tools/package_playground.py`
   builds `dist/TinyLuaPhysics2D-Playground-win64/` (fused
   `TinyLuaPhysics2D-Playground.exe` plus LOVE DLLs, README, license) and
-  `dist/TinyLuaPhysics2D-Playground-win64-v0.11.2.zip`. The `.love` archive includes
+  `dist/TinyLuaPhysics2D-Playground-win64-v0.11.3.zip`. The `.love` archive includes
   `engine/standard.lua` and `engine/minified.lua` fallbacks; the source folder
   keeps no separate engine copy.
 
@@ -242,7 +249,7 @@ prismatic slider, and a welded pair resting on the floor.
 
 ## Automated checks
 
-Both builds pass 45 smoke checks and **1946 selftest checks** (including JSON and
+Both builds pass 45 smoke checks and **2057 selftest checks** (including JSON and
 theme round-trips/export, theme typography and live font/font-scale/UI-scale
 application, font discovery and fallback, configurable save directories with
 redirect/CLI-override/corrupt-config fallback, slot and bulk deletion, Bounce

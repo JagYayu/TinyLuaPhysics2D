@@ -9,7 +9,7 @@ TinyLuaPhysics2D：查看与编辑实体、拖动刚体、调节求解器与固�
 删除、调试材质标签、关节（Joints）预设与叠加显示、五种编辑工具、按住持续施力、
 层与碰撞矩阵编辑器、沙盒脚本运行时与编辑器，以及检查器中对动态刚体的施力/旋转控件。
 
-> **推荐使用方式：** 下载 [`../dist/TinyLuaPhysics2D-Playground-win64-v0.11.2.zip`](../dist/TinyLuaPhysics2D-Playground-win64-v0.11.2.zip)，
+> **推荐使用方式：** 下载 [`../dist/TinyLuaPhysics2D-Playground-win64-v0.11.3.zip`](../dist/TinyLuaPhysics2D-Playground-win64-v0.11.3.zip)，
 > 解压后运行 `TinyLuaPhysics2D-Playground.exe` 即可；它已内置 LOVE 11.5 运行时与两份引擎构建，
 > 无需安装 LOVE。在本地运行 `python .tools/dev/tools/package_playground.py` 会生成解压好的
 > `../dist/TinyLuaPhysics2D-Playground-win64/` 文件夹（已被 git 忽略）。下方的源码启动方式
@@ -19,6 +19,13 @@ TinyLuaPhysics2D：查看与编辑实体、拖动刚体、调节求解器与固�
 读取仓库里的 `../dist/TinyLuaPhysics2D.lua`（standard 构建）或
 `../dist/TinyLuaPhysics2DMinified.lua`（minified 构建）。重新执行
 `python .tools/dev/tools/build.py` 后，重启游乐场或点击工具栏里的构建切换按钮即可加载最新版本。
+
+## v0.11.3 更新要点
+
+- **Point 与 Line 形状**：碰撞体与触发器都可切换到 Point（点质量）或 Line（零厚度线段），Line 可编辑四个局部端点坐标；视口拾取、渲染、缩放工具和检查器均支持。
+- **物理几何编辑唤醒**：在休眠堆叠中修改碰撞体形状（如 Rect → Hexagon）、局部位置/旋转或重新绑定刚体，会唤醒旧/新 AABB 与接触/关节岛屿内的休眠刚体，上层方块不会悬空。
+- **Performance 性能预设**：10,000 个静态刚体 + 240 个动态刚体；新增视口裁剪、左侧列表虚拟化、刷新节流与事件日志静默；HUD 显示渲染统计。
+- **文件夹按钮修复**：`platform.lua` 通过 `ffi.load` 加载 `shell32` 后调用 `ShellExecuteW`，并保留 explorer 回退；打开存档/脚本文件夹会递归创建目录。
 
 ## v0.11.2 更新要点
 
@@ -63,7 +70,7 @@ TinyLuaPhysics2D：查看与编辑实体、拖动刚体、调节求解器与固�
   以及二次确认删除单个或全部存档；`--save-dir=<路径>` 可单次启动覆盖。
 - **独立发布包**：运行 `python .tools/dev/tools/package_playground.py` 生成
   `dist/TinyLuaPhysics2D-Playground-win64/`（融合 LOVE 11.5 的 `TinyLuaPhysics2D-Playground.exe`、
-  DLL、README 与许可证）以及 `dist/TinyLuaPhysics2D-Playground-win64-v0.11.2.zip`。
+  DLL、README 与许可证）以及 `dist/TinyLuaPhysics2D-Playground-win64-v0.11.3.zip`。
   `.love` 归档内置 `engine/standard.lua` 与 `engine/minified.lua` 回退副本；源码目录不额外放置引擎副本。
 
 ## 环境要求
@@ -184,7 +191,7 @@ danger 等变体，并提供焦点环与非颜色状态提示（开关滑块位�
 
 ## 自动检查
 
-两种构建均通过 45 项 smoke 检查与 **1946 项 selftest 检查**（包含 JSON 与主题往返/导出、
+两种构建均通过 45 项 smoke 检查与 **2057 项 selftest 检查**（包含 JSON 与主题往返/导出、
 主题字体与实时字体/字号/界面缩放应用、字体发现与回退、可配置存档目录及其重定向/命令行
 覆盖/损坏配置回退、槽位与批量删除、Bounce 反弹、全部图标绘制检查、拉丁与中日韩字形
 覆盖、主题实时切换、语言切换与 UTF-8 文本适配、打开存档目录、对象重命名/搜索、名称存档、

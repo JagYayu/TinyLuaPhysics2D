@@ -408,7 +408,7 @@ over recomputing values in hot loops.
   `--selftest --engine=standard|minified` (set `APPDATA` to a writable workspace
   directory under the sandbox). The playground reads `dist/` directly, so no
  copy/sync step is needed after building. Keep smoke at 45 checks and selftest
-  at 1946 checks. When adding public World/Body/Collider/Trigger/Joint APIs, expose
+  at 2057 checks. When adding public World/Body/Collider/Trigger/Joint APIs, expose
   OO wrappers and playground controls if applicable.
 - New API changes require updating `.tools/dev/tests/` suites (`test_collider.lua`,
   `test_trigger.lua`, `test_layer.lua`, `test_event.lua`, `test_serialize_v07.lua`,
@@ -568,3 +568,12 @@ over recomputing values in hot loops.
 8. Changing playground UI? Use existing tokens/components, keep logical-pixel
    scaling and non-colour state cues, update `DESIGN.md` if the system changes,
    and re-run both builds' smoke/selftest plus a real-window check.
+
+### Point/Line shapes, geometry wake and large-scene UI (v0.11.3)
+
+- Shapes: `Point = 4` (payload `0`, point mass = density, inertia = mass × offset²) and `Line = 5` (`{x1,y1,x2,y2}`, mass = density × length, inertia includes L²/12 and center offset²). Zero-area pairs (Point–Point, Point–Line, Line–Line) never collide or trigger. CCD skips Point/Line colliders; regular narrowphase still runs.
+- Any collider geometry mutation (shape, local position/rotation, rebind) must collect the old AABB, current contact/joint islands and the new AABB, wake the Dynamic bodies in that set, then reset contacts. Trigger mutations never wake colliders. Keep the helper logic on `worldInternal` (no new top-level locals; Lua 5.1 has a ~200-local main-chunk limit).
+- Playground large scenes: never build per-frame full lists of object hit buttons. `panels.lua` `drawList` creates only visible rows and records `app.listVirtualStats`; `render.lua` culls by visible world bounds and records `app.renderStats`. Throttle automatic refresh (`App:refreshLists`/`refreshStats` at most every 0.15 s) and keep `logQuiet` event classes counting without logging.
+- File opening on Windows must load `shell32` with `ffi.load` before calling `ShellExecuteW` and resolve symbols in `Platform.checkWindowsOpener()`; keep the `explorer.exe` fallback. `openDirectory` remains injectable (`opener`, `dryRun`) for tests.
+- Verification gates: LOVE smoke 45 / selftest 2057 both builds and packaged `.love`/fused exe; engine suite 5040 tests across 18 configs and 29 files; globals audit GSET=0; StyLua check; README examples; rockspec lint.
+- Planning: use the planning-with-files skill. Initialize with `powershell.exe -NoProfile -ExecutionPolicy Bypass -File <skill>/scripts/init-session.ps1 "<task>"` (execution policy blocks direct `&` in this environment); validate with `check-complete.ps1 -Validate -PlanFile <abs path>`; keep `.planning/` untracked/local.

@@ -2,7 +2,7 @@
 
 **English** | [简体中文](API_ZhCn.md) · [README](../README.md) · [Benchmarks](BENCHMARKS.md) · [Changelog](CHANGELOG.md)
 
-Reference for TinyLuaPhysics2D **0.11.2**. The library is a single pure-Lua file with no external dependencies. Every public module lives on the table returned by `require` (or the global `TLP2D` when the file is loaded directly).
+Reference for TinyLuaPhysics2D **0.11.3**. The library is a single pure-Lua file with no external dependencies. Every public module lives on the table returned by `require` (or the global `TLP2D` when the file is loaded directly).
 
 ## 1. Conventions and types
 
@@ -31,7 +31,7 @@ Reference for TinyLuaPhysics2D **0.11.2**. The library is a single pure-Lua file
 | `TLP2D.MaterialData` | `id, name, density, restitution, staticFriction, dynamicFriction, frictionCombine, linearDrag, angularDrag`. |
 | `TLP2D.MaterialRef` | `MaterialID | MaterialName | MaterialData` accepted by material functions. |
 | `TLP2D.Vertex` | Point/vertex array `{x, y}`. |
-| `TLP2D.ShapeType` | `TLP2D.Shape.Type`: `None = 0`, `Circle = 1`, `Rectangle = 2`, `Polygon = 3`. |
+| `TLP2D.ShapeType` | `TLP2D.Shape.Type`: `None = 0`, `Circle = 1`, `Rectangle = 2`, `Polygon = 3`, `Point = 4`, `Line = 5`. |
 | `TLP2D.ShapeData` | Circle radius (number), rectangle `{width, height}`, polygon `Vertex[]`, or `0` for no shape. |
 | `TLP2D.BodyType` | `TLP2D.Body.Type`: `Static = 1`, `Kinematic = 2`, `Dynamic = 3`. |
 | `TLP2D.FrictionCombineMode` | `TLP2D.Material.FrictionCombine`: `Average = 1`, `Minimum = 2`, `Maximum = 3`, `Multiply = 4`. |
@@ -53,7 +53,7 @@ Reference for TinyLuaPhysics2D **0.11.2**. The library is a single pure-Lua file
 
 | Field | Type | Description |
 |---|---|---|
-| `TLP2D.version` | string | Library semantic version, currently `"0.11.2"`. |
+| `TLP2D.version` | string | Library semantic version, currently `"0.11.3"`. |
 | `TLP2D.Object` | boolean | True when the OO API is available (all supported runtimes). |
 | `TLP2D.Vector` | table | Scalar vector math helpers (section 3). |
 | `TLP2D.Utils` | table | Array/copy/codec utilities (section 4). |
@@ -224,7 +224,7 @@ TLP2D.Material.getDefaultMaterial()
 
 | Field / function | Returns | Description |
 |---|---|---|
-| `Shape.Type` | `ShapeType` enum | `None = 0`, `Circle = 1`, `Rectangle = 2`, `Polygon = 3`. |
+| `Shape.Type` | `ShapeType` enum | `None = 0`, `Circle = 1`, `Rectangle = 2`, `Polygon = 3`, `Point = 4`, `Line = 5`. |
 | `Shape.predefinePolygon(name, vertices)` | `integer` | Register a named reusable convex polygon. `name` must be a unique non-empty string; vertices are validated (at least 3 distinct points, finite, non-zero area, convex, collinear allowed), cloned and normalized counter-clockwise. Returns a monotonic predefined-polygon ID. |
 | `Shape.getPredefinedPolygonVertices(predefPolygon)` | `Vertex[]` | Detached copy of the vertices for a predefined ID or name. |
 | `Shape.reset()` | — | Clear all predefined polygons and reset the ID counter. |
@@ -468,7 +468,11 @@ All setters validate their arguments before mutating the joint, wake connected D
 | `World.setColliderShapeRectangle(worldID, colliderID, width, height)` | — | Centered rectangle, full width/height > 0. |
 | `World.setColliderShapePolygon(worldID, colliderID, vertices)` | — | Convex polygon from collider-local vertices or a predefined polygon name/ID. |
 | `World.getColliderRadius(worldID, colliderID)` | number | Circle radius, else 0. |
-| `World.getColliderVertices(worldID, colliderID)` | `Vertex[]` | Detached world-space vertices (4 rectangle, N polygon, empty circle/shapeless/unbound). |
+| `World.getColliderVertices(worldID, colliderID)` | `Vertex[]` | Detached world-space vertices (4 rectangle, N polygon, 2 line endpoints, empty circle/point/shapeless/unbound). |
+| `World.setColliderShapePoint(worldID, colliderID)` | — | Point shape (point mass) with payload `0`. |
+| `World.setColliderShapeLine(worldID, colliderID, x1, y1, x2, y2)` | — | Zero-thickness line with collider-local endpoints and nonzero length. |
+| `World.getColliderPoint(worldID, colliderID)` | `x, y` or `nil` | World-space point position when the shape is Point. |
+| `World.getColliderLineEndpoints(worldID, colliderID)` | `x1, y1, x2, y2` or `nil` | World-space line endpoints when the shape is Line. |
 | `World.getColliderShapeRadiusOrVertices(worldID, colliderID)` | number or `Vertex[]` | Radius for circles, else world-space vertices. |
 | `World.getColliderAABB(worldID, colliderID)` | `minX, minY, maxX, maxY` | World-space AABB; `0, 0, 0, 0` when unbound/shapeless. |
 | `World.getColliderMaterial(worldID, colliderID)` | `MaterialID` | Material ID (0 when none). |
@@ -479,7 +483,7 @@ All setters validate their arguments before mutating the joint, wake connected D
 | `World.setColliderLayerMask(worldID, colliderID, layerMask)` | — | Validate and clone an integer or hybrid mask; clears contacts for the collider. |
 | `World.getColliderSerializable(worldID, colliderID)` / `setColliderSerializable(worldID, colliderID, serializable)` | boolean / — | Snapshot inclusion. |
 
-`World.setColliderShape` accepts the shape enum and a payload (circle radius, `{width, height}`, or vertices); invalid type/payload raises and the existing shape stays. Shape changes clear contacts for the collider and wake bodies.
+`World.setColliderShape` accepts the shape enum and a payload (circle radius, `{width, height}`, vertices, `0` for Point, or `{x1, y1, x2, y2}` for Line); invalid type/payload raises and the existing shape stays. Shape, local position/rotation and collider-body changes clear contacts for the collider and wake affected sleeping Dynamic bodies (old/new AABB overlap and contact/joint islands) so stacked bodies cannot remain asleep after geometry edits. Point and Line are movable shapes: Point mass = density (inertia = mass × offset²), Line mass = density × length (inertia includes L²/12 plus center offset²). Point–Point, Point–Line and Line–Line never collide or trigger. CCD sweeping is skipped for Point/Line colliders (regular narrowphase still applies). Triggers mirror the setters/getters as `setTriggerShapePoint`, `setTriggerShapeLine`, `getTriggerPoint`, `getTriggerLineEndpoints`; trigger shapes use the same strict overlap rules.
 
 ### Triggers
 
@@ -662,7 +666,7 @@ TriggerObject: the same except material methods: `getID`, `getWorld`, `exists`, 
 - World snapshots store materials by name and do not embed material/shape/layer registries; restore requires those registries to contain the referenced entries first.
 - Serializer.Default encodes finite numbers/booleans/strings/tables only; arbitrary userdata/functions cannot be serialized.
 
-## 17. Migration notes (0.6.x → 0.11.2)
+## 17. Migration notes (0.6.x → 0.11.3)
 
 - Bodies no longer carry shapes or materials. Create a collider (`World.createCollider(worldID)`), set its shape/material/layer, and attach it with `World.setColliderBody(worldID, colliderID, bodyID, ...)`. Body factories take only `worldID` and create the body at `(0, 0)`; set pose via `setBodyPosition`/`setBodyRotation`. Old `setBodyShape*`, `getBodyShape*`, `setBodyMaterial`, `getBodyMaterial`, `getBodyData`, `getBodyRadius`, `getBodyVertices`, `getBodyShapeRadiusOrVertices` were removed.
 - `TLP2D.Body.DefaultMaterial` → `TLP2D.Collider.DefaultMaterial`. `Material.reset(true)` removes built-in materials and makes the default material nil (create/register materials before stepping shaped Dynamic colliders).
@@ -674,6 +678,7 @@ TriggerObject: the same except material methods: `getID`, `getWorld`, `exists`, 
 - In 0.10.1, `WorldObject:createCollider` / `createTrigger` were removed; use `WorldObject:newCollider` / `newTrigger` (BodyObject keeps `createCollider` / `createTrigger`). OO methods are now explicitly defined instead of generated at load time, nested `physicsInternal.*` helper tables were flattened, and the standard distribution file is formatted by StyLua.
 - In 0.10.2, the Physics Playground UI was rebuilt on a DPI-aware design-token system and the active-field double-click crash was fixed; the engine physics API is unchanged. See [CHANGELOG.md](CHANGELOG.md) and [love-playground/DESIGN.md](../love-playground/DESIGN.md).
 - In 0.11.0, bodies and joints expose forces/impulses (`World.applyForce`, `applyTorque`, `applyForceAtPoint`, `applyImpulse`, `applyAngularImpulse`, `applyImpulseAtPoint`, `clearBodyForces`, `clearForces`, `getBodyForce`, `getBodyTorque`) and four joints (`TLP2D.Joint.Type`: Distance, Revolute, Weld, Prismatic) with `World.createJoint`/`destroyJoint`/accessors, `JointObject` and BodyObject force methods. Snapshots are now version 3 with `WorldFlags.Joints = 16` (default flags 31 = all); old v2 snapshots are accepted. `World.clearBodies` and `destroyBody` cascade to joints. The headline for 0.11.0 is additive; the Physics Playground adds a Joints preset, joint overlay, push/spin controls and joint save/duplicate support. See [CHANGELOG.md](CHANGELOG.md).
+- In 0.11.3 the engine adds Point (point mass) and Line (zero-thickness segment) shapes (`Shape.Type.Point = 4`, `Shape.Type.Line = 5`) with collider/trigger setters, getters, OO wrappers, script facade, serializer support (still snapshot v3) and strict zero-area collision rules. Geometry edits (shape, local position/rotation, collider-body binding) now wake sleeping Dynamic neighbours via old/new AABB and contact/joint islands. Playground: fixed Open save/scripts folder via loaded `shell32.ShellExecuteW`, new Performance preset (10,000 static + 240 dynamic bodies) with viewport culling and virtualized lists, Point/Line shape editing. The generated package folder remains ignored. The engine API is otherwise additive and unchanged.
 - In 0.11.2 the engine API is unchanged from 0.11.1; the release focuses on the Physics Playground: joint list/filter, viewport joint picking, joint inspector editing, custom joint names and slot persistence, folder-opening fixes that create missing directories, and an embedded application icon in the standalone executable. The generated standalone folder `dist/TinyLuaPhysics2D-Playground-win64/` is ignored by git; release ZIPs remain tracked.
 - In 0.11.1 the engine API is unchanged from 0.11.0; the release focuses on the Physics Playground (SemiBold default font, preset gravity −9.81, Move/Rotate/Push/Torque/Scale tools, hold-to-apply forces, collider/trigger filters, custom layer and collision matrix editing, sandboxed scripts with an editor, fixed nested save-directory creation, and a standalone Windows package under `dist/`).
 - In 0.10.4, combined contact restitution is the **maximum** of the two collider materials (previously the minimum), so Bouncy (`0.95`) rebounds strongly off Stone (`0.1`) in either order; update tests or gameplay expectations that relied on the minimum rule. The Physics Playground gained larger default typography, theme typography/scale and global UI scale, font discovery from `fonts/`, configurable save directories with slot/bulk deletion, and the Bounce preset fix. See [CHANGELOG.md](CHANGELOG.md).

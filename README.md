@@ -6,10 +6,10 @@
 
 **A lightweight, zero-dependency 2D rigid-body physics engine written in pure Lua.**
 
-[![Version](https://img.shields.io/badge/version-0.11.2-2563eb.svg)](docs/CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.11.3-2563eb.svg)](docs/CHANGELOG.md)
 [![Lua](https://img.shields.io/badge/Lua-5.1%20%7C%205.2%20%7C%205.3%20%7C%205.4%20%7C%205.5%20%7C%20LuaJIT%20%7C%20Luau-2d79c7.svg)](#compatibility-and-verification)
 [![License](https://img.shields.io/badge/license-WTFPL-16a34a.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-4788%20passing-22c55e.svg)](#compatibility-and-verification)
+[![Tests](https://img.shields.io/badge/tests-5040%20passing-22c55e.svg)](#compatibility-and-verification)
 
 **English** · [简体中文](README_ZhCn.md)
 
@@ -17,22 +17,22 @@
 
 ---
 
-TinyLuaPhysics2D ships as a single pure-Lua file and is designed for games and simulations that need a compact, embeddable physics core — including the sandboxed Lua environment of Crypt of the NecroDancer (WOS) mods — and runs on LuaJIT, Lua 5.1–5.5 and Luau. Current version: **0.11.2**, released under the [WTFPL](LICENSE).
+TinyLuaPhysics2D ships as a single pure-Lua file and is designed for games and simulations that need a compact, embeddable physics core — including the sandboxed Lua environment of Crypt of the NecroDancer (WOS) mods — and runs on LuaJIT, Lua 5.1–5.5 and Luau. Current version: **0.11.3**, released under the [WTFPL](LICENSE).
 
 ## Try the Playground first
 
 The fastest way to explore the engine is the **standalone Windows desktop app**, which bundles the LOVE 11.5 runtime. No separate LOVE installation is required:
 
-- [`dist/TinyLuaPhysics2D-Playground-win64-v0.11.2.zip`](dist/TinyLuaPhysics2D-Playground-win64-v0.11.2.zip) — download the standalone Windows folder as a ZIP, extract it, and run `TinyLuaPhysics2D-Playground.exe`.
+- [`dist/TinyLuaPhysics2D-Playground-win64-v0.11.3.zip`](dist/TinyLuaPhysics2D-Playground-win64-v0.11.3.zip) — download the standalone Windows folder as a ZIP, extract it, and run `TinyLuaPhysics2D-Playground.exe`.
 - After running `python .tools/dev/tools/package_playground.py` locally, the extracted build is in `dist/TinyLuaPhysics2D-Playground-win64/` (generated output, ignored by git).
 - On macOS/Linux, run `love love-playground` from the repository with LOVE 11.5.
 
-The Playground includes presets for stacks, joints, sensors and CCD; Move / Rotate / Push / Torque / Scale tools; hold-to-apply forces; a custom layer and collision matrix editor; a sandboxed script editor with `scripts/` and the callbacks `update`, `render`, `colliderBegin`, `collider`, `colliderEnd`, `triggerBegin`, `trigger`, `triggerEnd`; joint list/filter, viewport picking, inspector editing, custom names and slot persistence; reliable Open save/scripts folder actions that create missing directories; English/Simplified Chinese localization; themes with custom fonts and UI scaling; and a configurable save directory (`--save-dir`, redirect, reset and slot deletion). See [love-playground/README.md](love-playground/README.md) for controls and details. For embedding the library into your own game or mod, use the Lua engine quick start below.
+The Playground includes presets for stacks, joints, sensors, CCD and a Performance preset (10,000 static + 240 dynamic bodies, with viewport culling and virtualized lists); Point/Line shape editing; Move / Rotate / Push / Torque / Scale tools; hold-to-apply forces; a custom layer and collision matrix editor; a sandboxed script editor with `scripts/` and the callbacks `update`, `render`, `colliderBegin`, `collider`, `colliderEnd`, `triggerBegin`, `trigger`, `triggerEnd`; joint list/filter, viewport picking, inspector editing, custom names and slot persistence; reliable Open save/scripts folder actions that create missing directories; English/Simplified Chinese localization; themes with custom fonts and UI scaling; and a configurable save directory (`--save-dir`, redirect, reset and slot deletion). See [love-playground/README.md](love-playground/README.md) for controls and details. For embedding the library into your own game or mod, use the Lua engine quick start below.
 
 ## Features
 
 **Simulation model**
-- **Bodies, colliders and triggers** — Static, Kinematic and Dynamic bodies hold pose/motion/CCD and own any number of colliders and triggers. A **collider** has its own body-local pose, shape, material and layer mask; a **trigger** is a detect-only volume with its own shape and layer mask. Shapes: circle, rectangle and convex polygon (named predefined polygons supported).
+- **Bodies, colliders and triggers** — Static, Kinematic and Dynamic bodies hold pose/motion/CCD and own any number of colliders and triggers. A **collider** has its own body-local pose, shape, material and layer mask; a **trigger** is a detect-only volume with its own shape and layer mask. Shapes: circle, rectangle, convex polygon (named predefined polygons supported), **Point (point mass)** and **Line (zero-thickness segment, equivalent to a rectangle with zero width)**. Point and Line never collide with each other; Point mass equals density and Line mass equals density × length.
 - **Materials** — eight built-in materials and custom materials with density, restitution, static/dynamic friction, a friction-combine rule and linear/angular drag. Contact restitution uses the **higher** of the two materials, so a bouncy ball still bounces off a low-restitution floor. `Material.reset(true)` starts with an empty registry; a Dynamic shaped collider without a material raises an explicit error when mass is queried, stepped or serialized.
 - **Layers** — named layer registry with up to 32 integer bit layers plus named-only layers (hybrid masks). Integer-only masks use a fast integer filtering path; hybrid masks fall back automatically. Colliders and triggers have independent masks.
 - **Events** — global `TLP2D.Event` callbacks (`colliderBegin`, `collider`, `colliderEnd`, `triggerBegin`, `trigger`, `triggerEnd`) with persistent begin/stay/end detection, canonical collider ordering, per-substep dispatch and safe callback-driven world mutation.
@@ -42,17 +42,17 @@ The Playground includes presets for stacks, joints, sensors and CCD; Move / Rota
 - **Joints and constraints** — Distance/rope (fixed length or min/max range), Revolute/hinge (angle limits and motor), Weld (locks relative pose) and Prismatic slider (axis, translation limits and motor), connecting two bodies or one body to a world anchor. Sequential-impulse joint solver with warm starting, island integration, `collideConnected` contact suppression, cascade cleanup and serialization (`WorldFlags.Joints`).
 
 **Stability & performance**
-- **Collision detection** — AABB, circle-circle, circle-polygon and SAT convex-polygon tests with strict overlap semantics, polygon/edge clipping and persistent feature IDs.
+- **Collision detection** — AABB, circle-circle, circle-polygon, SAT convex-polygon, and strict point/line vs circle/convex-polygon tests (line-polygon clipping; zero-area shape pairs never collide) with strict overlap semantics, polygon/edge clipping and persistent feature IDs.
 - **Stable solver** — persistent contact manifolds with warm starting, configurable sequential-impulse velocity iterations (8 default, 8–12 recommended for stacks), restitution threshold (fresh impacts bounce; sustained resting contacts are inelastic), static/dynamic friction, penetration slop and configurable position-correction iterations/fraction.
 - **Time stepping** — fixed-timestep accumulator in `World.tick` with a configurable catch-up cap, deterministic direct stepping with `World.step`, configurable sub-steps, world gravity and frictionless world boundary constraints.
-- **Sleeping** — island-based sleeping and wake propagation through active contacts, motion thresholds and configurable timing; sleeping bodies skip integration, broadphase queries and solving. Moving kinematic bodies wake dynamics they touch.
+- **Sleeping** — island-based sleeping and wake propagation through active contacts, motion thresholds and configurable timing; sleeping bodies skip integration, broadphase queries and solving. Moving kinematic bodies wake dynamics they touch. Changing a collider's shape, local position/rotation, or owner body wakes sleeping Dynamic bodies in the old/new AABB and contact/joint islands, so upper stack bodies do not stay asleep in mid-air.
 
 **Integration**
 - **Serialization** — versioned snapshots with section flags (`WorldFlags`: world settings, bodies, colliders, triggers, joints), included silently for sleeping/awake state, CCD, layer masks and serializable toggles. Snapshot format v3; v2 snapshots remain readable. Safe deterministic text backend (never executes code) and an `LJBuffer` backend on LuaJIT 2.1 / WOS. Material, Shape and Layer registries each have validated, conflict-checked `serialize`/`deserialize` merge APIs.
 - **Two APIs** — functional `TLP2D.World` calls and OO wrappers `WorldObject`, `BodyObject`, `ColliderObject`, `TriggerObject`, `JointObject` with safe finalizers where supported.
 - **Sandbox-safe** — automatic environment detection, zero global writes and only sandbox-whitelisted global reads on Lua 5.1–5.5, LuaJIT 2.0/2.1, Luau and the default WOS mod sandbox.
 - **Performance-oriented** — cached transforms, masses and combined contact data, numeric contact caches, warm starting, sleep-aware broadphase queries, lazily allocated CCD state, defensive getters and full LuaLS type annotations.
-- **Physics Playground** — standalone Windows app (bundled LOVE 11.5, also runnable from source with LOVE 11.5) with a Joints preset, joint overlay, five editing tools (Move, Rotate, Push, Torque, Scale), hold-to-apply forces and torque with keyboard control, a layer manager and editable collision matrix, a sandboxed script runtime and editor (`scripts/`, eight callbacks per world), larger SemiBold typography, light/dark JSON themes with font selection/font scale/theme UI scale plus an independent global UI scale, font discovery from `fonts/`, an in-app theme designer and export, bundled English/Simplified Chinese localization, vector icons, multi-world sessions with simultaneous stepping, object naming/search, collider/trigger lists with type filters, debug material labels, a configurable save directory (`--save-dir`, in-app redirect, reset, per-slot/bulk deletion) and a high-resolution physics timer. See [love-playground/README.md](love-playground/README.md).
+- **Physics Playground** — standalone Windows app (recommended first stop) with a Performance preset (10,000 static + 240 dynamic bodies), Point/Line shape editing, viewport culling and virtualized object lists; (bundled LOVE 11.5, also runnable from source with LOVE 11.5) with a Joints preset, joint overlay, five editing tools (Move, Rotate, Push, Torque, Scale), hold-to-apply forces and torque with keyboard control, a layer manager and editable collision matrix, a sandboxed script runtime and editor (`scripts/`, eight callbacks per world), larger SemiBold typography, light/dark JSON themes with font selection/font scale/theme UI scale plus an independent global UI scale, font discovery from `fonts/`, an in-app theme designer and export, bundled English/Simplified Chinese localization, vector icons, multi-world sessions with simultaneous stepping, object naming/search, collider/trigger lists with type filters, debug material labels, a configurable save directory (`--save-dir`, in-app redirect, reset, per-slot/bulk deletion) and a high-resolution physics timer. See [love-playground/README.md](love-playground/README.md).
 
 ## Files
 
@@ -61,8 +61,8 @@ The Playground includes presets for stacks, joints, sensors and CCD; Move / Rota
 | [`dist/TinyLuaPhysics2D.lua`](dist/TinyLuaPhysics2D.lua) | Standard single-file library (UTF-8, LF, no BOM). Load with `dofile("dist/TinyLuaPhysics2D.lua")`, or add `dist/?.lua` to `package.path` and use `require("TinyLuaPhysics2D")`. Works as a drop-in `TinyLuaPhysics2D.lua` in NecroDancer/WOS mods. |
 | [`dist/TinyLuaPhysics2DMinified.lua`](dist/TinyLuaPhysics2DMinified.lua) | Minified build generated by the build step with the VS Code Lua Minify extension (`luamin`). |
 | `dist/TinyLuaPhysics2D-Playground-win64/` | Locally generated standalone Windows playground (fused LOVE 11.5 executable with embedded app icon, DLLs and README); ignored by git. Build it with `python .tools/dev/tools/package_playground.py`. |
-| [`dist/TinyLuaPhysics2D-Playground-win64-v0.11.2.zip`](dist/TinyLuaPhysics2D-Playground-win64-v0.11.2.zip) | Release ZIP of the standalone Windows playground (tracked in git). |
-| [`docs/API.md`](docs/API.md) | Complete API reference for 0.11.2. |
+| [`dist/TinyLuaPhysics2D-Playground-win64-v0.11.3.zip`](dist/TinyLuaPhysics2D-Playground-win64-v0.11.3.zip) | Release ZIP of the standalone Windows playground (tracked in git). |
+| [`docs/API.md`](docs/API.md) | Complete API reference for 0.11.3. |
 | [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) | Full benchmark tables across eight runtimes. |
 | [`docs/Banner.png`](docs/Banner.png) | Project banner used in this README (redrawn together with [`docs/Icon.png`](docs/Icon.png); the original artwork is kept as [`docs/Icon-legacy.png`](docs/Icon-legacy.png)). |
 
@@ -251,7 +251,7 @@ Custom materials must be registered (or merged with `Material.deserialize`) befo
 ## Compatibility and verification
 
 - Lua 5.1, 5.2, 5.3, 5.4, 5.5, LuaJIT 2.0/2.1, Luau and the strict WOS/NecroDancer mod sandbox; environment detection is automatic and safe in restricted sandboxes.
-- Verified by **4788 tests** across **27 test files** and **18 runtime configurations** (standard and minified builds on all nine runtimes listed above, including Luau via the `luau-web` WASM runtime and the strict WOS sandbox), plus a bytecode audit of both builds enforcing zero global writes and only sandbox-whitelisted global reads.
+- Verified by **5040 tests** across **29 test files** and **18 runtime configurations** (standard and minified builds on all nine runtimes listed above, including Luau via the `luau-web` WASM runtime and the strict WOS sandbox), plus a bytecode audit of both builds enforcing zero global writes and only sandbox-whitelisted global reads.
 - The LOVE 11.5 Physics Playground passes **45 smoke checks** and **1695 selftest checks** on both standard and minified builds, covering JSON/theme round-trips and export, theme typography and live font/UI scaling, font discovery, configurable/redirection-safe save directories with slot and bulk deletion, Bounce preset rebound, vector icons, bundled CJK glyphs, English/Simplified Chinese switching, object renaming/search, saved names, multi-world sessions with simultaneous stepping and warnings, and debug material labels, with a DPI-aware, contrast-verified design system documented in [`love-playground/DESIGN.md`](love-playground/DESIGN.md).
 - Full LuaLS annotations on the standard build (sumneko.lua 3.19.4 reports no diagnostics at Hint level).
 - Benchmarks cover stack stability/throughput, crowds, broadphase modes, serialization, CCD, events and layer masks on eight runtimes; see [BENCHMARKS.md](docs/BENCHMARKS.md).

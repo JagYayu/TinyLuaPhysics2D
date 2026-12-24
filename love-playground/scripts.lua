@@ -340,12 +340,20 @@ local function makeWorldAPI(app, session, runtime)
 	function api.setColliderLocalPosition(id, x, y) check(); return W.setColliderLocalPosition(worldID, id, x, y) end
 	function api.setColliderLocalRotation(id, r) check(); return W.setColliderLocalRotation(worldID, id, r) end
 	function api.getColliderAABB(id) check(); return W.getColliderAABB(worldID, id) end
+	function api.setColliderShapePoint(id) check(); return W.setColliderShapePoint(worldID, id) end
+	function api.setColliderShapeLine(id, x1, y1, x2, y2) check(); return W.setColliderShapeLine(worldID, id, x1, y1, x2, y2) end
+	function api.getColliderPoint(id) check(); return W.getColliderPoint(worldID, id) end
+	function api.getColliderLineEndpoints(id) check(); return W.getColliderLineEndpoints(worldID, id) end
 	function api.getColliderVertices(id) check(); local out = {}; local verts = W.getColliderVertices(worldID, id); for i = 1, #verts do out[i] = { verts[i][1], verts[i][2] } end; return out end
 	function api.getTriggerIDs() check(); local out = {}; for _, id in W.iterateTriggerIDs(worldID) do out[#out + 1] = id end; return out end
 	function api.getTriggerBody(id) check(); return W.getTriggerBody(worldID, id) end
 	function api.getTriggerShape(id) check(); return W.getTriggerShape(worldID, id) end
 	function api.getTriggerShapeData(id) check(); local shape = W.getTriggerShape(worldID, id); return copyShape(shape, W.getTriggerShapeData(worldID, id)) end
 	function api.getTriggerAABB(id) check(); return W.getTriggerAABB(worldID, id) end
+	function api.setTriggerShapePoint(id) check(); return W.setTriggerShapePoint(worldID, id) end
+	function api.setTriggerShapeLine(id, x1, y1, x2, y2) check(); return W.setTriggerShapeLine(worldID, id, x1, y1, x2, y2) end
+	function api.getTriggerPoint(id) check(); return W.getTriggerPoint(worldID, id) end
+	function api.getTriggerLineEndpoints(id) check(); return W.getTriggerLineEndpoints(worldID, id) end
 	function api.getContacts() check(); local out = {}; local contacts = W.getContacts(worldID); for i = 1, #contacts do local c = contacts[i]; local copy = {}; for k, v in pairs(c) do if k ~= "points" then copy[k] = v elseif type(v) == "table" then copy.points = {}; for j = 1, #v do local pt = v[j]; local pcopy = {}; for pk, pv in pairs(pt) do pcopy[pk] = pv end; copy.points[j] = pcopy end end end; out[i] = copy end; return out end
 	local getters = { "getJointIDs", "getJointType", "getJointBodies", "getJointAnchor1", "getJointAnchor2" }
 	function api.getJointIDs() check(); local out = {}; for _, id in W.iterateJointIDs(worldID) do out[#out + 1] = id end; return out end

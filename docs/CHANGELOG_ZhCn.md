@@ -6,6 +6,29 @@ TinyLuaPhysics2D 的重要版本记录。本库是单个纯 Lua 文件，无外�
 
 维护说明：TinyLuaPhysics 最初由 JagYayu 创建并维护（v0.3）。自 v0.4.0 起，TinyLuaPhysics2D 由 JagYayu 主导并维护，AI 协助完成实现、测试、文档与基准测试工作。
 
+## 0.11.3
+
+### 新增
+
+- **Point 与 Line 形状。** `Shape.Type` 新增 `Point = 4`（点质量，载荷 `0`）与 `Line = 5`（两个碰撞体局部端点定义的零厚度线段）。新增 World API：`setColliderShapePoint`、`setColliderShapeLine`、`getColliderPoint`、`getColliderLineEndpoints`，以及触发器对应的 `setTriggerShapePoint`、`setTriggerShapeLine`、`getTriggerPoint`、`getTriggerLineEndpoints`。ColliderObject/TriggerObject 包装器与游乐场脚本门面也提供同名辅助方法。
+- **严格的点/线碰撞规则。** Point 与 Line 可与圆、凸多边形/矩形发生严格重叠碰撞并生成裁剪流形；Point–Point、Point–Line、Line–Line 永不碰撞或触发。Point 质量等于密度（惯量 = 质量 × 偏移²）；Line 质量等于密度 × 长度（惯量含 L²/12 与中心偏移²）。序列化在快照 v3 中支持两种形状；Point/Line 碰撞体跳过 CCD 扫掠，但常规窄相仍生效。
+- **游乐场 Point/Line 编辑。** 形状区提供 Point 与 Line 按钮；Line 端点提供四个可编辑局部字段；检查器、视口拾取、渲染、缩放工具与触发器形状均支持 Point/Line。
+- **性能预设与大场景 UI。** 新增 Performance 预设：10,000 个静态刚体（100×100 网格）+ 240 个动态刚体（圆与方块），确定性布局、60 Hz 固定步长、8 次速度迭代、事件日志静默模式。渲染器裁剪视口外的碰撞体、触发器、调试 AABB、材质标签与刚体标记；左侧对象列表仅渲染可见行；自动列表/统计刷新被节流；HUD 显示渲染统计。
+- **几何编辑唤醒传播。** 修改碰撞体形状（例如休眠堆叠中的 Rect → Hexagon）、局部位置/旋转或重新绑定刚体时，会唤醒旧/新 AABB 内以及接触/关节岛屿中的休眠 Dynamic 刚体，防止上层方块悬空休眠；远处无关休眠体保持休眠，触发器编辑不会唤醒。
+- **文件夹打开修复。** `platform.lua` 在调用 `ShellExecuteW` 前用 `ffi.load` 加载 `shell32`（并提供可靠的 explorer 回退），可在不打开任何窗口的前提下检查所需符号。打开存档/脚本文件夹会递归创建缺失目录、调用可用的打开方式并记录本地化错误。
+
+### 修复
+
+- 休眠堆叠中 Rect → Hexagon 碰撞体编辑现在会唤醒受影响的方块。
+- 打开存档/脚本文件夹不再因 `cannot resolve symbol 'ShellExecuteW'` 失败。
+- 大型世界中左侧对象列表只渲染可见行；视口绘制按可见世界边界裁剪。
+
+### 测试
+
+- 引擎套件：18 种运行时/构建配置、29 个测试文件共 5040 项测试，包含 `test_point_line.lua` 与 `test_wake_v113.lua`。
+- LOVE smoke 45 项、selftest 2057 项在 standard/minified 构建、打包 `.love` 及独立融合 exe 上通过。
+- 静态检查：代码规则、全局变量审计（零全局写入、白名单读取）、StyLua、README 示例与 rockspec lint 通过。
+
 ## 0.11.2
 
 ### 新增

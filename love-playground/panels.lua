@@ -36,6 +36,8 @@ local function shapeLabel(T, shape)
 	if shape == T.Shape.Type.Circle then return t("Circle") end
 	if shape == T.Shape.Type.Rectangle then return t("Rectangle") end
 	if shape == T.Shape.Type.Polygon then return t("Polygon") end
+	if shape == T.Shape.Type.Point then return t("Point") end
+	if shape == T.Shape.Type.Line then return t("Line") end
 	return t("None")
 end
 
@@ -391,12 +393,15 @@ local function drawLeft(app, layout)
 	y = y + size.controlSm * 2 + UI.px(4) + space.sm
 
 	local function drawList(title, list, kind, kindLabel, namePrefix)
-		local filtered = {}
-		for i = 1, #list do
-			local id = list[i]
-			if app:objectMatchesSearch(kind, id) then filtered[#filtered + 1] = id end
-		end
 		local query = trim(app.searchText or "")
+		local filtered = list
+		if query ~= "" then
+			filtered = {}
+			for i = 1, #list do
+				local id = list[i]
+				if app:objectMatchesSearch(kind, id) then filtered[#filtered + 1] = id end
+			end
+		end
 		local heading = query ~= "" and t("%s (%d/%d)", t(title), #filtered, #list) or t("%s (%d)", t(title), #list)
 		y = section(ui, heading, x, y)
 		if #list == 0 then
@@ -407,15 +412,26 @@ local function drawLeft(app, layout)
 			y = ui:emptyState(t("No matching objects"), nil, x, y, w, { compact = true }) + space.sm
 			return
 		end
-		for i = 1, #filtered do
+		local rowStep = size.listRow + UI.px(2)
+		local top, bottom = y, y + #filtered * rowStep
+		local clipBottom = clipY + viewH
+		local firstVisible, lastVisible = 1, 0
+		if bottom >= clipY and top <= clipBottom then
+			firstVisible = clamp(math.floor((clipY - top) / rowStep) + 1, 1, #filtered)
+			lastVisible = clamp(math.ceil((clipBottom - top) / rowStep), 1, #filtered)
+		end
+		local drawn = 0
+		for i = firstVisible, lastVisible do
 			local id = filtered[i]
 			local selected = app.selection.kind == kind and app.selection.id == id
-			ui:button(app:objectDisplayName(kind, id), x, y, w, size.listRow, function() app:select(kind, id) end, {
+			ui:button(app:objectDisplayName(kind, id), x, top + (i - 1) * rowStep, w, size.listRow, function() app:select(kind, id) end, {
 				variant = "list", active = selected, small = true, name = namePrefix .. id, rawLabel = true,
 			})
-			y = y + size.listRow + UI.px(2)
+			drawn = drawn + 1
 		end
-		y = y + space.sm
+		if not app.listVirtualStats then app.listVirtualStats = {} end
+		app.listVirtualStats[kind] = { drawn = drawn, total = #filtered }
+		y = bottom + space.sm
 	end
 	local filter = app.objectFilter or "all"
 	if filter == "all" or filter == "body" then drawList("BODIES", app.bodyList, "body", "bodies", "object_body_") end
@@ -463,16 +479,21 @@ local function drawShapeSection(app, kind, id, x, y, w)
 	local isCollider = kind == "collider"
 	local shape = isCollider and W.getColliderShape(wid, id) or W.getTriggerShape(wid, id)
 	local gap = UI.px(4)
-	local bw = math.floor((w - gap * 3) / 4)
-	local defs = { { "None", "none", "shape_none" }, { "Circle", "circle", "shape_circle" }, { "Rect", "rectangle", "shape_rect" }, { "Poly", "polygon", "shape_poly" } }
+	local bw = math.floor((w - gap * 2) / 3)
+	local defs = {
+		{ "None", "none", "shape_none" }, { "Circle", "circle", "shape_circle" }, { "Rect", "rectangle", "shape_rect" },
+		{ "Poly", "polygon", "shape_poly" }, { "Point", "point", "shape_point" }, { "Line", "line", "shape_line" },
+	}
 	for i = 1, #defs do
 		local def = defs[i]
-		local active = (def[2] == "none" and shape == T.Shape.Type.None) or (def[2] == "circle" and shape == T.Shape.Type.Circle) or (def[2] == "rectangle" and shape == T.Shape.Type.Rectangle) or (def[2] == "polygon" and shape == T.Shape.Type.Polygon)
-		ui:button(def[1], x + (i - 1) * (bw + gap), y, bw, size.controlSm, function() app:setShape(kind, id, def[2]) end, {
+		local active = (def[2] == "none" and shape == T.Shape.Type.None) or (def[2] == "circle" and shape == T.Shape.Type.Circle) or (def[2] == "rectangle" and shape == T.Shape.Type.Rectangle) or (def[2] == "polygon" and shape == T.Shape.Type.Polygon) or (def[2] == "point" and shape == T.Shape.Type.Point) or (def[2] == "line" and shape == T.Shape.Type.Line)
+		local bx = x + ((i - 1) % 3) * (bw + gap)
+		local by = y + math.floor((i - 1) / 3) * (size.controlSm + UI.px(4))
+		ui:button(def[1], bx, by, bw, size.controlSm, function() app:setShape(kind, id, def[2]) end, {
 			variant = "segment", active = active, small = true, name = def[3],
 		})
 	end
-	y = y + size.controlSm + UI.px(6)
+	y = y + size.controlSm * 2 + UI.px(4) + UI.px(6)
 	local names = app.predefinedShapeNames or {}
 	if #names > 0 then
 		local pw = math.floor((w - gap * (#names - 1)) / #names)
@@ -493,6 +514,14 @@ local function drawShapeSection(app, kind, id, x, y, w)
 	elseif shape == T.Shape.Type.Polygon then
 		y = addField(ui, kind .. "_polygon", "Vertices", formatVertices(data), x, y, w, UI.px(86), function(text) app:setFieldValue(kind, id, "polygon", text) end, { mono = true })
 		y = ui:wrapText("x,y x,y ... (convex, CCW normalized)", x, y, w, theme.textMuted, "small") + UI.px(4)
+	elseif shape == T.Shape.Type.Point then
+		y = ui:wrapText("Point mass. It collides with circles and polygons, but never with another point or line.", x, y, w, theme.textMuted, "small") + UI.px(4)
+	elseif shape == T.Shape.Type.Line then
+		y = addField(ui, kind .. "_line_x1", "X1", fmt(data[1]), x, y, w, UI.px(86), function(text) app:setFieldValue(kind, id, "line_x1", text) end)
+		y = addField(ui, kind .. "_line_y1", "Y1", fmt(data[2]), x, y, w, UI.px(86), function(text) app:setFieldValue(kind, id, "line_y1", text) end)
+		y = addField(ui, kind .. "_line_x2", "X2", fmt(data[3]), x, y, w, UI.px(86), function(text) app:setFieldValue(kind, id, "line_x2", text) end)
+		y = addField(ui, kind .. "_line_y2", "Y2", fmt(data[4]), x, y, w, UI.px(86), function(text) app:setFieldValue(kind, id, "line_y2", text) end)
+		y = ui:wrapText("Local-space endpoints. A line is a zero-width segment; it never collides with another line or a point.", x, y, w, theme.textMuted, "small") + UI.px(4)
 	else
 		y = ui:wrapText("No geometry. Pick a shape above to enable physics for this collider.", x, y, w, theme.textMuted, "small") + UI.px(4)
 	end

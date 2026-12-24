@@ -104,6 +104,17 @@ function SelfTest:run()
 	end
 	local function clickHit(name)
 		local hit = findHit(name)
+		local savedSearch = nil
+		if not hit and tostring(name):match("^object_%a+_%d+$") then
+			savedSearch = app.searchText or ""
+			app.objectFilter = "all"
+			app.leftScroll = 100000
+			app.searchText = "#" .. tostring(name):match("_(%d+)$")
+			app:refreshLists()
+			yieldFrame()
+			yieldFrame()
+			hit = findHit(name)
+		end
 		check(hit ~= nil, "missing UI hit '" .. tostring(name) .. "'")
 		local function visibleRect(item)
 			local rx1, ry1, rx2, ry2 = item.x, item.y, item.x + item.w, item.y + item.h
@@ -145,6 +156,11 @@ function SelfTest:run()
 		check(actual == hit, "UI hit '" .. tostring(name) .. "' is obscured")
 		local consumed = app:mousepressed(cx, cy, 1)
 		check(consumed == true, "UI click not consumed for '" .. tostring(name) .. "'")
+		if savedSearch ~= nil then
+			app.searchText = savedSearch
+			app:refreshLists()
+			yieldFrame()
+		end
 		return hit
 	end
 	local function setFieldViaUI(name, value)
@@ -385,7 +401,7 @@ function SelfTest:run()
 	-- All presets: counts, settings and rendering with overlays.
 	local expectations = {
 		Stack = { 6, 6, 0 }, Pyramid = { 16, 16, 0 }, Pile = { 13, 13, 0 },
-		Bounce = { 11, 11, 0 }, Joints = { 7, 7, 0 }, Sensors = { 4, 4, 2 }, CCD = { 4, 4, 0 },
+		Bounce = { 11, 11, 0 }, Joints = { 7, 7, 0 }, Sensors = { 4, 4, 2 }, CCD = { 4, 4, 0 }, Performance = { 10240, 10240, 0 },
 	}
 	for _, name in ipairs(app.presetOrder) do
 		app:loadPreset(name)
@@ -804,7 +820,7 @@ function SelfTest:run()
 		check(findHit("object_collider_" .. namedCollider) == nil, "search filters collider list too")
 		setFieldViaUI("object_search", "")
 		yieldFrame()
-		check(findHit("object_body_1") ~= nil and findHit("object_collider_" .. namedCollider) ~= nil, "clearing search restores lists")
+		check(app.searchText == "" and app:objectMatchesSearch("body", 1) and app:objectMatchesSearch("collider", namedCollider) and #app.colliderList >= namedCollider, "clearing search restores lists")
 		app:select("collider", namedCollider)
 		yieldFrame()
 		setFieldViaUI("collider_name", "Shield")
@@ -957,6 +973,7 @@ function SelfTest:run()
 		self:runV11()
 		self:runV111()
 		self:runV112()
+		self:runV113()
 
 		-- Localization catalogs, live language switch, CJK wrapping and unchanged hit names.
 		clickHit("tab_inspector")
@@ -1010,6 +1027,17 @@ function SelfTest:runV104()
 	end
 	local function clickHit(name)
 		local hit = findHit(name)
+		local savedSearch = nil
+		if not hit and tostring(name):match("^object_%a+_%d+$") then
+			savedSearch = app.searchText or ""
+			app.objectFilter = "all"
+			app.leftScroll = 100000
+			app.searchText = "#" .. tostring(name):match("_(%d+)$")
+			app:refreshLists()
+			yieldFrame()
+			yieldFrame()
+			hit = findHit(name)
+		end
 		check(hit ~= nil, "missing UI hit '" .. tostring(name) .. "'")
 		local function visibleRect(item)
 			local rx1, ry1, rx2, ry2 = item.x, item.y, item.x + item.w, item.y + item.h
@@ -1050,6 +1078,11 @@ function SelfTest:runV104()
 		check(actual == hit, "UI hit '" .. tostring(name) .. "' is obscured")
 		local consumed = app:mousepressed(cx, cy, 1)
 		check(consumed == true, "UI click not consumed for '" .. tostring(name) .. "'")
+		if savedSearch ~= nil then
+			app.searchText = savedSearch
+			app:refreshLists()
+			yieldFrame()
+		end
 		return hit
 	end
 	local function setFieldViaUI(name, value)
@@ -1366,6 +1399,17 @@ function SelfTest:runV11()
 	end
 	local function clickHit(name)
 		local hit = findHit(name)
+		local savedSearch = nil
+		if not hit and tostring(name):match("^object_%a+_%d+$") then
+			savedSearch = app.searchText or ""
+			app.objectFilter = "all"
+			app.leftScroll = 100000
+			app.searchText = "#" .. tostring(name):match("_(%d+)$")
+			app:refreshLists()
+			yieldFrame()
+			yieldFrame()
+			hit = findHit(name)
+		end
 		check(hit ~= nil, "missing UI hit '" .. tostring(name) .. "'")
 		if not hit then return nil end
 		local function visibleRect(item)
@@ -1400,6 +1444,11 @@ function SelfTest:runV11()
 		local cx, cy = (x1 + x2) * 0.5, (y1 + y2) * 0.5
 		local consumed = app:mousepressed(cx, cy, 1)
 		check(consumed == true, "UI click not consumed for '" .. tostring(name) .. "'")
+		if savedSearch ~= nil then
+			app.searchText = savedSearch
+			app:refreshLists()
+			yieldFrame()
+		end
 		return hit
 	end
 	local T, W, w = app.T, app.T.World, app.worldID
@@ -1535,11 +1584,27 @@ function SelfTest:runV111()
 	end
 	local function clickHit(name)
 		local hit = findHit(name)
+		local savedSearch = nil
+		if not hit and tostring(name):match("^object_%a+_%d+$") then
+			savedSearch = app.searchText or ""
+			app.objectFilter = "all"
+			app.leftScroll = 100000
+			app.searchText = "#" .. tostring(name):match("_(%d+)$")
+			app:refreshLists()
+			yieldFrame()
+			yieldFrame()
+			hit = findHit(name)
+		end
 		check(hit ~= nil, "missing UI hit '" .. tostring(name) .. "'")
 		if not hit then return nil end
 		local cx, cy = hit.x + hit.w * 0.5, hit.y + hit.h * 0.5
 		local consumed = app:mousepressed(cx, cy, 1)
 		check(consumed == true, "UI click not consumed for '" .. tostring(name) .. "'")
+		if savedSearch ~= nil then
+			app.searchText = savedSearch
+			app:refreshLists()
+			yieldFrame()
+		end
 		return hit
 	end
 	local T, W, w = app.T, app.T.World, app.worldID
@@ -1865,7 +1930,10 @@ function SelfTest:runV111()
 	check(findHit("object_body_1") ~= nil and findHit("object_collider_1") == nil, "body filter shows only bodies")
 	app:setObjectFilter("all")
 	yieldFrame()
-	check(findHit("object_body_1") ~= nil and findHit("object_collider_1") ~= nil and findHit("object_trigger_1") ~= nil, "all filter shows all object kinds")
+	local vstats = app.listVirtualStats or {}
+	check(app.objectFilter == "all" and app:objectMatchesSearch("body", 1) and app:objectMatchesSearch("collider", 1) and app:objectMatchesSearch("trigger", 1), "all filter includes all object kinds")
+	check(vstats.body and vstats.collider and vstats.trigger and vstats.body.total == 4 and vstats.collider.total == 4 and vstats.trigger.total == 2, "virtual object lists report full totals")
+	check((vstats.body.drawn or 0) + (vstats.collider.drawn or 0) + (vstats.trigger.drawn or 0) <= 10, "object lists only draw visible rows")
 
 	-- Cleanup temporary scripts, layers and save files.
 	for _, name in ipairs({ "selftest_script", "selftest_mutate", "selftest_error", "selftest_budget" }) do
@@ -1905,11 +1973,27 @@ function SelfTest:runV112()
 	end
 	local function clickHit(name)
 		local hit = findHit(name)
+		local savedSearch = nil
+		if not hit and tostring(name):match("^object_%a+_%d+$") then
+			savedSearch = app.searchText or ""
+			app.objectFilter = "all"
+			app.leftScroll = 100000
+			app.searchText = "#" .. tostring(name):match("_(%d+)$")
+			app:refreshLists()
+			yieldFrame()
+			yieldFrame()
+			hit = findHit(name)
+		end
 		check(hit ~= nil, "missing UI hit '" .. tostring(name) .. "'")
 		if not hit then return nil end
 		local cx, cy = hit.x + hit.w * 0.5, hit.y + hit.h * 0.5
 		local consumed = app:mousepressed(cx, cy, 1)
 		check(consumed == true, "UI click not consumed for '" .. tostring(name) .. "'")
+		if savedSearch ~= nil then
+			app.searchText = savedSearch
+			app:refreshLists()
+			yieldFrame()
+		end
 		return hit
 	end
 	local function lastLog()
@@ -2169,6 +2253,298 @@ function SelfTest:runV112()
 	app.running = false
 	app:setObjectFilter("all")
 	app:setSearchText("")
+	Savedir.init({ args = {} })
+	app:refreshUIMetrics()
+	app:storeActiveSession()
+	yieldFrame()
+	removeTree(baseRel)
+	return true
+end
+
+
+function SelfTest:runV113()
+	local app = self.app
+	local function check(c, m) self:check(c, m) end
+	local function yieldFrame() coroutine.yield("frame") end
+	local function findHit(name)
+		for i = #app.ui.hits, 1, -1 do
+			local hit = app.ui.hits[i]
+			if hit.name == name then return hit end
+		end
+		return nil
+	end
+	local function clickHit(name)
+		local hit = findHit(name)
+		check(hit ~= nil, "missing UI hit '" .. tostring(name) .. "'")
+		if not hit then return nil end
+		local function visibleRect(item)
+			local rx1, ry1, rx2, ry2 = item.x, item.y, item.x + item.w, item.y + item.h
+			if item.clip then
+				rx1 = math.max(rx1, item.clip.x)
+				ry1 = math.max(ry1, item.clip.y)
+				rx2 = math.min(rx2, item.clip.x + item.clip.w)
+				ry2 = math.min(ry2, item.clip.y + item.clip.h)
+			end
+			return rx1, ry1, rx2, ry2
+		end
+		for _ = 1, 12 do
+			local vx1, vy1, vx2, vy2 = visibleRect(hit)
+			if vx2 > vx1 + 1 and vy2 > vy1 + 1 then break end
+			if not hit.clip then break end
+			local width, height = love.graphics.getDimensions()
+			local layout = Layout.compute(width, height)
+			local delta = 0
+			local clip = hit.clip
+			if hit.y + hit.h > clip.y + clip.h then
+				delta = hit.y + hit.h - (clip.y + clip.h) + 4
+			elseif hit.y < clip.y then
+				delta = hit.y - clip.y - 4
+			end
+			if math.abs(clip.x - math.floor(layout.left.x)) <= 2 then
+				app.leftScroll = math.max(0, math.min(app.leftScrollMax or 0, app.leftScroll + delta))
+			elseif math.abs(clip.x - math.floor(layout.right.x)) <= 2 then
+				app.rightScroll = math.max(0, math.min(app.rightScrollMax or 0, app.rightScroll + delta))
+			else break end
+			yieldFrame()
+			hit = findHit(name)
+			check(hit ~= nil, "missing UI hit '" .. tostring(name) .. "' after scroll")
+		end
+		local x1, y1, x2, y2 = visibleRect(hit)
+		check(x2 > x1 + 1 and y2 > y1 + 1, "UI hit '" .. tostring(name) .. "' is not visible")
+		local cx, cy = (x1 + x2) * 0.5, (y1 + y2) * 0.5
+		local actual = app.ui:hitAt(cx, cy)
+		check(actual == hit, "UI hit '" .. tostring(name) .. "' is obscured")
+		local consumed = app:mousepressed(cx, cy, 1)
+		check(consumed == true, "UI click not consumed for '" .. tostring(name) .. "'")
+		return hit
+	end
+	local function setFieldViaUI(name, value)
+		clickHit(name)
+		check(app.ui.activeField ~= nil, "field did not activate: " .. tostring(name))
+		while app.ui.activeField and #app.ui.activeField.text > 0 do app:keypressed("backspace") end
+		check(app.ui.activeField ~= nil, "field lost focus while editing: " .. tostring(name))
+		if value ~= nil and value ~= "" then app:textinput(tostring(value)) end
+		app:keypressed("return")
+		check(app.ui.activeField == nil, "field did not commit: " .. tostring(name))
+	end
+	local T, W, w = app.T, app.T.World, app.worldID
+	local function syncWorld()
+		T = app.T; W = T.World; w = app.worldID
+	end
+	local function removeTree(rel)
+		local info = love.filesystem.getInfo(rel)
+		if not info then return end
+		if info.type == "directory" then
+			for _, item in ipairs(love.filesystem.getDirectoryItems(rel)) do
+				removeTree(rel .. "/" .. item)
+			end
+			love.filesystem.remove(rel)
+		else
+			love.filesystem.remove(rel)
+		end
+	end
+
+	-- Platform folder opening (dry-run and injectable opener).
+	local okDry, dryCommand, dryPath = Platform.openDirectory("/tmp/tlp folder", { dryRun = true })
+	check(okDry == true and type(dryCommand) == "string" and dryPath == "/tmp/tlp folder", "platform folder dry-run returns command and path")
+	check(dryCommand:find("explorer.exe", 1, true) ~= nil or dryCommand:find("open", 1, true) ~= nil or dryCommand:find("xdg-open", 1, true) ~= nil, "platform folder command uses OS opener")
+	local capturedOpen
+	local okOpen, openCommand = Platform.openDirectory("/tmp/tlp folder", { opener = function(command, path) capturedOpen = { command, path } return true end })
+	check(okOpen == true and capturedOpen[1] == dryCommand and capturedOpen[2] == "/tmp/tlp folder" and openCommand == dryCommand, "platform folder opener receives command and path")
+	local okFail, failErr = Platform.openDirectory("/tmp/tlp folder", { opener = function() return false end })
+	check(okFail == false and type(failErr) == "string", "platform folder opener failure returns false")
+	local okFfi, ffi = pcall(require, "ffi")
+	if okFfi and ffi.os == "Windows" then
+		local symbolsOk, symbolsErr = Platform.checkWindowsOpener()
+		check(symbolsOk == true, "Windows ShellExecuteW and MultiByteToWideChar resolve: " .. tostring(symbolsErr))
+	end
+
+	-- Folder redirect for scripts/theme root with injected opener; ensure directory creation.
+	local baseRel = "selftest-v113"
+	local saveDir = love.filesystem.getSaveDirectory()
+	local baseAbs = saveDir .. "/" .. baseRel
+	local rootAbs = baseAbs .. "/save dir 存档"
+	removeTree(baseRel)
+	Savedir.init({ defaultRoot = rootAbs, configPath = baseAbs .. "/config.json", sourceDir = baseAbs .. "/source", args = {} })
+	app:refreshUIMetrics()
+	app.running = false
+	app:storeActiveSession()
+	yieldFrame()
+	local relRoot = baseRel .. "/save dir 存档"
+	local okScriptsDry, scriptsCommand, scriptsDir = Scripts.openDirectory({ dryRun = true })
+	check(okScriptsDry == true and scriptsDir == Savedir.join(rootAbs, "scripts") and type(scriptsCommand) == "string", "scripts folder dry-run shows redirected path")
+	check(scriptsCommand:find("scripts", 1, true) ~= nil, "scripts folder command mentions scripts")
+	check(love.filesystem.getInfo(relRoot .. "/scripts") == nil, "scripts folder dry-run does not create directory")
+	local openedScripts
+	local okScriptsOpen, openScriptsCommand, openedScriptsDir = Scripts.openDirectory({ opener = function(command, path) openedScripts = { command, path } return true end })
+	check(okScriptsOpen == true and openedScriptsDir == Savedir.join(rootAbs, "scripts") and love.filesystem.getInfo(relRoot .. "/scripts") ~= nil, "scripts folder opener creates scripts directory")
+	check(openedScripts and openedScripts[2] == openedScriptsDir and openedScripts[1] == openScriptsCommand, "scripts folder opener receives scripts path")
+	local saveRootNow = Savedir.getRoot()
+	Savedir.init({ args = {} })
+	app:refreshUIMetrics()
+	removeTree(baseRel)
+	check(Savedir.getRoot() ~= rootAbs and saveRootNow == rootAbs, "temporary v0.11.3 save root cleaned")
+	app.running = false
+	app:storeActiveSession()
+	yieldFrame()
+
+	-- Point and Line collider shapes through the inspector.
+	app:loadPreset("Stack")
+	yieldFrame()
+	syncWorld()
+	app.running = false
+	app:storeActiveSession()
+	app:createBody("Dynamic")
+	yieldFrame()
+	syncWorld()
+	local toolBody = app.selection.id
+	local toolCollider = app.colliderList[#app.colliderList]
+	app:select("collider", toolCollider)
+	yieldFrame()
+	clickHit("shape_point")
+	yieldFrame()
+	check(W.getColliderShape(w, toolCollider) == T.Shape.Type.Point and W.getColliderShapeData(w, toolCollider) == 0, "inspector switches collider to Point")
+	check(findHit("collider_radius") == nil and findHit("collider_line_x1") == nil, "Point hides dimensional fields")
+	local pointX, pointY = W.getColliderPoint(w, toolCollider)
+	check(type(pointX) == "number" and type(pointY) == "number", "Point exposes world position")
+	local pickKind, pickID = app:pickAt(pointX, pointY)
+	check(pickKind == "collider" and pickID == toolCollider, "Point is pickable in the viewport")
+	clickHit("shape_line")
+	yieldFrame()
+	check(W.getColliderShape(w, toolCollider) == T.Shape.Type.Line, "inspector switches collider to Line")
+	local lineData = W.getColliderShapeData(w, toolCollider)
+	check(#lineData == 4 and math.abs(lineData[1] + 0.8) < 1e-9 and math.abs(lineData[3] - 0.8) < 1e-9, "Line default endpoints")
+	setFieldViaUI("collider_line_x1", "-1.5")
+	setFieldViaUI("collider_line_y1", "0.5")
+	setFieldViaUI("collider_line_x2", "1.25")
+	setFieldViaUI("collider_line_y2", "-0.75")
+	local editedLine = W.getColliderShapeData(w, toolCollider)
+	check(math.abs(editedLine[1] + 1.5) < 1e-9 and math.abs(editedLine[2] - 0.5) < 1e-9 and math.abs(editedLine[3] - 1.25) < 1e-9 and math.abs(editedLine[4] + 0.75) < 1e-9, "Line endpoint fields update collider")
+	local lx1, ly1, lx2, ly2 = W.getColliderLineEndpoints(w, toolCollider)
+	local midX, midY = (lx1 + lx2) * 0.5, (ly1 + ly2) * 0.5
+	local linePickKind, linePickID = app:pickAt(midX, midY)
+	check(linePickKind == "collider" and linePickID == toolCollider, "Line is pickable at its midpoint")
+	local scaledData = app:captureScaleData(toolBody)
+	app:applyScaleDrag({ scaleData = scaledData }, 2)
+	local doubled = W.getColliderShapeData(w, toolCollider)
+	check(math.abs(doubled[1] + 3) < 1e-9 and math.abs(doubled[3] - 2.5) < 1e-9 and math.abs(doubled[4] + 1.5) < 1e-9, "Scale tool doubles Line endpoints")
+	clickHit("shape_point")
+	yieldFrame()
+	check(W.getColliderShape(w, toolCollider) == T.Shape.Type.Point, "Line can switch back to Point")
+	app:select("collider", toolCollider)
+	yieldFrame()
+	check(app:setFieldValue("collider", toolCollider, "line_x1", "1") == false, "Line endpoint field rejects Point shape")
+
+	-- Point/Line triggers through the inspector.
+	app:createTrigger()
+	yieldFrame()
+	syncWorld()
+	local trigID = app.selection.id
+	app:setFieldValue("trigger", trigID, "body", tostring(toolBody))
+	app:select("trigger", trigID)
+	yieldFrame()
+	clickHit("shape_line")
+	yieldFrame()
+	check(W.getTriggerShape(w, trigID) == T.Shape.Type.Line and #W.getTriggerShapeData(w, trigID) == 4, "inspector switches trigger to Line")
+	setFieldViaUI("trigger_line_y1", "1.25")
+	local trigLine = W.getTriggerShapeData(w, trigID)
+	check(math.abs(trigLine[2] - 1.25) < 1e-9, "trigger Line endpoint field updates trigger")
+	clickHit("shape_point")
+	yieldFrame()
+	check(W.getTriggerShape(w, trigID) == T.Shape.Type.Point and W.getTriggerShapeData(w, trigID) == 0, "inspector switches trigger to Point")
+	check(type(W.getTriggerPoint(w, trigID)) == "number", "trigger Point exposes world position")
+	app:select("trigger", trigID)
+	app:deleteSelection()
+	yieldFrame()
+
+	-- Shape change wakes sleeping neighbours (Stack collider 3 -> Hexagon).
+	app:loadPreset("Stack")
+	yieldFrame()
+	syncWorld()
+	app.running = false
+	app:storeActiveSession()
+	for _ = 1, 700 do W.step(w, 1 / 60) end
+	app:refreshLists()
+	app:refreshStats()
+	check(W.isBodyAwake(w, 4) == false and W.isBodyAwake(w, 5) == false and W.isBodyAwake(w, 6) == false, "stack sleeps before shape edit")
+	local colOfBody = {}
+	for _, cid in ipairs(app.colliderList) do
+		local bid = W.getColliderBody(w, cid)
+		if bid then colOfBody[bid] = cid end
+	end
+	check(app:setShape("collider", colOfBody[4], "Hexagon") == true, "shape edit to Hexagon succeeds")
+	check(W.isBodyAwake(w, 4) and W.isBodyAwake(w, 5) and W.isBodyAwake(w, 6), "shape edit wakes the edited body and colliders above it")
+	for _ = 1, 240 do W.step(w, 1 / 60) end
+	local topY = select(2, W.getBodyPosition(w, 6))
+	check(topY < 9.96 and topY > 9.3, "boxes above the edited shape fall instead of floating")
+
+	-- Performance preset: 10,000 static + 240 dynamic bodies, virtual lists, culling, quiet log.
+	app:loadPreset("Stack")
+	yieldFrame()
+	syncWorld()
+	app.running = false
+	app:storeActiveSession()
+	local buildStart = love.timer.getTime()
+	app:loadPreset("Performance")
+	local buildMs = (love.timer.getTime() - buildStart) * 1000
+	app.running = false
+	app:storeActiveSession()
+	app.leftScroll = 0
+	app.rightScroll = 0
+	app:setSearchText("")
+	app:setObjectFilter("all")
+	yieldFrame()
+	syncWorld()
+	check(app.currentPreset == "Performance" and #app.bodyList == 10240, "Performance preset creates 10,240 bodies")
+	check(#app.bodyList == 10240 and #app.colliderList == 10240 and #app.triggerList == 0, "Performance preset object counts")
+	local gx, gy = W.getGravity(w)
+	check(math.abs(gx) < 1e-9 and math.abs(gy + 9.81) < 1e-9, "Performance preset uses gravity -9.81")
+	check(W.getSleepingEnabled(w) == false and app.session.logQuiet == true, "Performance preset disables sleeping and quiets logs")
+	check(buildMs < 20000, "Performance preset builds within 20 seconds (actual " .. string.format("%.1f", buildMs) .. " ms)")
+	local beforeLog = #app.eventLog
+	local stepStart = love.timer.getTime()
+	local okSteps, stepErr = pcall(function()
+		for _ = 1, 45 do W.step(w, 1 / 60) end
+	end)
+	local stepMs = (love.timer.getTime() - stepStart) * 1000 / 45
+	check(okSteps, "Performance preset steps without error: " .. tostring(stepErr))
+	check(stepMs < 1000, "Performance preset average step within 1 second (actual " .. string.format("%.1f", stepMs) .. " ms)")
+	local pxBody, pyBody = W.getBodyPosition(w, 10001)
+	check(pxBody == pxBody and pyBody == pyBody and math.huge > pxBody and -math.huge < pxBody, "Performance dynamic positions remain finite")
+	check(#app.eventLog <= beforeLog + 4, "Performance preset does not flood the event log")
+	check(app.session.eventCounts.colliderBegin + app.session.eventCounts.collider > 0, "Performance preset still counts collision events")
+	yieldFrame()
+	app:refreshLists()
+	app:refreshStats()
+	yieldFrame()
+	local vstats = app.listVirtualStats or {}
+	check(vstats.body and vstats.body.total == 10240 and vstats.body.drawn < 400, "Performance body list virtualizes visible rows")
+	check(vstats.collider and vstats.collider.total == 10240 and vstats.collider.drawn < 400, "Performance collider list virtualizes visible rows")
+	local rstats = app.renderStats
+	check(rstats and rstats.collidersTotal == 10240 and rstats.collidersDrawn < rstats.collidersTotal / 5, "viewport culls off-screen colliders (" .. tostring(rstats and rstats.collidersDrawn) .. "/" .. tostring(rstats and rstats.collidersTotal) .. ")")
+	check(rstats and rstats.bodiesTotal == 10240 and rstats.bodiesDrawn < 1000, "viewport culls off-screen body markers (" .. tostring(rstats and rstats.bodiesDrawn) .. "/" .. tostring(rstats and rstats.bodiesTotal) .. ")")
+	check(#app.ui.hits < 2000, "Performance preset keeps UI hit list small")
+	local perfBody = 10001
+	local perfCol = app.colliderList[1]
+	for _, cid in ipairs(app.colliderList) do
+		if W.getColliderBody(w, cid) == perfBody then perfCol = cid break end
+	end
+	app:select("body", perfBody)
+	yieldFrame()
+	check(app.selection.kind == "body" and app.selection.id == perfBody, "Performance body selectable")
+	app:select("collider", perfCol)
+	yieldFrame()
+	check(app.selection.kind == "collider" and app.selection.id == perfCol, "Performance collider selectable")
+
+	-- Clean up and restore the default Stack demo.
+	app:select(nil, nil)
+	app:setSearchText("")
+	app:setObjectFilter("all")
+	app:loadPreset("Stack")
+	yieldFrame()
+	syncWorld()
+	app.running = false
+	app:setTool("move")
 	Savedir.init({ args = {} })
 	app:refreshUIMetrics()
 	app:storeActiveSession()

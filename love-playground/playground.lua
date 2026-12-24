@@ -88,6 +88,8 @@ local function shapeLabel(T, shape)
 	if shape == T.Shape.Type.Circle then return I18n.t("Circle") end
 	if shape == T.Shape.Type.Rectangle then return I18n.t("Rectangle") end
 	if shape == T.Shape.Type.Polygon then return I18n.t("Polygon") end
+	if shape == T.Shape.Type.Point then return I18n.t("Point") end
+	if shape == T.Shape.Type.Line then return I18n.t("Line") end
 	return I18n.t("None")
 end
 
@@ -428,6 +430,9 @@ end
 function App:installEvents()
 	local T = self.T
 	local app = self
+	local function eventLog(session, text, color)
+		if session and not session.logQuiet then app:addSessionLog(session, text, color) end
+	end
 	local function sessionFor(worldID)
 		return app.sessionByWorldID[worldID]
 	end
@@ -435,7 +440,7 @@ function App:installEvents()
 		local s = sessionFor(worldID); if not s then return end
 		s.eventCounts.colliderBegin = s.eventCounts.colliderBegin + 1
 		s.overlaps.collider[tostring(colliderID1) .. ":" .. tostring(colliderID2)] = true
-		app:addSessionLog(s, string.format("colliderBegin C%d(B%d) <-> C%d(B%d)", colliderID1, bodyID1, colliderID2, bodyID2), UI.theme.green)
+		eventLog(s, string.format("colliderBegin C%d(B%d) <-> C%d(B%d)", colliderID1, bodyID1, colliderID2, bodyID2), UI.theme.green)
 		app:dispatchScriptEvent(worldID, "colliderBegin", { worldID = worldID, bodyID1 = bodyID1, colliderID1 = colliderID1, bodyID2 = bodyID2, colliderID2 = colliderID2 })
 	end
 	T.Event.collider = function(worldID)
@@ -447,14 +452,14 @@ function App:installEvents()
 		local s = sessionFor(worldID); if not s then return end
 		s.eventCounts.colliderEnd = s.eventCounts.colliderEnd + 1
 		s.overlaps.collider[tostring(colliderID1) .. ":" .. tostring(colliderID2)] = nil
-		app:addSessionLog(s, string.format("colliderEnd   C%d(B%d) <-> C%d(B%d)", colliderID1, bodyID1, colliderID2, bodyID2), UI.theme.muted)
+		eventLog(s, string.format("colliderEnd   C%d(B%d) <-> C%d(B%d)", colliderID1, bodyID1, colliderID2, bodyID2), UI.theme.muted)
 		app:dispatchScriptEvent(worldID, "colliderEnd", { worldID = worldID, bodyID1 = bodyID1, colliderID1 = colliderID1, bodyID2 = bodyID2, colliderID2 = colliderID2 })
 	end
 	T.Event.triggerBegin = function(worldID, triggerBodyID, triggerID, otherBodyID, colliderID)
 		local s = sessionFor(worldID); if not s then return end
 		s.eventCounts.triggerBegin = s.eventCounts.triggerBegin + 1
 		s.overlaps.trigger[tostring(triggerID) .. ":" .. tostring(colliderID)] = { triggerID = triggerID, colliderID = colliderID, otherBodyID = otherBodyID }
-		app:addSessionLog(s, string.format("triggerBegin  T%d(B%d) <-> C%d(B%d)", triggerID, triggerBodyID, colliderID, otherBodyID), UI.theme.yellow)
+		eventLog(s, string.format("triggerBegin  T%d(B%d) <-> C%d(B%d)", triggerID, triggerBodyID, colliderID, otherBodyID), UI.theme.yellow)
 		app:dispatchScriptEvent(worldID, "triggerBegin", { worldID = worldID, triggerBodyID = triggerBodyID, triggerID = triggerID, otherBodyID = otherBodyID, colliderID = colliderID })
 	end
 	T.Event.trigger = function(worldID)
@@ -466,7 +471,7 @@ function App:installEvents()
 		local s = sessionFor(worldID); if not s then return end
 		s.eventCounts.triggerEnd = s.eventCounts.triggerEnd + 1
 		s.overlaps.trigger[tostring(triggerID) .. ":" .. tostring(colliderID)] = nil
-		app:addSessionLog(s, string.format("triggerEnd    T%d(B%d) <-> C%d(B%d)", triggerID, triggerBodyID, colliderID, otherBodyID), UI.theme.muted)
+		eventLog(s, string.format("triggerEnd    T%d(B%d) <-> C%d(B%d)", triggerID, triggerBodyID, colliderID, otherBodyID), UI.theme.muted)
 		app:dispatchScriptEvent(worldID, "triggerEnd", { worldID = worldID, triggerBodyID = triggerBodyID, triggerID = triggerID, otherBodyID = otherBodyID, colliderID = colliderID })
 	end
 end
@@ -504,6 +509,7 @@ end
 
 function App:applySettings(settings)
 	local W, w = self.T.World, self.worldID
+	if self.session then self.session.logQuiet = settings.quietEvents == true end
 	if settings.gravityX or settings.gravityY then
 		W.setGravity(w, settings.gravityX or 0, settings.gravityY or 0)
 	end
@@ -639,6 +645,10 @@ function App:attachCollider(bodyID, shapeType, shapeData, materialName, localX, 
 		W.setColliderShapeRectangle(w, id, shapeData[1], shapeData[2])
 	elseif shapeType == T.Shape.Type.Polygon then
 		W.setColliderShapePolygon(w, id, shapeData)
+	elseif shapeType == T.Shape.Type.Point then
+		W.setColliderShapePoint(w, id)
+	elseif shapeType == T.Shape.Type.Line then
+		W.setColliderShapeLine(w, id, shapeData[1], shapeData[2], shapeData[3], shapeData[4])
 	end
 	if materialName then W.setColliderMaterial(w, id, materialName) end
 	local resolvedLayer = layerName or "Default"
@@ -659,6 +669,10 @@ function App:attachTrigger(bodyID, shapeType, shapeData, localX, localY, localRo
 		W.setTriggerShapeRectangle(w, id, shapeData[1], shapeData[2])
 	elseif shapeType == T.Shape.Type.Polygon then
 		W.setTriggerShapePolygon(w, id, shapeData)
+	elseif shapeType == T.Shape.Type.Point then
+		W.setTriggerShapePoint(w, id)
+	elseif shapeType == T.Shape.Type.Line then
+		W.setTriggerShapeLine(w, id, shapeData[1], shapeData[2], shapeData[3], shapeData[4])
 	end
 	local resolvedLayer = layerName or "Default"
 	W.setTriggerLayerMask(w, id, Layers.maskFor(resolvedLayer) or 0)
@@ -849,8 +863,15 @@ function App:update(dt)
 		end
 	end
 	if self.session then self.lastPhysicsMs = self.session.lastPhysicsMs or self.lastPhysicsMs end
-	self:refreshLists()
-	self:refreshStats()
+	self.statRefreshTimer = (self.statRefreshTimer or 0) + dt
+	if self.statRefreshTimer >= 0.15 or #self.bodyList == 0 then
+		self.statRefreshTimer = 0
+		self:refreshLists()
+		self:refreshStats()
+	elseif self.session then
+		self.stats.physicsMs = self.session.lastPhysicsMs or self.stats.physicsMs
+		self.stats.lastSteps = self.session.stats.lastSteps or self.stats.lastSteps
+	end
 end
 
 function App:stepOnce()
@@ -1226,6 +1247,24 @@ function App:pickAt(worldX, worldY)
 		elseif shape == T.Shape.Type.Rectangle or shape == T.Shape.Type.Polygon then
 			local vertices = kind == "collider" and W.getColliderVertices(w, id) or W.getTriggerVertices(w, id)
 			if pointInPolygon(vertices, worldX, worldY) then return true end
+		elseif shape == T.Shape.Type.Point then
+			local px, py
+			if kind == "collider" then px, py = W.getColliderPoint(w, id) else px, py = W.getTriggerPoint(w, id) end
+			if px then
+				local tolerance = UI.px(10) / (self.camera.zoom * UI.scale)
+				return (worldX - px) ^ 2 + (worldY - py) ^ 2 <= tolerance * tolerance
+			end
+		elseif shape == T.Shape.Type.Line then
+			local x1, y1, x2, y2
+			if kind == "collider" then x1, y1, x2, y2 = W.getColliderLineEndpoints(w, id) else x1, y1, x2, y2 = W.getTriggerLineEndpoints(w, id) end
+			if x1 then
+				local tolerance = UI.px(8) / (self.camera.zoom * UI.scale)
+				local dx, dy = x2 - x1, y2 - y1
+				local len2 = dx * dx + dy * dy
+				local u = len2 > 0 and clamp(((worldX - x1) * dx + (worldY - y1) * dy) / len2, 0, 1) or 0
+				local cx, cy = x1 + dx * u, y1 + dy * u
+				return (worldX - cx) ^ 2 + (worldY - cy) ^ 2 <= tolerance * tolerance
+			end
 		end
 		return false
 	end
@@ -1386,6 +1425,8 @@ function App:applyScaleDrag(drag, factor)
 					scaled[i] = { entry.shapeData[i][1] * factor, entry.shapeData[i][2] * factor }
 				end
 				pcall(W.setColliderShapePolygon, w, entry.id, scaled)
+			elseif entry.shape == T.Shape.Type.Line then
+				pcall(W.setColliderShapeLine, w, entry.id, entry.shapeData[1] * factor, entry.shapeData[2] * factor, entry.shapeData[3] * factor, entry.shapeData[4] * factor)
 			end
 			pcall(W.setColliderLocalPosition, w, entry.id, entry.lx * factor, entry.ly * factor)
 		end
@@ -1662,6 +1703,8 @@ function App:setShape(kind, id, shapeName)
 	local setCircle = isCollider and W.setColliderShapeCircle or W.setTriggerShapeCircle
 	local setRect = isCollider and W.setColliderShapeRectangle or W.setTriggerShapeRectangle
 	local setPoly = isCollider and W.setColliderShapePolygon or W.setTriggerShapePolygon
+	local setPoint = isCollider and W.setColliderShapePoint or W.setTriggerShapePoint
+	local setLine = isCollider and W.setColliderShapeLine or W.setTriggerShapeLine
 	local ok, err
 	if shapeName == "none" then
 		ok, err = pcall(setShape, w, id, T.Shape.Type.None, 0)
@@ -1671,6 +1714,10 @@ function App:setShape(kind, id, shapeName)
 		ok, err = pcall(setRect, w, id, 1.5, 1)
 	elseif shapeName == "polygon" then
 		ok, err = pcall(setPoly, w, id, { { -1, -1 }, { 1, -1 }, { 0, 1 } })
+	elseif shapeName == "point" then
+		ok, err = pcall(setPoint, w, id)
+	elseif shapeName == "line" then
+		ok, err = pcall(setLine, w, id, -0.8, 0, 0.8, 0)
 	else
 		local polygonsOk, vertices = pcall(T.Shape.getPredefinedPolygonVertices, shapeName)
 		if not polygonsOk then self:addLog("Shape failed: " .. tostring(vertices), UI.theme.red); return false end
@@ -1776,6 +1823,18 @@ function App:setFieldValue(kind, id, field, text)
 			if not vertices then ok, err = false, parseErr
 			elseif isCollider then ok, err = pcall(W.setColliderShapePolygon, w, id, vertices)
 			else ok, err = pcall(W.setTriggerShapePolygon, w, id, vertices) end
+		elseif field == "line_x1" or field == "line_y1" or field == "line_x2" or field == "line_y2" then
+			local shape = isCollider and W.getColliderShape(w, id) or W.getTriggerShape(w, id)
+			if shape ~= T.Shape.Type.Line then
+				ok, err = false, "line shape expected"
+			else
+				local data = isCollider and W.getColliderShapeData(w, id) or W.getTriggerShapeData(w, id)
+				local coordinates = { data[1], data[2], data[3], data[4] }
+				local index = field == "line_x1" and 1 or field == "line_y1" and 2 or field == "line_x2" and 3 or 4
+				coordinates[index] = needNumber()
+				if isCollider then ok, err = pcall(W.setColliderShapeLine, w, id, coordinates[1], coordinates[2], coordinates[3], coordinates[4])
+				else ok, err = pcall(W.setTriggerShapeLine, w, id, coordinates[1], coordinates[2], coordinates[3], coordinates[4]) end
+			end
 		end
 	elseif kind == "world" then
 		if field == "gx" or field == "gy" then
@@ -3233,7 +3292,51 @@ Presets.CCD = {
 		W.setBodyVelocity(w, right, 0, -60)
 	end,
 }
-App.presetOrder = { "Stack", "Pyramid", "Pile", "Bounce", "Joints", "Sensors", "CCD" }
+Presets.Performance = {
+	name = "Performance",
+	description = "240 dynamic circles and boxes rolling over a dense field of 10,000 static bodies.",
+	camera = { x = 0, y = 6, zoom = 30 },
+	settings = { gravityX = 0, gravityY = -9.81, gridSize = 2, maximumCells = 8192, broadphase = "hybrid", velocityIterations = 8, positionIterations = 4, subSteps = 1, fixedStep = 1 / 60, maxSubSteps = 4, sleepingEnabled = false, quietEvents = true },
+	build = function(app)
+		local T, W, w = app.T, app.T.World, app.worldID
+		local size = 0.48
+		for row = 0, 99 do
+			local y = -row * 0.5
+			for col = 0, 99 do
+				local x = (col - 49.5) * 0.5
+				local body = app:makeBody(T.Body.Type.Static, x, y, 0)
+				app:attachCollider(body, T.Shape.Type.Rectangle, { size, size }, "Stone", 0, 0, 0, "World")
+			end
+		end
+		local circleMaterials = { "Rubber", "Glass", "Bouncy", "Wood" }
+		for row = 0, 11 do
+			for col = 0, 9 do
+				local i = row * 10 + col + 1
+				local x = -10 + col * 0.95
+				local y = 2 + row * 0.9
+				local radius = 0.3 + (row % 3) * 0.03
+				local body = app:makeBody(T.Body.Type.Dynamic, x, y, 0)
+				app:attachCollider(body, T.Shape.Type.Circle, radius, circleMaterials[(row + col) % #circleMaterials + 1], 0, 0, 0, nil)
+				W.setBodyVelocity(w, body, ((i % 7) - 3) * 0.25, 0)
+				W.setBodyAngularVelocity(w, body, ((i % 5) - 2) * 0.3)
+			end
+		end
+		local boxMaterials = { "Wood", "Plastic", "Bouncy", "Stone" }
+		for row = 0, 9 do
+			for col = 0, 11 do
+				local i = row * 12 + col + 1
+				local x = 1 + col * 0.95
+				local y = 2 + row * 0.95
+				local boxSize = 0.55 + ((row + col) % 3) * 0.08
+				local body = app:makeBody(T.Body.Type.Dynamic, x, y, ((i % 5) - 2) * 0.08)
+				app:attachCollider(body, T.Shape.Type.Rectangle, { boxSize, boxSize }, boxMaterials[(row * 2 + col) % #boxMaterials + 1], 0, 0, 0, nil)
+				W.setBodyVelocity(w, body, ((i % 5) - 2) * 0.2, 0)
+				W.setBodyAngularVelocity(w, body, ((i % 7) - 3) * 0.2)
+			end
+		end
+	end,
+}
+App.presetOrder = { "Stack", "Pyramid", "Pile", "Bounce", "Joints", "Sensors", "CCD", "Performance" }
 App.presets = Presets
 
 return App

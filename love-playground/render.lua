@@ -83,6 +83,37 @@ local function drawWorldCircle(app, cx, cy, radiusWorld, fillColor, fillAlpha, l
 	end
 end
 
+local function drawWorldPoint(app, cx, cy, fillColor, fillAlpha, lineColor, lineWidth)
+	local sx, sy = Render.worldToScreen(app, cx, cy)
+	local r = px(4)
+	if fillColor then
+		setColor(fillColor, fillAlpha or 0.8)
+		love.graphics.circle("fill", sx, sy, r)
+	end
+	if lineColor then
+		setColor(lineColor, 1)
+		love.graphics.setLineWidth(lineWidth or lines.normal)
+		love.graphics.circle("line", sx, sy, r + px(1.5))
+	end
+end
+
+local function drawWorldLine(app, x1, y1, x2, y2, color, lineWidth, endpointDots)
+	local sx1, sy1 = Render.worldToScreen(app, x1, y1)
+	local sx2, sy2 = Render.worldToScreen(app, x2, y2)
+	setColor(color, 1)
+	love.graphics.setLineWidth(lineWidth or lines.normal)
+	love.graphics.line(sx1, sy1, sx2, sy2)
+	if endpointDots then
+		love.graphics.circle("fill", sx1, sy1, px(3))
+		love.graphics.circle("fill", sx2, sy2, px(3))
+	end
+end
+
+local function boundsIntersect(minX, minY, maxX, maxY, b)
+	if not b then return true end
+	return maxX >= b.minX and minX <= b.maxX and maxY >= b.minY and minY <= b.maxY
+end
+
 local function drawDashedLine(x1, y1, x2, y2, dash, gap)
 	local dx, dy = x2 - x1, y2 - y1
 	local length = math.sqrt(dx * dx + dy * dy)
@@ -198,6 +229,16 @@ local function triggerWorldShape(app, triggerID)
 	if not bodyID or bodyID == 0 then return nil end
 	local shape = W.getTriggerShape(wid, triggerID)
 	if shape == T.Shape.Type.None then return nil end
+	if shape == T.Shape.Type.Point then
+		local pxPos, pyPos = W.getTriggerPoint(wid, triggerID)
+		if not pxPos then return nil end
+		return "point", pxPos, pyPos
+	end
+	if shape == T.Shape.Type.Line then
+		local x1, y1, x2, y2 = W.getTriggerLineEndpoints(wid, triggerID)
+		if not x1 then return nil end
+		return "line", x1, y1, x2, y2
+	end
 	if shape == T.Shape.Type.Circle then
 		local radiusValue = W.getTriggerRadius(wid, triggerID)
 		if radiusValue <= 0 then return nil end
@@ -214,8 +255,28 @@ local function triggerWorldShape(app, triggerID)
 end
 
 local function drawTriggerShape(app, triggerID, fillColor, fillAlpha, lineColor, lineWidth, active)
-	local kind, first, second, third = triggerWorldShape(app, triggerID)
+	local kind, first, second, third, fourth = triggerWorldShape(app, triggerID)
 	if not kind then return false end
+	if kind == "point" then
+		local sx, sy = Render.worldToScreen(app, first, second)
+		local r = px(5)
+		setColor(fillColor or lineColor, fillAlpha or 0.2)
+		love.graphics.circle("fill", sx, sy, r)
+		love.graphics.setLineWidth(lineWidth or lines.normal)
+		setColor(lineColor, 1)
+		drawDashedCircle(sx, sy, r + px(2))
+		if active then love.graphics.circle("line", sx, sy, r + px(2)) end
+		return true
+	end
+	if kind == "line" then
+		local x1, y1 = Render.worldToScreen(app, first, second)
+		local x2, y2 = Render.worldToScreen(app, third, fourth)
+		love.graphics.setLineWidth(lineWidth or lines.normal)
+		setColor(lineColor, 1)
+		drawDashedLine(x1, y1, x2, y2)
+		if active then love.graphics.line(x1, y1, x2, y2) end
+		return true
+	end
 	if kind == "circle" then
 		local cx, cy, radiusValue = first, second, third
 		local sx, sy = Render.worldToScreen(app, cx, cy)
@@ -271,6 +332,18 @@ local function drawColliderShape(app, colliderID, lineColor, fillColor, fillAlph
 	if not bodyID or bodyID == 0 then return false end
 	local shape = W.getColliderShape(wid, colliderID)
 	if shape == T.Shape.Type.None then return false end
+	if shape == T.Shape.Type.Point then
+		local pxPos, pyPos = W.getColliderPoint(wid, colliderID)
+		if not pxPos then return false end
+		drawWorldPoint(app, pxPos, pyPos, fillColor or lineColor, fillAlpha, lineColor, lineWidth)
+		return true
+	end
+	if shape == T.Shape.Type.Line then
+		local x1, y1, x2, y2 = W.getColliderLineEndpoints(wid, colliderID)
+		if not x1 then return false end
+		drawWorldLine(app, x1, y1, x2, y2, lineColor or fillColor, lineWidth, true)
+		return true
+	end
 	if shape == T.Shape.Type.Circle then
 		local radiusValue = W.getColliderRadius(wid, colliderID)
 		if radiusValue <= 0 then return false end
@@ -315,7 +388,15 @@ local function drawBodyMarkers(app)
 	local T, W, wid = app.T, app.T.World, app.worldID
 	local ui = app.ui
 	for _, bodyID in W.iterateBodyIDs(wid) do
+		if app.renderStats then app.renderStats.bodiesTotal = (app.renderStats.bodiesTotal or 0) + 1 end
 		local x, y = W.getBodyPosition(wid, bodyID)
+		local bounds = app.renderBounds
+		local inView = true
+		if bounds then
+			inView = x >= bounds.minX and x <= bounds.maxX and y >= bounds.minY and y <= bounds.maxY
+		end
+		if inView then
+			if app.renderStats then app.renderStats.bodiesDrawn = (app.renderStats.bodiesDrawn or 0) + 1 end
 		local rotation = W.getBodyRotation(wid, bodyID)
 		local sx, sy = Render.worldToScreen(app, x, y)
 		local bodyType = W.getBodyType(wid, bodyID)
@@ -373,6 +454,7 @@ local function drawBodyMarkers(app)
 				drawArrow(app, x, y, x + dx, y + dy, V.overlap, lines.thin)
 			end
 		end
+		end
 	end
 end
 
@@ -423,7 +505,7 @@ local function drawDebugAABBs(app)
 	love.graphics.setLineWidth(lines.thin)
 	for _, colliderID in W.iterateColliderIDs(wid) do
 		local minX, minY, maxX, maxY = W.getColliderAABB(wid, colliderID)
-		if maxX > minX and maxY > minY then
+		if maxX > minX and maxY > minY and boundsIntersect(minX, minY, maxX, maxY, app.renderBounds) then
 			local x1, y1 = Render.worldToScreen(app, minX, maxY)
 			local x2, y2 = Render.worldToScreen(app, maxX, minY)
 			setColor(V.aabb, 0.5)
@@ -432,7 +514,7 @@ local function drawDebugAABBs(app)
 	end
 	for _, triggerID in W.iterateTriggerIDs(wid) do
 		local minX, minY, maxX, maxY = W.getTriggerAABB(wid, triggerID)
-		if maxX > minX and maxY > minY then
+		if maxX > minX and maxY > minY and boundsIntersect(minX, minY, maxX, maxY, app.renderBounds) then
 			local x1, y1 = Render.worldToScreen(app, minX, maxY)
 			local x2, y2 = Render.worldToScreen(app, maxX, minY)
 			setColor(V.triggerAabb, 0.6)
@@ -522,7 +604,7 @@ local function drawMaterialLabels(app, v)
 			local ok, materialName = pcall(T.Material.getName, materialID)
 			if ok and type(materialName) == "string" and materialName ~= "" then
 				local minX, minY, maxX, maxY = W.getColliderAABB(wid, colliderID)
-				if maxX > minX and maxY > minY then
+				if maxX > minX and maxY > minY and boundsIntersect(minX, minY, maxX, maxY, app.renderBounds) then
 					local sx, sy = Render.worldToScreen(app, (minX + maxX) * 0.5, (minY + maxY) * 0.5)
 					local textW = font:getWidth(materialName)
 					local h = font:getHeight() + padY * 2
@@ -571,7 +653,8 @@ local function drawHUD(app, v)
 	local row2 = t("Bodies %d   Colliders %d   Triggers %d   Joints %d   Contacts %d   Awake %d", stats.bodyCount or 0, stats.colliderCount or 0, stats.triggerCount or 0, stats.jointCount or 0, stats.contactCount or 0, stats.awakeCount or 0)
 	ui:print(ui:fitText(row2, "small", panelW - pad * 2, true), contentX, row2Y, V.hudMuted, "small", true)
 	local row3Y = row2Y + smallH + px(2)
-	local row3 = t("Tool %s  |  World %s  |  Camera (%.2f, %.2f)  |  Zoom %.1f  |  %.2fx", app.tool == "rotate" and t("Rotate") or t("Move"), app.session and app.session.name or "-", app.camera.x, app.camera.y, app.camera.zoom, app.timeScale)
+	local toolNames = { move = "Move", rotate = "Rotate", push = "Push", torque = "Torque", scale = "Scale" }
+	local row3 = t("Tool %s  |  World %s  |  Camera (%.2f, %.2f)  |  Zoom %.1f  |  %.2fx", t(toolNames[app.tool] or "Move"), app.session and app.session.name or "-", app.camera.x, app.camera.y, app.camera.zoom, app.timeScale)
 	ui:print(ui:fitText(row3, "small", panelW - pad * 2, true), contentX, row3Y, V.hudMuted, "small", true)
 	if showWarning then
 		local warnText = t("Warning: many worlds are open. Simulation may lag.")
@@ -597,11 +680,25 @@ function Render.drawViewport(app)
 	ui:rect(v.x, v.y, v.w, v.h, 0, V.background)
 	drawGrid(app, v)
 	drawBoundary(app)
+	local wx1, wy1 = Render.screenToWorld(app, v.x, v.y)
+	local wx2, wy2 = Render.screenToWorld(app, v.x + v.w, v.y + v.h)
+	app.renderBounds = {
+		minX = math.min(wx1, wx2) - 1,
+		maxX = math.max(wx1, wx2) + 1,
+		minY = math.min(wy1, wy2) - 1,
+		maxY = math.max(wy1, wy2) + 1,
+	}
 
 	-- Colliders.
+	local renderStats = { collidersDrawn = 0, collidersTotal = 0, triggersDrawn = 0, triggersTotal = 0, bodiesDrawn = 0, bodiesTotal = 0 }
+	app.renderStats = renderStats
 	for _, colliderID in W.iterateColliderIDs(wid) do
-		local bodyID = W.getColliderBody(wid, colliderID)
+		renderStats.collidersTotal = renderStats.collidersTotal + 1
+		local caX0, caY0, caX1, caY1 = W.getColliderAABB(wid, colliderID)
+		local visible = boundsIntersect(caX0, caY0, caX1, caY1, app.renderBounds)
+		local bodyID = visible and W.getColliderBody(wid, colliderID) or nil
 		if bodyID and bodyID ~= 0 then
+			renderStats.collidersDrawn = renderStats.collidersDrawn + 1
 			local bodyType = W.getBodyType(wid, bodyID)
 			local color = bodyTypeColor(bodyType, T)
 			local sleeping = bodyType == T.Body.Type.Dynamic and not W.isBodyAwake(wid, bodyID)
@@ -622,14 +719,19 @@ function Render.drawViewport(app)
 	-- Triggers on top of colliders (dashed sensor outlines).
 	if app.debug.triggers then
 		for _, triggerID in W.iterateTriggerIDs(wid) do
-			local selected = app.selection.kind == "trigger" and app.selection.id == triggerID
-			local active = triggerIsActive(app, triggerID)
-			if selected then
-				drawTriggerShape(app, triggerID, V.selectionHalo, 0.12, V.selectionHalo, lines.halo, active)
-				drawTriggerShape(app, triggerID, V.selectionFill, 0.22, V.selection, lines.selected, active)
-			else
-				local lineColor = active and V.triggerActive or V.trigger
-				drawTriggerShape(app, triggerID, active and V.triggerActive or V.trigger, active and 0.18 or 0.09, lineColor, lines.normal, active)
+			renderStats.triggersTotal = renderStats.triggersTotal + 1
+			local taX0, taY0, taX1, taY1 = W.getTriggerAABB(wid, triggerID)
+			if boundsIntersect(taX0, taY0, taX1, taY1, app.renderBounds) then
+				renderStats.triggersDrawn = renderStats.triggersDrawn + 1
+				local selected = app.selection.kind == "trigger" and app.selection.id == triggerID
+				local active = triggerIsActive(app, triggerID)
+				if selected then
+					drawTriggerShape(app, triggerID, V.selectionHalo, 0.12, V.selectionHalo, lines.halo, active)
+					drawTriggerShape(app, triggerID, V.selectionFill, 0.22, V.selection, lines.selected, active)
+				else
+					local lineColor = active and V.triggerActive or V.trigger
+					drawTriggerShape(app, triggerID, active and V.triggerActive or V.trigger, active and 0.18 or 0.09, lineColor, lines.normal, active)
+				end
 			end
 		end
 	end

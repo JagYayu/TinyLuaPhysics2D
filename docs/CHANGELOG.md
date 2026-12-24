@@ -6,6 +6,29 @@ All notable versions of TinyLuaPhysics2D. The library is a single pure-Lua file 
 
 Maintenance: TinyLuaPhysics was originally created and maintained by JagYayu (v0.3). Since v0.4.0, TinyLuaPhysics2D has been directed and maintained by JagYayu, with AI assisting in implementation, testing, documentation, and benchmarking.
 
+## 0.11.3
+
+### Added
+
+- **Point and Line shapes.** `Shape.Type` now includes `Point = 4` (point mass, payload `0`) and `Line = 5` (zero-thickness segment from two collider-local endpoints). New World APIs: `setColliderShapePoint`, `setColliderShapeLine`, `getColliderPoint`, `getColliderLineEndpoints`, plus `setTriggerShapePoint`, `setTriggerShapeLine`, `getTriggerPoint`, `getTriggerLineEndpoints`. ColliderObject/TriggerObject wrappers and the playground script facade expose matching helpers.
+- **Strict point/line collision rules.** Point and Line collide with circles and convex polygons/rectangles using strict overlap and clipped manifolds; Point–Point, Point–Line and Line–Line never collide or trigger. Point mass equals density (inertia = mass × offset²); Line mass equals density × length (inertia includes L²/12 and center offset²). Serialization supports both shapes in snapshot v3; CCD sweeps are skipped for Point/Line colliders while regular narrowphase still applies.
+- **Physics Playground Point/Line editing.** Shape sections expose Point and Line buttons; Line endpoints have four editable local fields; Inspector, viewport picking, rendering, scale tool and trigger shapes support Point/Line.
+- **Performance preset and large-scene UI.** New Performance preset with 10,000 static bodies (100×100 grid) and 240 dynamic bodies (circles + boxes), deterministic layout, 60 Hz fixed step, 8 velocity iterations and event-log quiet mode. The renderer culls offscreen colliders, triggers, debug AABBs, material labels and body markers; the left object list is virtualized to visible rows; automatic list/stat refresh is throttled; HUD exposes render counts.
+- **Geometry-edit wake propagation.** Changing a collider's shape (including Rect → Hexagon on a resting stack), local position/rotation, or owner body now wakes sleeping Dynamic bodies in the old and new AABB plus their contact/joint islands, preventing upper boxes from remaining asleep in mid-air. Far unrelated sleepers stay asleep; trigger edits remain non-waking.
+- **Folder opening fixed.** `platform.lua` loads `shell32` with `ffi.load` before calling `ShellExecuteW` (with a reliable explorer fallback) and resolves the required symbols without opening anything. Open save folder / Open scripts folder create missing directories recursively, use the working opener, and report localized errors.
+
+### Fixed
+
+- Rect → Hexagon collider edit on a sleeping stack now wakes the affected boxes.
+- Open save/scripts folder no longer fails with `cannot resolve symbol 'ShellExecuteW'`.
+- Left object list renders only visible rows for large worlds; viewport draw calls are culled to the visible world bounds.
+
+### Tests
+
+- Engine suite: 5040 tests across 18 runtime/build configurations (29 files), including `test_point_line.lua` and `test_wake_v113.lua`.
+- LOVE smoke 45 checks and selftest 2057 checks pass for standard and minified builds and for the packaged `.love` / fused standalone executable.
+- Static checks: code rules, globals audit (zero global writes, whitelisted reads), StyLua, README examples and rockspec lint.
+
 ## 0.11.2
 
 ### Added

@@ -2,7 +2,7 @@
 
 [English](API.md) | **简体中文** · [README](../README_ZhCn.md) · [基准测试](BENCHMARKS_ZhCn.md) · [更新日志](CHANGELOG_ZhCn.md)
 
-本参考对应 TinyLuaPhysics2D **0.11.2**。本库是单文件纯 Lua 实现，无外部依赖。所有公开模块都挂在 `require` 返回的表上（直接加载文件时即全局 `TLP2D`）。
+本参考对应 TinyLuaPhysics2D **0.11.3**。本库是单文件纯 Lua 实现，无外部依赖。所有公开模块都挂在 `require` 返回的表上（直接加载文件时即全局 `TLP2D`）。
 
 ## 1. 约定与类型
 
@@ -31,7 +31,7 @@
 | `TLP2D.MaterialData` | `id, name, density, restitution, staticFriction, dynamicFriction, frictionCombine, linearDrag, angularDrag` |
 | `TLP2D.MaterialRef` | 材质函数接受的 `MaterialID | MaterialName | MaterialData` |
 | `TLP2D.Vertex` | 点/顶点数组 `{x, y}` |
-| `TLP2D.ShapeType` | `TLP2D.Shape.Type`：`None = 0`、`Circle = 1`、`Rectangle = 2`、`Polygon = 3` |
+| `TLP2D.ShapeType` | `TLP2D.Shape.Type`：`None = 0`、`Circle = 1`、`Rectangle = 2`、`Polygon = 3`、`Point = 4`、`Line = 5` |
 | `TLP2D.ShapeData` | 圆半径（number）、矩形 `{width, height}`、多边形 `Vertex[]`，或表示无形状的 `0` |
 | `TLP2D.BodyType` | `TLP2D.Body.Type`：`Static = 1`、`Kinematic = 2`、`Dynamic = 3` |
 | `TLP2D.FrictionCombineMode` | `TLP2D.Material.FrictionCombine`：`Average = 1`、`Minimum = 2`、`Maximum = 3`、`Multiply = 4` |
@@ -53,7 +53,7 @@
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
-| `TLP2D.version` | string | 语义版本号，当前 `"0.11.2"` |
+| `TLP2D.version` | string | 语义版本号，当前 `"0.11.3"` |
 | `TLP2D.Object` | boolean | OO API 是否可用（所有支持的运行时均为 true） |
 | `TLP2D.Vector` | table | 标量向量数学（第 3 节） |
 | `TLP2D.Utils` | table | 数组/复制/编码工具（第 4 节） |
@@ -224,7 +224,7 @@ TLP2D.Material.getDefaultMaterial()
 
 | 字段 / 函数 | 返回 | 说明 |
 |---|---|---|
-| `Shape.Type` | `ShapeType` 枚举 | `None = 0`、`Circle = 1`、`Rectangle = 2`、`Polygon = 3` |
+| `Shape.Type` | `ShapeType` 枚举 | `None = 0`、`Circle = 1`、`Rectangle = 2`、`Polygon = 3`、`Point = 4`、`Line = 5` |
 | `Shape.predefinePolygon(name, vertices)` | `integer` | 注册命名可复用凸多边形。`name` 为唯一非空字符串；顶点校验（至少 3 个不同点、有限、非零面积、凸、允许共线），克隆并规范化为逆时针。返回单调预定义多边形 ID |
 | `Shape.getPredefinedPolygonVertices(predefPolygon)` | `Vertex[]` | 返回预定义 ID 或名称对应的顶点副本 |
 | `Shape.reset()` | — | 清除全部预定义多边形并重置 ID 计数器 |
@@ -468,7 +468,11 @@ end
 | `World.setColliderShapeRectangle(worldID, colliderID, width, height)` | — | 居中矩形，完整宽高 > 0 |
 | `World.setColliderShapePolygon(worldID, colliderID, vertices)` | — | 碰撞体局部顶点或预定义多边形名称/ID 的凸多边形 |
 | `World.getColliderRadius(worldID, colliderID)` | number | 圆半径，否则 0 |
-| `World.getColliderVertices(worldID, colliderID)` | `Vertex[]` | 世界空间顶点副本（矩形 4、多边形 N，圆/无形状/未绑定为空） |
+| `World.getColliderVertices(worldID, colliderID)` | `Vertex[]` | 世界空间顶点副本（矩形 4、多边形 N、线段 2 个端点，圆/点/无形状/未绑定为空） |
+| `World.setColliderShapePoint(worldID, colliderID)` | — | 点质量形状（载荷为 `0`） |
+| `World.setColliderShapeLine(worldID, colliderID, x1, y1, x2, y2)` | — | 碰撞体局部端点定义的零厚度线段，长度必须非零 |
+| `World.getColliderPoint(worldID, colliderID)` | `x, y` 或 `nil` | 形状为 Point 时返回世界空间点位置 |
+| `World.getColliderLineEndpoints(worldID, colliderID)` | `x1, y1, x2, y2` 或 `nil` | 形状为 Line 时返回世界空间端点 |
 | `World.getColliderShapeRadiusOrVertices(worldID, colliderID)` | number 或 `Vertex[]` | 圆返回半径，否则世界空间顶点 |
 | `World.getColliderAABB(worldID, colliderID)` | `minX, minY, maxX, maxY` | 世界 AABB；未绑定/无形状返回 `0, 0, 0, 0` |
 | `World.getColliderMaterial(worldID, colliderID)` | `MaterialID` | 材质 ID（无材质为 0） |
@@ -479,7 +483,7 @@ end
 | `World.setColliderLayerMask(worldID, colliderID, layerMask)` | — | 校验并克隆整数或混合掩码；清除该碰撞体接触 |
 | `World.getColliderSerializable` / `setColliderSerializable` | boolean / — | 是否纳入快照 |
 
-`World.setColliderShape` 接收形状枚举与载荷（圆半径、`{width, height}` 或顶点）；类型/载荷无效时抛错并保留原形状。形状变更清除该碰撞体接触并唤醒刚体。
+`World.setColliderShape` 接收形状枚举与载荷（圆半径、`{width, height}`、顶点、Point 的 `0`、或 Line 的 `{x1, y1, x2, y2}`）；类型/载荷无效时抛错并保留原形状。形状、局部位置/旋转以及重新绑定刚体时会清除该碰撞体接触，并唤醒受影响的相邻休眠 Dynamic 刚体（旧/新 AABB 重叠与接触/关节岛屿），避免几何修改后上层堆叠物体仍悬空休眠。Point 与 Line 是可运动形状：Point 质量 = 密度（转动惯量 = 质量 × 偏移²），Line 质量 = 密度 × 长度（转动惯量含 L²/12 与中心偏移²）。Point–Point、Point–Line、Line–Line 永不碰撞或触发。Point/Line 碰撞体跳过 CCD 扫掠（常规窄相仍生效）。触发器对应提供 `setTriggerShapePoint`、`setTriggerShapeLine`、`getTriggerPoint`、`getTriggerLineEndpoints`；触发器形状使用同样的严格重叠规则。
 
 ### 触发器
 
@@ -662,7 +666,7 @@ TriggerObject：除材质方法外与 ColliderObject 相同：`getID`、`getWorl
 - 世界快照按名称保存材质，不内嵌材质/形状/层注册表；恢复前需确保这些注册表已有引用项。
 - `Serializer.Default` 仅支持有限数、布尔、字符串与表；任意 userdata/函数不能序列化。
 
-## 17. 迁移说明（0.6.x → 0.11.2）
+## 17. 迁移说明（0.6.x → 0.11.3）
 
 - 刚体不再携带形状或材质。创建碰撞体（`World.createCollider(worldID)`），设置形状/材质/层，再用 `World.setColliderBody(worldID, colliderID, bodyID, ...)` 绑定。刚体工厂只接收 `worldID` 并在 `(0, 0)` 创建；用 `setBodyPosition`/`setBodyRotation` 设置位姿。旧 `setBodyShape*`、`getBodyShape*`、`setBodyMaterial`、`getBodyMaterial`、`getBodyData`、`getBodyRadius`、`getBodyVertices`、`getBodyShapeRadiusOrVertices` 已移除。
 - `TLP2D.Body.DefaultMaterial` → `TLP2D.Collider.DefaultMaterial`。`Material.reset(true)` 移除内置材质并令默认材质为 nil（推进有形状 Dynamic 碰撞体前需先创建/注册材质）。
@@ -674,6 +678,7 @@ TriggerObject：除材质方法外与 ColliderObject 相同：`getID`、`getWorl
 - 0.10.1 中移除了 `WorldObject:createCollider` / `createTrigger`，改用 `WorldObject:newCollider` / `newTrigger`（`BodyObject` 仍保留 `createCollider` / `createTrigger`）。OO 方法改为显式定义，不再在加载时生成；内部嵌套的 `physicsInternal.*` 辅助表已展平；标准版分发文件由 StyLua 格式化。
 - 0.10.2 以 DPI 感知的设计 token 系统重构了 Physics Playground 界面，并修复输入框双击/再次点击时的崩溃；引擎物理 API 未变。详见 [CHANGELOG_ZhCn.md](CHANGELOG_ZhCn.md) 与 [love-playground/DESIGN.md](../love-playground/DESIGN.md)。
 - 0.11.0 为刚体和关节新增力/冲量接口（`World.applyForce`、`applyTorque`、`applyForceAtPoint`、`applyImpulse`、`applyAngularImpulse`、`applyImpulseAtPoint`、`clearBodyForces`、`clearForces`、`getBodyForce`、`getBodyTorque`）以及四种关节（`TLP2D.Joint.Type`：Distance、Revolute、Weld、Prismatic）的 `World.createJoint`/`destroyJoint`/访问器、`JointObject` 和 BodyObject 力方法。快照升级为版本 3，`WorldFlags.Joints = 16`（默认 flags 31 表示全部）；仍可读取旧 v2 快照。`World.clearBodies` 与 `destroyBody` 会级联清理关节。0.11.0 以增补为主；Physics Playground 新增 Joints 预设、关节叠加显示、推力/旋转控件及关节存档/复制支持。详见 [CHANGELOG_ZhCn.md](CHANGELOG_ZhCn.md)。
+- 0.11.3 引擎新增 Point（点质量）与 Line（零厚度线段）形状（`Shape.Type.Point = 4`、`Shape.Type.Line = 5`），带碰撞体/触发器 setter、getter、OO 包装器、脚本门面与序列化支持（仍为快照 v3），并遵循严格零面积碰撞规则。几何编辑（形状、局部位置/旋转、碰撞体重新绑定刚体）现在会通过旧/新 AABB 与接触/关节岛屿唤醒相邻休眠 Dynamic 刚体。游乐场修复了打开存档/脚本文件夹按钮（通过加载 `shell32.ShellExecuteW`），新增 Performance 性能预设（10,000 个静态 + 240 个动态刚体）、视口裁剪、对象列表虚拟化与 Point/Line 形状编辑。生成的打包文件夹仍被 git 忽略；其余引擎 API 保持增补兼容。
 - 0.11.2 的引擎 API 与 0.11.1 保持一致，本版本主要更新 Physics Playground：关节列表与筛选、视口关节拾取、关节检查器编辑、自定义关节名称与槽位持久化、自动创建缺失目录的文件夹打开修复，以及独立可执行文件内嵌应用图标。生成的独立文件夹 `dist/TinyLuaPhysics2D-Playground-win64/` 已被 git 忽略，发布压缩包仍随 git 跟踪。
 - 0.11.1 的引擎 API 与 0.11.0 保持一致，本版本主要更新 Physics Playground（SemiBold 默认字体、预设重力 −9.81、Move/Rotate/Push/Torque/Scale 工具、按住持续施力、碰撞体/触发器列表筛选、自定义层与碰撞矩阵编辑、沙盒脚本与编辑器、修复嵌套存档目录创建、在 `dist/` 中提供 Windows 独立发布包）。
 - 0.10.4 将两个材质接触时的恢复系数改为取**较大值**（此前取较小值），因此 Bouncy（0.95）撞到 Stone（0.1）无论顺序如何都会明显反弹。Physics Playground 增大默认字号，新增主题字体/字号/界面缩放与独立全局界面缩放、从 `fonts/` 发现字体、可配置存档目录和槽位/全部删除，并修复 Bounce 预设。详见 [CHANGELOG_ZhCn.md](CHANGELOG_ZhCn.md)。
