@@ -12,6 +12,7 @@ local Fonts = require("fonts")
 local Layers = require("layers")
 local Scripts = require("scripts")
 local Platform = require("platform")
+local Performance = require("performance")
 
 local App = {}
 App.__index = App
@@ -84,12 +85,25 @@ local function formatVectorTable(mask)
 	return table.concat(parts, ", ")
 end
 
+local function parseGridCells(text)
+	local out = {}
+	for token in tostring(text or ""):gmatch("[^%s,;]+") do
+		local lower = token:lower()
+		if lower == "1" or lower == "true" then out[#out + 1] = true
+		elseif lower == "0" or lower == "false" or lower == "." then out[#out + 1] = false
+		else return nil, "invalid cell '" .. token .. "'" end
+	end
+	if #out == 0 then return nil, "at least one cell is required" end
+	return out
+end
+
 local function shapeLabel(T, shape)
 	if shape == T.Shape.Type.Circle then return I18n.t("Circle") end
 	if shape == T.Shape.Type.Rectangle then return I18n.t("Rectangle") end
 	if shape == T.Shape.Type.Polygon then return I18n.t("Polygon") end
 	if shape == T.Shape.Type.Point then return I18n.t("Point") end
 	if shape == T.Shape.Type.Line then return I18n.t("Line") end
+	if shape == T.Shape.Type.Grid then return I18n.t("Grid") end
 	return I18n.t("None")
 end
 
@@ -121,7 +135,9 @@ function App.new(options)
 	}
 	self.tool = "move"
 	self.rightTab = "inspector"
-	self.forceSettings = { pushX = 12, pushY = 12, torque = 4 }
+	self.forceSettings = { pushX = 12, pushY = 12, torque = 4, dragSpring = 45, dragDamping = 9, torqueSpring = 60, torqueDamping = 8 }
+	self.mouseScreenX = nil
+	self.mouseScreenY = nil
 	self.forceHold = nil
 	self.objectFilter = "all"
 	self.scriptEditorOpen = false
@@ -170,6 +186,7 @@ function App.new(options)
 	for _, warning in ipairs(self.layerWarnings or {}) do
 		self:addLog(I18n.t("Warning: %s", tostring(warning)), UI.theme.yellow)
 	end
+	Performance.new(self)
 	self:addLog(I18n.t("Playground ready. Space run/pause, S step, R reset, F frame view."), UI.theme.muted)
 	return self
 end
@@ -649,6 +666,8 @@ function App:attachCollider(bodyID, shapeType, shapeData, materialName, localX, 
 		W.setColliderShapePoint(w, id)
 	elseif shapeType == T.Shape.Type.Line then
 		W.setColliderShapeLine(w, id, shapeData[1], shapeData[2], shapeData[3], shapeData[4])
+	elseif shapeType == T.Shape.Type.Grid then
+		W.setColliderShapeGrid(w, id, shapeData.width, shapeData.height, shapeData.rows, shapeData.cols, shapeData.cells)
 	end
 	if materialName then W.setColliderMaterial(w, id, materialName) end
 	local resolvedLayer = layerName or "Default"
@@ -673,6 +692,8 @@ function App:attachTrigger(bodyID, shapeType, shapeData, localX, localY, localRo
 		W.setTriggerShapePoint(w, id)
 	elseif shapeType == T.Shape.Type.Line then
 		W.setTriggerShapeLine(w, id, shapeData[1], shapeData[2], shapeData[3], shapeData[4])
+	elseif shapeType == T.Shape.Type.Grid then
+		W.setTriggerShapeGrid(w, id, shapeData.width, shapeData.height, shapeData.rows, shapeData.cols, shapeData.cells)
 	end
 	local resolvedLayer = layerName or "Default"
 	W.setTriggerLayerMask(w, id, Layers.maskFor(resolvedLayer) or 0)
@@ -775,13 +796,15 @@ end
 function App:setObjectFilter(filter)
 	if filter ~= "all" and filter ~= "body" and filter ~= "collider" and filter ~= "trigger" and filter ~= "joint" then filter = "all" end
 	self.objectFilter = filter
-	self.leftScroll = 0
+	self.leftScroll = filter ~= "all" and 1000000000 or 0
 	self:refreshLists()
 end
 
 function App:setSearchText(text)
 	self.searchText = trim(text or "")
-	self.leftScroll = 0
+	-- Bring the filtered object lists into view: the sidebar clamps this to its
+	-- new maximum scroll while drawing narrowed lists.
+	self.leftScroll = self.searchText ~= "" and 1000000000 or 0
 	if self.ui then self.ui:beginFrame() end
 end
 
@@ -828,7 +851,7 @@ function App:refreshStats()
 		stats.contactCount = W.getContactCount(w)
 		local awake = 0
 		for _, id in ipairs(self.bodyList) do
-			if W.isBodyAwake(w, id) then awake = awake + 1 end
+			if W.getBodyType(w, id) == T.Body.Type.Dynamic and W.isBodyAwake(w, id) then awake = awake + 1 end
 		end
 		stats.awakeCount = awake
 	else
@@ -850,16 +873,22 @@ function App:update(dt)
 	if dt < 0 then dt = 0 end
 	if dt > 0.1 then dt = 0.1 end
 	local W = self.T.World
+	if self.performance then self.performance:beginFrame() end
 	self:storeActiveSession()
 	for _, session in ipairs(self.sessions) do
 		local w = session.worldID
 		if w and W.exists(w) and session.running and dt > 0 then
-			if session == self.session then self:applyActiveForces(session, w, dt) end
+			if session == self.session then
+				self:applyActiveForces(session, w, dt)
+				self:applyKinematicDrag(session, w, dt)
+			end
 			self:dispatchScriptUpdate(session, dt * session.timeScale)
 			local t0 = self:now()
 			local steps = W.tick(w, dt * session.timeScale) or 0
-			session.lastPhysicsMs = (self:now() - t0) * 1000
+			local elapsed = (self:now() - t0) * 1000
+			session.lastPhysicsMs = elapsed
 			session.stats.lastSteps = steps
+			if self.performance then self.performance:addEngine(elapsed) end
 		end
 	end
 	if self.session then self.lastPhysicsMs = self.session.lastPhysicsMs or self.lastPhysicsMs end
@@ -874,16 +903,55 @@ function App:update(dt)
 	end
 end
 
+-- Move and Rotate drags drive kinematic bodies through velocity so they push
+-- sleeping and awake dynamics. Releasing the drag stops the prescribed motion.
+function App:applyKinematicDrag(session, w, dt)
+	local drag = self.drag
+	if not drag or not drag.bodyID or drag.kinematic ~= true then return end
+	if drag.mode ~= "move" and drag.mode ~= "rotate" then return end
+	local W, T = self.T.World, self.T
+	if not (w and W.exists(w) and W.hasBody(w, drag.bodyID)) then return end
+	if W.getBodyType(w, drag.bodyID) ~= T.Body.Type.Kinematic then return end
+	local stepDt = math.max(dt or (1 / 60), 1 / 240)
+	if drag.mode == "move" then
+		local bx, by = W.getBodyPosition(w, drag.bodyID)
+		local tx = drag.targetX or bx
+		local ty = drag.targetY or by
+		local gain = 0.35
+		local vx = (tx - bx) / stepDt * gain
+		local vy = (ty - by) / stepDt * gain
+		local speed = math.sqrt(vx * vx + vy * vy)
+		local maxSpeed = 120
+		if speed > maxSpeed then vx = vx / speed * maxSpeed; vy = vy / speed * maxSpeed end
+		if math.abs(tx - bx) < 0.001 and math.abs(ty - by) < 0.001 then vx, vy = 0, 0 end
+		pcall(W.setBodyVelocity, w, drag.bodyID, vx, vy)
+	else
+		local current = W.getBodyRotation(w, drag.bodyID)
+		local target = drag.targetRotation or current
+		local diff = target - current
+		while diff > math.pi do diff = diff - math.pi * 2 end
+		while diff < -math.pi do diff = diff + math.pi * 2 end
+		local av = diff / stepDt * 0.35
+		if math.abs(av) > 30 then av = av > 0 and 30 or -30 end
+		if math.abs(diff) < 0.001 then av = 0 end
+		pcall(W.setBodyAngularVelocity, w, drag.bodyID, av)
+	end
+end
+
 function App:stepOnce()
 	local W, w = self.T.World, self.worldID
 	if not w or not W.exists(w) then return 0 end
 	local fixed = W.getFixedStep(w)
 	local dt = fixed or (1 / 60)
+	if self.performance then self.performance:beginFrame() end
 	self:applyActiveForces(self.session, w, dt)
+	self:applyKinematicDrag(self.session, w, dt)
 	self:dispatchScriptUpdate(self.session, dt)
 	local t0 = self:now()
 	local ok, err = pcall(W.step, w, dt)
-	self.lastPhysicsMs = (self:now() - t0) * 1000
+	local elapsed = (self:now() - t0) * 1000
+	self.lastPhysicsMs = elapsed
+	if self.performance then self.performance:addEngine(elapsed) end
 	if not ok then
 		self:addLog("Step failed: " .. tostring(err), UI.theme.red)
 		return 0
@@ -952,19 +1020,19 @@ function App:setTool(tool)
 	self:addLog(I18n.t("Tool: %s", tool), UI.theme.muted)
 end
 
+local FORCE_SETTING_FIELDS = {
+	pushX = true, pushY = true, torque = true,
+	dragSpring = true, dragDamping = true, torqueSpring = true, torqueDamping = true,
+}
+
 function App:setForceSetting(field, text)
+	if not FORCE_SETTING_FIELDS[field] then return false end
 	local value = parseNumber(text)
 	if value == nil or value < 0 then
 		self:addLog(I18n.t("Invalid number"), UI.theme.red)
 		return false
 	end
-	if field == "pushX" or field == "pushY" then
-		self.forceSettings[field] = value
-	elseif field == "torque" then
-		self.forceSettings.torque = value
-	else
-		return false
-	end
+	self.forceSettings[field] = value
 	return true
 end
 
@@ -1033,8 +1101,8 @@ function App:applyActiveForces(session, w, dt)
 			if drag.mode == "push" then
 				local vx, vy = W.getBodyVelocity(w, bodyID)
 				local mass = select(1, W.getBodyMass(w, bodyID))
-				sums.fx = (tx - bx) * 45 * mass - vx * 9 * mass
-				sums.fy = (ty - by) * 45 * mass - vy * 9 * mass
+				sums.fx = (tx - bx) * fs.dragSpring * mass - vx * fs.dragDamping * mass
+				sums.fy = (ty - by) * fs.dragSpring * mass - vy * fs.dragDamping * mass
 			else
 				local desired = math.atan2(ty - by, tx - bx)
 				local current = W.getBodyRotation(w, bodyID)
@@ -1043,7 +1111,7 @@ function App:applyActiveForces(session, w, dt)
 				while diff < -math.pi do diff = diff + math.pi * 2 end
 				local _, av = 0, W.getBodyAngularVelocity(w, bodyID)
 				local angularMass = select(1, W.getBodyAngularMass(w, bodyID))
-				sums.torque = diff * 60 * angularMass - av * 8 * angularMass
+				sums.torque = diff * fs.torqueSpring * angularMass - av * fs.torqueDamping * angularMass
 			end
 		end
 	end
@@ -1265,6 +1333,30 @@ function App:pickAt(worldX, worldY)
 				local cx, cy = x1 + dx * u, y1 + dy * u
 				return (worldX - cx) ^ 2 + (worldY - cy) ^ 2 <= tolerance * tolerance
 			end
+		elseif shape == T.Shape.Type.Grid then
+			local width, height, rows, cols, cells
+			if kind == "collider" then width, height, rows, cols, cells = W.getColliderGrid(w, id) else width, height, rows, cols, cells = W.getTriggerGrid(w, id) end
+			if width then
+				local lx, ly, lr
+				if kind == "collider" then
+					lx, ly = W.getColliderLocalPosition(w, id)
+					lr = W.getColliderLocalRotation(w, id)
+				else
+					lx, ly = W.getTriggerLocalPosition(w, id)
+					lr = W.getTriggerLocalRotation(w, id)
+				end
+				local worldRot = rot + lr
+				local c, s = math.cos(-worldRot), math.sin(-worldRot)
+				local dx, dy = worldX - bx, worldY - by
+				local pxLocal = c * dx - s * dy - lx
+				local pyLocal = s * dx + c * dy - ly
+				if math.abs(pxLocal) <= width * 0.5 and math.abs(pyLocal) <= height * 0.5 then
+					local col = math.floor((pxLocal + width * 0.5) / (width / cols)) + 1
+					local row = math.floor((height * 0.5 - pyLocal) / (height / rows)) + 1
+					col = clamp(col, 1, cols); row = clamp(row, 1, rows)
+					return cells[(row - 1) * cols + col] == true
+				end
+			end
 		end
 		return false
 	end
@@ -1427,6 +1519,9 @@ function App:applyScaleDrag(drag, factor)
 				pcall(W.setColliderShapePolygon, w, entry.id, scaled)
 			elseif entry.shape == T.Shape.Type.Line then
 				pcall(W.setColliderShapeLine, w, entry.id, entry.shapeData[1] * factor, entry.shapeData[2] * factor, entry.shapeData[3] * factor, entry.shapeData[4] * factor)
+			elseif entry.shape == T.Shape.Type.Grid then
+				local g = entry.shapeData
+				pcall(W.setColliderShapeGrid, w, entry.id, g.width * factor, g.height * factor, g.rows, g.cols, g.cells)
 			end
 			pcall(W.setColliderLocalPosition, w, entry.id, entry.lx * factor, entry.ly * factor)
 		end
@@ -1705,6 +1800,7 @@ function App:setShape(kind, id, shapeName)
 	local setPoly = isCollider and W.setColliderShapePolygon or W.setTriggerShapePolygon
 	local setPoint = isCollider and W.setColliderShapePoint or W.setTriggerShapePoint
 	local setLine = isCollider and W.setColliderShapeLine or W.setTriggerShapeLine
+	local setGrid = isCollider and W.setColliderShapeGrid or W.setTriggerShapeGrid
 	local ok, err
 	if shapeName == "none" then
 		ok, err = pcall(setShape, w, id, T.Shape.Type.None, 0)
@@ -1718,6 +1814,8 @@ function App:setShape(kind, id, shapeName)
 		ok, err = pcall(setPoint, w, id)
 	elseif shapeName == "line" then
 		ok, err = pcall(setLine, w, id, -0.8, 0, 0.8, 0)
+	elseif shapeName == "grid" then
+		ok, err = pcall(setGrid, w, id, 3, 2, 2, 3, { true, false, true, true, false, true })
 	else
 		local polygonsOk, vertices = pcall(T.Shape.getPredefinedPolygonVertices, shapeName)
 		if not polygonsOk then self:addLog("Shape failed: " .. tostring(vertices), UI.theme.red); return false end
@@ -1834,6 +1932,37 @@ function App:setFieldValue(kind, id, field, text)
 				coordinates[index] = needNumber()
 				if isCollider then ok, err = pcall(W.setColliderShapeLine, w, id, coordinates[1], coordinates[2], coordinates[3], coordinates[4])
 				else ok, err = pcall(W.setTriggerShapeLine, w, id, coordinates[1], coordinates[2], coordinates[3], coordinates[4]) end
+			end
+		elseif field == "grid_width" or field == "grid_height" or field == "grid_rows" or field == "grid_cols" or field == "grid_cells" then
+			local shape = isCollider and W.getColliderShape(w, id) or W.getTriggerShape(w, id)
+			if shape ~= T.Shape.Type.Grid then
+				ok, err = false, "grid shape expected"
+			else
+				local width, height, rows, cols, cells
+				if isCollider then width, height, rows, cols, cells = W.getColliderGrid(w, id) else width, height, rows, cols, cells = W.getTriggerGrid(w, id) end
+				if field == "grid_width" then width = needNumber()
+				elseif field == "grid_height" then height = needNumber()
+				elseif field == "grid_rows" or field == "grid_cols" then
+					local newRows, newCols = rows, cols
+					local v = needNumber()
+					if v < 1 or v ~= math.floor(v) then error("positive integer expected", 0) end
+					if field == "grid_rows" then newRows = v else newCols = v end
+					local nextCells = {}
+					for i = 1, newRows * newCols do nextCells[i] = false end
+					local copyRows, copyCols = math.min(rows, newRows), math.min(cols, newCols)
+					for r = 1, copyRows do
+						for c = 1, copyCols do
+							nextCells[(r - 1) * newCols + c] = cells[(r - 1) * cols + c] == true
+						end
+					end
+					rows, cols, cells = newRows, newCols, nextCells
+				elseif field == "grid_cells" then
+					local parsed, parseErr = parseGridCells(text)
+					if not parsed then error(parseErr or "invalid cells", 0) end
+					cells = parsed
+				end
+				if isCollider then ok, err = pcall(W.setColliderShapeGrid, w, id, width, height, rows, cols, cells)
+				else ok, err = pcall(W.setTriggerShapeGrid, w, id, width, height, rows, cols, cells) end
 			end
 		end
 	elseif kind == "world" then
@@ -2373,6 +2502,11 @@ function App:requestDeleteAllSlots()
 end
 
 function App:mousepressed(x, y, button)
+	self.mouseScreenX, self.mouseScreenY = x, y
+	if self.performance and self.performance.open then
+		if self.ui.activeField then self.ui:commitField() end
+		return self.performance:mousepressed(x, y, button)
+	end
 	if self.scriptEditorOpen then
 		local hit = self.ui:hitAt(x, y)
 		if self.ui.activeField and hit and not hit.isField then self.ui:commitField()
@@ -2418,6 +2552,8 @@ function App:mousepressed(x, y, button)
 					startX = bx, startY = by,
 					startRotation = W.getBodyRotation(w, bodyID),
 					startAngle = math.atan2(wy - by, wx - bx),
+					targetRotation = W.getBodyRotation(w, bodyID),
+					kinematic = W.getBodyType(w, bodyID) == T.Body.Type.Kinematic,
 					targetX = wx, targetY = wy,
 				}
 				if self.tool == "scale" then
@@ -2436,6 +2572,7 @@ function App:mousepressed(x, y, button)
 end
 
 function App:mousemoved(x, y, dx, dy)
+	self.mouseScreenX, self.mouseScreenY = x, y
 	if self.drag then
 		local W, w = self.T.World, self.worldID
 		local bodyID = self.drag.bodyID
@@ -2446,7 +2583,8 @@ function App:mousemoved(x, y, dx, dy)
 			local angle = math.atan2(wy - by, wx - bx)
 			local rotation = self.drag.startRotation + (angle - self.drag.startAngle)
 			if love.keyboard.isDown("lshift", "rshift") then rotation = math.floor(rotation / (math.pi / 12) + 0.5) * (math.pi / 12) end
-			pcall(W.setBodyRotation, w, bodyID, rotation)
+			if self.drag.kinematic then self.drag.targetRotation = rotation
+			else pcall(W.setBodyRotation, w, bodyID, rotation) end
 		elseif self.drag.mode == "push" or self.drag.mode == "torque" then
 			self.drag.targetX, self.drag.targetY = wx, wy
 		elseif self.drag.mode == "scale" then
@@ -2461,7 +2599,11 @@ function App:mousemoved(x, y, dx, dy)
 				nx = math.floor(nx * 4 + 0.5) / 4
 				ny = math.floor(ny * 4 + 0.5) / 4
 			end
-			pcall(W.setBodyPosition, w, bodyID, nx, ny)
+			if self.drag.kinematic then
+				self.drag.targetX, self.drag.targetY = wx, wy
+			else
+				pcall(W.setBodyPosition, w, bodyID, nx, ny)
+			end
 		end
 	elseif self.pan then
 		local zoom = self.camera.zoom * UI.scale
@@ -2475,14 +2617,21 @@ function App:mousereleased(x, y, button)
 		if self.forceHold then self:stopForceHold() end
 		local drag = self.drag
 		self.drag = nil
-		if drag and (drag.mode == "push" or drag.mode == "torque") and drag.bodyID then
+		if drag and drag.bodyID then
 			local W, w = self.T.World, self.worldID
-			if w and W.exists(w) then pcall(W.clearBodyForces, w, drag.bodyID) end
+			if w and W.exists(w) and W.hasBody(w, drag.bodyID) then
+				if (drag.mode == "push" or drag.mode == "torque") then pcall(W.clearBodyForces, w, drag.bodyID) end
+				if drag.kinematic and (drag.mode == "move" or drag.mode == "rotate") then
+					pcall(W.setBodyVelocity, w, drag.bodyID, 0, 0)
+					pcall(W.setBodyAngularVelocity, w, drag.bodyID, 0)
+				end
+			end
 		end
 	elseif button == 2 or button == 3 then self.pan = nil end
 end
 
 function App:wheelmoved(wx, wy)
+	if self.performance and self.performance.open then return end
 	local width, height = love.graphics.getDimensions()
 	local layout = Layout.compute(width, height)
 	local mx, my = love.mouse.getPosition()
@@ -2511,6 +2660,7 @@ function App:wheelmoved(wx, wy)
 end
 
 function App:keypressed(key)
+	if self.performance and self.performance.open then return self.performance:keypressed(key) end
 	if self.scriptEditorOpen then return self:scriptEditorKey(key) end
 	if self.ui and self.ui:keypressed(key) then return true end
 	if self.layerEditorOpen then
@@ -2551,6 +2701,7 @@ local SCRIPT_CALLBACKS = Scripts.CALLBACK_NAMES
 function App:dispatchScriptEvent(worldID, callbackName, event)
 	local session = self.sessionByWorldID and self.sessionByWorldID[worldID]
 	if not session then return end
+	local t0 = self.performance and self:now() or nil
 	local mounts = session.scriptMounts or {}
 	local runtimes = session.scriptRuntimes or {}
 	for i = 1, #mounts do
@@ -2563,6 +2714,7 @@ function App:dispatchScriptEvent(worldID, callbackName, event)
 			end
 		end
 	end
+	if self.performance and t0 then self.performance:addScript((self:now() - t0) * 1000) end
 end
 
 function App:dispatchScriptUpdate(session, dt)
@@ -2571,6 +2723,7 @@ function App:dispatchScriptUpdate(session, dt)
 	if not (session.worldID and W.exists(session.worldID)) then return end
 	local mounts = session.scriptMounts or {}
 	local runtimes = session.scriptRuntimes or {}
+	local t0 = self.performance and self:now() or nil
 	for i = 1, #mounts do
 		local name = mounts[i]
 		local runtime = runtimes[name]
@@ -2579,12 +2732,14 @@ function App:dispatchScriptUpdate(session, dt)
 			if not ok then self:addSessionLog(session, I18n.t("Script '%s' error in %s: %s", name, "update", tostring(err)), UI.theme.red) end
 		end
 	end
+	if self.performance and t0 then self.performance:addScript((self:now() - t0) * 1000) end
 end
 
 function App:dispatchScriptRender(session)
 	if not session then return end
 	local mounts = session.scriptMounts or {}
 	local runtimes = session.scriptRuntimes or {}
+	local t0 = self.performance and self:now() or nil
 	for i = 1, #mounts do
 		local name = mounts[i]
 		local runtime = runtimes[name]
@@ -2593,6 +2748,7 @@ function App:dispatchScriptRender(session)
 			if not ok then self:addSessionLog(session, I18n.t("Script '%s' error in %s: %s", name, "render", tostring(err)), UI.theme.red) end
 		end
 	end
+	if self.performance and t0 then self.performance:addScript((self:now() - t0) * 1000) end
 end
 
 function App:refreshScriptList()
@@ -3096,6 +3252,48 @@ function App:scriptEditorKey(key)
 	return false
 end
 
+function App:openPerformanceMonitor()
+	if self.ui and self.ui.activeField then self.ui:commitField() end
+	self.performance:toggle()
+end
+
+function App:closePerformanceMonitor()
+	self.performance:close()
+end
+
+function App:togglePerformanceMonitor()
+	if self.performance.open then self.performance:close() else self:openPerformanceMonitor() end
+end
+
+function App:clearPerformance()
+	self.performance:clear()
+end
+
+function App:setPerformancePaused(paused)
+	self.performance.paused = paused == true
+end
+
+function App:setStayEventsWhileSleeping(enabled)
+	enabled = enabled == true
+	local W = self.T.World
+	for _, session in ipairs(self.sessions) do
+		if session.worldID and W.exists(session.worldID) then pcall(W.setSleepingStayEvents, session.worldID, enabled) end
+	end
+	local ok, err = pcall(W.setSleepingStayEvents, self.worldID, enabled)
+	if not ok then self:addLog(I18n.t("Stay event setting failed: %s", tostring(err)), UI.theme.red); return false end
+	self:addLog(enabled and I18n.t("Collider/trigger stay events while sleeping: enabled") or I18n.t("Collider/trigger stay events while sleeping: disabled"), UI.theme.muted)
+	return true
+end
+
+function App:getStayEventsWhileSleeping()
+	local W, w = self.T.World, self.worldID
+	if w and W.exists(w) then
+		local ok, value = pcall(W.getSleepingStayEvents, w)
+		if ok then return value == true end
+	end
+	return false
+end
+
 function App:draw()
 	local width, height = love.graphics.getDimensions()
 	local layout = Layout.compute(width, height)
@@ -3110,6 +3308,15 @@ function App:draw()
 		love.graphics.pop()
 	end
 	Panels.draw(self, layout)
+	if self.performance then
+		if self.performance.open then self.performance:draw() end
+		local frameMs = 0
+		if self.performance.frameStart then frameMs = (self:now() - self.performance.frameStart) * 1000 end
+		local memoryKB = 0
+		local ok, value = pcall(collectgarbage, "count")
+		if ok and type(value) == "number" then memoryKB = value end
+		self.performance:finishFrame(frameMs, memoryKB)
+	end
 end
 
 -- Built-in scenes.
@@ -3292,6 +3499,39 @@ Presets.CCD = {
 		W.setBodyVelocity(w, right, 0, -60)
 	end,
 }
+Presets.Grid = {
+	name = "Grid",
+	description = "A solid-cell grid platform with holes and falling shapes.",
+	camera = { x = 0, y = 6.5, zoom = 38 },
+	settings = { gravityX = 0, gravityY = -9.81, gridSize = 2, maximumCells = 4096, broadphase = "hybrid", velocityIterations = 8, positionIterations = 4 },
+	build = function(app)
+		local T = app.T
+		local floor = app:makeBody(T.Body.Type.Static, 0, 0, 0)
+		app:attachCollider(floor, T.Shape.Type.Rectangle, { 36, 2 }, "Stone", 0, 0, 0, "World")
+		local platform = app:makeBody(T.Body.Type.Static, 0, 5, 0)
+		app:attachCollider(platform, T.Shape.Type.Grid, { width = 12, height = 6, rows = 3, cols = 6, cells = {
+			true, true, false, true, true, false,
+			true, false, false, true, false, true,
+			true, true, true, true, true, true,
+		} }, "Stone", 0, 0, 0, "World")
+		local circles = {
+			{ -4, 11, 0.5, "Rubber" }, { -1, 12.5, 0.4, "Wood" }, { 2, 11.5, 0.55, "Plastic" }, { 4, 13.5, 0.45, "Glass" },
+		}
+		for i = 1, #circles do
+			local c = circles[i]
+			local body = app:makeBody(T.Body.Type.Dynamic, c[1], c[2], 0)
+			app:attachCollider(body, T.Shape.Type.Circle, c[3], c[4], 0, 0, 0, nil)
+		end
+		local boxes = {
+			{ -3, 14.5, 1.0, 1.0, "Wood", 0.1 }, { 1, 15, 1.1, 1.1, "Stone", -0.2 }, { 3.5, 16, 0.8, 0.8, "Plastic", 0.25 },
+		}
+		for i = 1, #boxes do
+			local b = boxes[i]
+			local body = app:makeBody(T.Body.Type.Dynamic, b[1], b[2], b[6])
+			app:attachCollider(body, T.Shape.Type.Rectangle, { b[3], b[4] }, b[5], 0, 0, 0, nil)
+		end
+	end,
+}
 Presets.Performance = {
 	name = "Performance",
 	description = "240 dynamic circles and boxes rolling over a dense field of 10,000 static bodies.",
@@ -3336,7 +3576,7 @@ Presets.Performance = {
 		end
 	end,
 }
-App.presetOrder = { "Stack", "Pyramid", "Pile", "Bounce", "Joints", "Sensors", "CCD", "Performance" }
+App.presetOrder = { "Stack", "Pyramid", "Pile", "Bounce", "Joints", "Sensors", "CCD", "Grid", "Performance" }
 App.presets = Presets
 
 return App

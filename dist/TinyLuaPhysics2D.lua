@@ -1,4 +1,4 @@
--- TinyLuaPhysics2D v0.11.4
+-- TinyLuaPhysics2D v0.12.0
 -- A tiny 2D physics engine written in pure Lua, licensed under WTFPL.
 -- Original v0.3 by JagYayu; hardening and completion of unfinished modules.
 --
@@ -19,7 +19,7 @@ local physicsInternal = {}
 
 --- Semantic version of the library.
 ---@type string
-TLP2D.version = "0.11.4"
+TLP2D.version = "0.12.0"
 
 --#region Public type definitions
 
@@ -2916,45 +2916,104 @@ do
 		return { { x1, y1 }, { x2, y2 } }
 	end
 
-	local function collisionLineWithPolygon(vertices, x1, y1, x2, y2)
+	local function collisionLineWithPolygon(vertices, x1, y1, x2, y2, preferOutX, preferOutY)
 		if not collisionPolygonIsUsable(vertices) then
-			return nil, 0, 0, 0, nil
+			return nil, 0, 0, 0, nil, nil, 0, nil
 		end
 		if not (isNumber(x1) and isNumber(y1) and isNumber(x2) and isNumber(y2)) then
-			return nil, 0, 0, 0, nil
+			return nil, 0, 0, 0, nil, nil, 0, nil
 		end
 		local dx, dy = x2 - x1, y2 - y1
-		if dx * dx + dy * dy <= epsilon * epsilon then
-			return nil, 0, 0, 0, nil
+		local lengthSq = dx * dx + dy * dy
+		if lengthSq <= epsilon * epsilon then
+			return nil, 0, 0, 0, nil, nil, 0, nil
+		end
+		-- The segment has zero thickness, so it can only intersect the polygon
+		-- when the infinite supporting line passes strictly through the interior.
+		-- Testing the line normal here removes corner false positives that the
+		-- polygon edge normals alone cannot reject.
+		local length = math_sqrt(lengthSq)
+		local lineNX, lineNY = -dy / length, dx / length
+		local hasPositive, hasNegative = false, false
+		for i = 1, #vertices do
+			local vertex = vertices[i]
+			local side = (vertex[1] - x1) * lineNX + (vertex[2] - y1) * lineNY
+			if side > epsilon then
+				hasPositive = true
+			elseif side < -epsilon then
+				hasNegative = true
+			end
+		end
+		if not (hasPositive and hasNegative) then
+			return nil, 0, 0, 0, nil, nil, 0, nil
 		end
 		local count = #vertices
-		local minDepth = math_huge
-		local bestEdge = 0
-		local bestNX, bestNY = 0, 0
+		local bestEdge, bestDepth, bestNX, bestNY = 0, math_huge, 0, 0
+		local hasPreference = isNumber(preferOutX)
+			and isNumber(preferOutY)
+			and preferOutX * preferOutX + preferOutY * preferOutY > 1e-12
+		local tieTolerance = 1e-5
 		for i = 1, count do
 			local vertex = vertices[i]
 			local nx, ny = collisionEdgeOutwardNormal(vertices, i)
 			local s1 = (x1 - vertex[1]) * nx + (y1 - vertex[2]) * ny
 			local s2 = (x2 - vertex[1]) * nx + (y2 - vertex[2]) * ny
 			if s1 >= 0 and s2 >= 0 then
-				return nil, 0, 0, 0, nil
+				return nil, 0, 0, 0, nil, nil, 0, nil
 			end
 			local smaller = s1 < s2 and s1 or s2
 			local depth = -smaller
-			if depth > epsilon and depth < minDepth then
-				minDepth = depth
-				bestEdge = i
-				bestNX, bestNY = nx, ny
+			if depth > epsilon then
+				local better = false
+				if bestEdge == 0 then
+					better = true
+				elseif depth < bestDepth - tieTolerance * math_max(1, bestDepth) then
+					better = true
+				elseif hasPreference and math_abs(depth - bestDepth) <= tieTolerance * math_max(1, bestDepth) then
+					local currentDot = bestNX * preferOutX + bestNY * preferOutY
+					local candidateDot = nx * preferOutX + ny * preferOutY
+					if candidateDot > currentDot + 1e-6 then
+						better = true
+					end
+				end
+				if better then
+					bestEdge, bestDepth, bestNX, bestNY = i, depth, nx, ny
+				end
 			end
 		end
 		if bestEdge == 0 then
-			return nil, 0, 0, 0, nil
+			return nil, 0, 0, 0, nil, nil, 0, nil
 		end
 		local clipped = collisionClipLineToPolygon(vertices, x1, y1, x2, y2)
 		if #clipped == 0 then
-			return nil, 0, 0, 0, nil
+			return nil, 0, 0, 0, nil, nil, 0, nil
 		end
-		return minDepth, bestNX, bestNY, bestEdge, clipped
+		-- Give every clipped point its own depth relative to the selected face
+		-- and drop points that sit exactly on the boundary. A boundary point
+		-- must not receive a full-depth impulse or torque together with the
+		-- point that is actually embedded in the polygon.
+		local vertex = vertices[bestEdge]
+		local kept, pointDepths, slots = {}, {}, {}
+		local maxPointDepth = 0
+		for i = 1, #clipped do
+			local px, py = clipped[i][1], clipped[i][2]
+			local pointDepth = -((px - vertex[1]) * bestNX + (py - vertex[2]) * bestNY)
+			if pointDepth < 0 then
+				pointDepth = 0
+			end
+			if pointDepth > epsilon then
+				kept[#kept + 1] = { px, py }
+				pointDepths[#pointDepths + 1] = pointDepth
+				slots[#slots + 1] = i
+				if pointDepth > maxPointDepth then
+					maxPointDepth = pointDepth
+				end
+			end
+		end
+		if #kept == 0 then
+			return nil, 0, 0, 0, nil, nil, 0, nil
+		end
+		return bestDepth, bestNX, bestNY, bestEdge, kept, pointDepths, maxPointDepth, slots
 	end
 
 	local function collisionWorldShapeParts(shape, shapeData, cache)
@@ -2993,6 +3052,12 @@ do
 		local T = TLP2D.Shape.Type
 		if shapeA == T.None or shapeB == T.None then
 			return false
+		end
+		if shapeA == T.Grid then
+			return physicsInternal.gridOverlapOther(dataA, cacheA, shapeB, dataB, cacheB)
+		end
+		if shapeB == T.Grid then
+			return physicsInternal.gridOverlapOther(dataB, cacheB, shapeA, dataA, cacheA)
 		end
 		local kindA, ax, ay, az, aw = collisionWorldShapeParts(shapeA, dataA, cacheA)
 		local kindB, bx, by, bz, bw = collisionWorldShapeParts(shapeB, dataB, cacheB)
@@ -3070,14 +3135,15 @@ do
 		return true
 	end
 
-	function physicsInternal.buildLinePolygonManifold(x1, y1, x2, y2, vertices, manifold)
-		local depth, nxOut, nyOut, edgeIndex, clipped = collisionLineWithPolygon(vertices, x1, y1, x2, y2)
+	function physicsInternal.buildLinePolygonManifold(x1, y1, x2, y2, vertices, manifold, preferOutX, preferOutY)
+		local depth, nxOut, nyOut, edgeIndex, clipped, pointDepths, maxDepth, slots =
+			collisionLineWithPolygon(vertices, x1, y1, x2, y2, preferOutX, preferOutY)
 		if not depth or not clipped or #clipped == 0 then
 			manifold.pointCount = 0
 			return false
 		end
 		manifold.normalX, manifold.normalY = -nxOut, -nyOut
-		manifold.depth = depth
+		manifold.depth = maxDepth
 		manifold.referenceSide, manifold.referenceEdge, manifold.incidentEdge = 0, edgeIndex, 0
 		local count = #clipped
 		if count > 2 then
@@ -3087,8 +3153,8 @@ do
 		for i = 1, count do
 			local point = manifold.points[i]
 			point.x, point.y = clipped[i][1], clipped[i][2]
-			point.depth = depth
-			point.featureID = edgeIndex * 8 + i
+			point.depth = pointDepths[i]
+			point.featureID = edgeIndex * 8 + (slots and slots[i] or i)
 		end
 		return true
 	end
@@ -3139,6 +3205,510 @@ do
 			return nil, 0, 0
 		end
 		return depth, -nxOut, -nyOut
+	end
+end
+
+do
+	local gridCellVertsA = { { 0, 0 }, { 0, 0 }, { 0, 0 }, { 0, 0 } }
+	local gridCellVertsB = { { 0, 0 }, { 0, 0 }, { 0, 0 }, { 0, 0 } }
+	local gridTempManifold = {
+		normalX = 0,
+		normalY = 0,
+		depth = 0,
+		pointCount = 0,
+		referenceSide = 0,
+		referenceEdge = 0,
+		incidentEdge = 0,
+		points = { { x = 0, y = 0, depth = 0, featureID = 0 }, { x = 0, y = 0, depth = 0, featureID = 0 } },
+	}
+	local gridState = {}
+
+	local function gridFillCell(verts, gx, gy, cosR, sinR, cx, cy, halfW, halfH)
+		local cornersX = { -halfW, halfW, halfW, -halfW }
+		local cornersY = { -halfH, -halfH, halfH, halfH }
+		for i = 1, 4 do
+			local lx = cx + cornersX[i]
+			local ly = cy + cornersY[i]
+			local vertex = verts[i]
+			vertex[1] = gx + lx * cosR - ly * sinR
+			vertex[2] = gy + lx * sinR + ly * cosR
+		end
+	end
+
+	local function gridCandidateRange(gridData, gx, gy, cosR, sinR, minWX, minWY, maxWX, maxWY)
+		local width, height = gridData.width, gridData.height
+		local minLX, minLY = math_huge, math_huge
+		local maxLX, maxLY = -math_huge, -math_huge
+		for i = 1, 4 do
+			local wx, wy
+			if i == 1 then
+				wx, wy = minWX, minWY
+			elseif i == 2 then
+				wx, wy = maxWX, minWY
+			elseif i == 3 then
+				wx, wy = maxWX, maxWY
+			else
+				wx, wy = minWX, maxWY
+			end
+			local dx, dy = wx - gx, wy - gy
+			local lx = dx * cosR + dy * sinR
+			local ly = -dx * sinR + dy * cosR
+			if lx < minLX then
+				minLX = lx
+			end
+			if lx > maxLX then
+				maxLX = lx
+			end
+			if ly < minLY then
+				minLY = ly
+			end
+			if ly > maxLY then
+				maxLY = ly
+			end
+		end
+		local cols, rows = gridData.cols, gridData.rows
+		local cellW, cellH = width / cols, height / rows
+		local c0 = math_floor((minLX + width * 0.5) / cellW)
+		local c1 = math_floor((maxLX + width * 0.5) / cellW)
+		local r0 = math_floor((height * 0.5 - maxLY) / cellH)
+		local r1 = math_floor((height * 0.5 - minLY) / cellH)
+		if c0 < 0 then
+			c0 = 0
+		end
+		if c1 >= cols then
+			c1 = cols - 1
+		end
+		if r0 < 0 then
+			r0 = 0
+		end
+		if r1 >= rows then
+			r1 = rows - 1
+		end
+		if c0 > c1 or r0 > r1 then
+			return nil
+		end
+		return r0, r1, c0, c1, cellW, cellH
+	end
+
+	local function gridStateReset()
+		gridState.has = false
+		gridState.depth = 0
+		gridState.nx, gridState.ny = 0, 0
+		gridState.count = 0
+		gridState.minT, gridState.maxT = 0, 0
+		gridState.p1x, gridState.p1y, gridState.p1d, gridState.p1f = 0, 0, 0, 0
+		gridState.p2x, gridState.p2y, gridState.p2d, gridState.p2f = 0, 0, 0, 0
+		gridState.refCell = 0
+	end
+
+	local function gridStateSetPrimary(normalX, normalY, depth, refCell)
+		gridState.has = true
+		gridState.depth = depth
+		gridState.nx, gridState.ny = normalX, normalY
+		gridState.count = 0
+		gridState.minT, gridState.maxT = 0, 0
+		gridState.refCell = refCell
+	end
+
+	local function gridStateAddPoint(px, py, depth, featureID)
+		local tx, ty = -gridState.ny, gridState.nx
+		local t = px * tx + py * ty
+		if gridState.count == 0 then
+			gridState.p1x, gridState.p1y, gridState.p1d, gridState.p1f = px, py, depth, featureID
+			gridState.minT, gridState.maxT = t, t
+			gridState.count = 1
+		elseif gridState.count == 1 then
+			if math_abs(t - gridState.minT) <= 1e-7 then
+				if depth > gridState.p1d then
+					gridState.p1x, gridState.p1y, gridState.p1d, gridState.p1f = px, py, depth, featureID
+				end
+			elseif t < gridState.minT then
+				gridState.p2x, gridState.p2y, gridState.p2d, gridState.p2f =
+					gridState.p1x, gridState.p1y, gridState.p1d, gridState.p1f
+				gridState.p1x, gridState.p1y, gridState.p1d, gridState.p1f = px, py, depth, featureID
+				gridState.maxT, gridState.minT = gridState.minT, t
+				gridState.count = 2
+			else
+				gridState.p2x, gridState.p2y, gridState.p2d, gridState.p2f = px, py, depth, featureID
+				gridState.maxT = t
+				gridState.count = 2
+			end
+		else
+			if t < gridState.minT then
+				gridState.p1x, gridState.p1y, gridState.p1d, gridState.p1f = px, py, depth, featureID
+				gridState.minT = t
+			elseif t > gridState.maxT then
+				gridState.p2x, gridState.p2y, gridState.p2d, gridState.p2f = px, py, depth, featureID
+				gridState.maxT = t
+			end
+		end
+	end
+
+	local function gridStateAdd(temp, flipNormal, cellBase)
+		if temp.pointCount <= 0 then
+			return
+		end
+		local nx, ny = temp.normalX, temp.normalY
+		if flipNormal then
+			nx, ny = -nx, -ny
+		end
+		local depth = temp.depth
+		local aligned = gridState.has and (nx * gridState.nx + ny * gridState.ny >= 0.95)
+		if gridState.has and not aligned and depth <= gridState.depth + 1e-6 then
+			return
+		end
+		if not gridState.has or not aligned then
+			gridStateSetPrimary(nx, ny, depth, cellBase)
+		elseif depth > gridState.depth then
+			gridState.depth = depth
+		end
+		for i = 1, temp.pointCount do
+			local point = temp.points[i]
+			gridStateAddPoint(point.x, point.y, point.depth, cellBase + (point.featureID or i))
+		end
+	end
+
+	local function gridStateWrite(manifold)
+		if not gridState.has or gridState.count == 0 then
+			manifold.pointCount = 0
+			return false
+		end
+		manifold.normalX, manifold.normalY = gridState.nx, gridState.ny
+		manifold.depth = gridState.depth
+		manifold.referenceSide, manifold.referenceEdge, manifold.incidentEdge = 0, gridState.refCell, 0
+		local count = gridState.count
+		if count == 2 and math_abs(gridState.maxT - gridState.minT) <= 1e-7 then
+			count = 1
+		end
+		manifold.pointCount = count
+		local p = manifold.points[1]
+		p.x, p.y, p.depth, p.featureID = gridState.p1x, gridState.p1y, gridState.p1d, gridState.p1f
+		if count == 2 then
+			p = manifold.points[2]
+			p.x, p.y, p.depth, p.featureID = gridState.p2x, gridState.p2y, gridState.p2d, gridState.p2f
+		end
+		return true
+	end
+
+	local function gridCellCollision(verts, cellIndex, otherShape, otherData, otherCache, temp)
+		if otherShape == TLP2D.Shape.Type.Circle then
+			local depth, nx, ny, edgeIndex, closestX, closestY =
+				collisionCircleWithPolygon(verts, otherCache.worldX, otherCache.worldY, otherData)
+			if not depth then
+				return false
+			end
+			temp.normalX, temp.normalY = nx, ny
+			temp.depth = depth
+			temp.pointCount = 1
+			temp.referenceEdge = edgeIndex or 1
+			local point = temp.points[1]
+			point.x, point.y, point.depth, point.featureID = closestX, closestY, depth, edgeIndex or 1
+			return true
+		elseif otherShape == TLP2D.Shape.Type.Rectangle or otherShape == TLP2D.Shape.Type.Polygon then
+			local otherVerts = otherCache.transformedVertices
+			local hit =
+				physicsInternal.buildPolygonPolygonManifold(verts, 4, 1, otherVerts, #otherVerts, 1, 0, 0, 0, temp)
+			return hit
+		elseif otherShape == TLP2D.Shape.Type.Point then
+			local hit = physicsInternal.buildPointPolygonManifold(otherCache.worldX, otherCache.worldY, verts, temp)
+			if hit then
+				temp.normalX, temp.normalY = -temp.normalX, -temp.normalY
+			end
+			return hit
+		elseif otherShape == TLP2D.Shape.Type.Line then
+			local endpointData = otherCache.transformedVertices
+			local v1, v2 = endpointData[1], endpointData[2]
+			if not v1 or not v2 then
+				return false
+			end
+			local hit = physicsInternal.buildLinePolygonManifold(v1[1], v1[2], v2[1], v2[2], verts, temp, 0, 0)
+			if hit then
+				temp.normalX, temp.normalY = -temp.normalX, -temp.normalY
+			end
+			return hit
+		end
+		return false
+	end
+
+	function physicsInternal.buildGridOtherManifold(gridData, gridCache, otherShape, otherData, otherCache, manifold)
+		if type(gridData) ~= "table" or type(otherCache) ~= "table" then
+			return false
+		end
+		if otherShape == TLP2D.Shape.Type.Grid then
+			return physicsInternal.buildGridGridManifold(gridData, gridCache, otherData, otherCache, manifold)
+		end
+		if
+			otherShape ~= TLP2D.Shape.Type.Circle
+			and otherShape ~= TLP2D.Shape.Type.Rectangle
+			and otherShape ~= TLP2D.Shape.Type.Polygon
+			and otherShape ~= TLP2D.Shape.Type.Point
+			and otherShape ~= TLP2D.Shape.Type.Line
+		then
+			return false
+		end
+		local aabb = otherCache.transformedAABB
+		if type(aabb) ~= "table" then
+			return false
+		end
+		local gx, gy = gridCache.worldX, gridCache.worldY
+		local rot = gridCache.worldRotation or 0
+		local cosR, sinR = math_cos(rot), math_sin(rot)
+		local r0, r1, c0, c1, cellW, cellH =
+			gridCandidateRange(gridData, gx, gy, cosR, sinR, aabb[1], aabb[2], aabb[3], aabb[4])
+		if not r0 then
+			return false
+		end
+		gridStateReset()
+		local halfW, halfH = cellW * 0.5, cellH * 0.5
+		local width, height = gridData.width, gridData.height
+		local cols, rows, cells = gridData.cols, gridData.rows, gridData.cells
+		for row = r0, r1 do
+			local cy = height * 0.5 - (row + 0.5) * cellH
+			local rowBase = row * cols
+			for col = c0, c1 do
+				local cellIndex = rowBase + col + 1
+				if cells[cellIndex] then
+					local cx = -width * 0.5 + (col + 0.5) * cellW
+					gridFillCell(gridCellVertsA, gx, gy, cosR, sinR, cx, cy, halfW, halfH)
+					if
+						gridCellCollision(
+							gridCellVertsA,
+							cellIndex,
+							otherShape,
+							otherData,
+							otherCache,
+							gridTempManifold
+						)
+					then
+						gridStateAdd(gridTempManifold, false, cellIndex * 100000)
+					end
+				end
+			end
+		end
+		return gridStateWrite(manifold)
+	end
+
+	function physicsInternal.buildGridGridManifold(gridDataA, cacheA, gridDataB, cacheB, manifold)
+		if type(gridDataA) ~= "table" or type(gridDataB) ~= "table" then
+			return false
+		end
+		local ax, ay = cacheA.worldX, cacheA.worldY
+		local rotA = cacheA.worldRotation or 0
+		local cosA, sinA = math_cos(rotA), math_sin(rotA)
+		local bx, by = cacheB.worldX, cacheB.worldY
+		local rotB = cacheB.worldRotation or 0
+		local cosB, sinB = math_cos(rotB), math_sin(rotB)
+		local aabbA = cacheA.transformedAABB
+		if type(aabbA) ~= "table" then
+			return false
+		end
+		local r0, r1, c0, c1, cellWA, cellHA =
+			gridCandidateRange(gridDataA, ax, ay, cosA, sinA, aabbA[1], aabbA[2], aabbA[3], aabbA[4])
+		if not r0 then
+			return false
+		end
+		gridStateReset()
+		local halfWA, halfHA = cellWA * 0.5, cellHA * 0.5
+		local widthA, heightA, colsA, rowsA, cellsA =
+			gridDataA.width, gridDataA.height, gridDataA.cols, gridDataA.rows, gridDataA.cells
+		local widthB, heightB, colsB, rowsB, cellsB =
+			gridDataB.width, gridDataB.height, gridDataB.cols, gridDataB.rows, gridDataB.cells
+		local cellWB, cellHB = widthB / colsB, heightB / rowsB
+		local halfWB, halfHB = cellWB * 0.5, cellHB * 0.5
+		for rowA = r0, r1 do
+			local cyA = heightA * 0.5 - (rowA + 0.5) * cellHA
+			local rowBaseA = rowA * colsA
+			for colA = c0, c1 do
+				local cellIndexA = rowBaseA + colA + 1
+				if cellsA[cellIndexA] then
+					local cxA = -widthA * 0.5 + (colA + 0.5) * cellWA
+					gridFillCell(gridCellVertsA, ax, ay, cosA, sinA, cxA, cyA, halfWA, halfHA)
+					local minX, minY, maxX, maxY = math_huge, math_huge, -math_huge, -math_huge
+					for i = 1, 4 do
+						local v = gridCellVertsA[i]
+						if v[1] < minX then
+							minX = v[1]
+						end
+						if v[1] > maxX then
+							maxX = v[1]
+						end
+						if v[2] < minY then
+							minY = v[2]
+						end
+						if v[2] > maxY then
+							maxY = v[2]
+						end
+					end
+					local br0, br1, bc0, bc1 = gridCandidateRange(gridDataB, bx, by, cosB, sinB, minX, minY, maxX, maxY)
+					if br0 then
+						for rowB = br0, br1 do
+							local cyB = heightB * 0.5 - (rowB + 0.5) * cellHB
+							local rowBaseB = rowB * colsB
+							for colB = bc0, bc1 do
+								local cellIndexB = rowBaseB + colB + 1
+								if cellsB[cellIndexB] then
+									local cxB = -widthB * 0.5 + (colB + 0.5) * cellWB
+									gridFillCell(gridCellVertsB, bx, by, cosB, sinB, cxB, cyB, halfWB, halfHB)
+									if
+										physicsInternal.buildPolygonPolygonManifold(
+											gridCellVertsA,
+											4,
+											1,
+											gridCellVertsB,
+											4,
+											1,
+											0,
+											0,
+											0,
+											gridTempManifold
+										)
+									then
+										gridStateAdd(gridTempManifold, false, cellIndexA * 100000000 + cellIndexB * 100)
+									end
+								end
+							end
+						end
+					end
+				end
+			end
+		end
+		return gridStateWrite(manifold)
+	end
+
+	function physicsInternal.gridOverlapOther(gridData, gridCache, otherShape, otherData, otherCache)
+		if type(gridData) ~= "table" or type(otherCache) ~= "table" then
+			return false
+		end
+		local gx, gy = gridCache.worldX, gridCache.worldY
+		local rot = gridCache.worldRotation or 0
+		local cosR, sinR = math_cos(rot), math_sin(rot)
+		local width, height = gridData.width, gridData.height
+		local cols, rows, cells = gridData.cols, gridData.rows, gridData.cells
+		local cellW, cellH = width / cols, height / rows
+		local halfW, halfH = cellW * 0.5, cellH * 0.5
+		if otherShape == TLP2D.Shape.Type.Grid then
+			local aabb = otherCache.transformedAABB
+			if type(aabb) ~= "table" then
+				return false
+			end
+			local r0, r1, c0, c1 = gridCandidateRange(gridData, gx, gy, cosR, sinR, aabb[1], aabb[2], aabb[3], aabb[4])
+			if not r0 then
+				return false
+			end
+			local bx, by = otherCache.worldX, otherCache.worldY
+			local rotB = otherCache.worldRotation or 0
+			local cosB, sinB = math_cos(rotB), math_sin(rotB)
+			local widthB, heightB = otherData.width, otherData.height
+			local colsB, rowsB, cellsB = otherData.cols, otherData.rows, otherData.cells
+			local cellWB, cellHB = widthB / colsB, heightB / rowsB
+			local halfWB, halfHB = cellWB * 0.5, cellHB * 0.5
+			for rowA = r0, r1 do
+				local cyA = height * 0.5 - (rowA + 0.5) * cellH
+				local rowBaseA = rowA * cols
+				for colA = c0, c1 do
+					if cells[rowBaseA + colA + 1] then
+						local cxA = -width * 0.5 + (colA + 0.5) * cellW
+						gridFillCell(gridCellVertsA, gx, gy, cosR, sinR, cxA, cyA, halfW, halfH)
+						local minX, minY, maxX, maxY = math_huge, math_huge, -math_huge, -math_huge
+						for i = 1, 4 do
+							local v = gridCellVertsA[i]
+							if v[1] < minX then
+								minX = v[1]
+							end
+							if v[1] > maxX then
+								maxX = v[1]
+							end
+							if v[2] < minY then
+								minY = v[2]
+							end
+							if v[2] > maxY then
+								maxY = v[2]
+							end
+						end
+						local br0, br1, bc0, bc1 =
+							gridCandidateRange(otherData, bx, by, cosB, sinB, minX, minY, maxX, maxY)
+						if br0 then
+							for rowB = br0, br1 do
+								local cyB = heightB * 0.5 - (rowB + 0.5) * cellHB
+								local rowBaseB = rowB * colsB
+								for colB = bc0, bc1 do
+									if cellsB[rowBaseB + colB + 1] then
+										local cxB = -widthB * 0.5 + (colB + 0.5) * cellWB
+										gridFillCell(gridCellVertsB, bx, by, cosB, sinB, cxB, cyB, halfWB, halfHB)
+										if collisionPolygonSAT(gridCellVertsA, gridCellVertsB) then
+											return true
+										end
+									end
+								end
+							end
+						end
+					end
+				end
+			end
+			return false
+		end
+		local aabb = otherCache.transformedAABB
+		if type(aabb) ~= "table" then
+			return false
+		end
+		local r0, r1, c0, c1 = gridCandidateRange(gridData, gx, gy, cosR, sinR, aabb[1], aabb[2], aabb[3], aabb[4])
+		if not r0 then
+			return false
+		end
+		for row = r0, r1 do
+			local cy = height * 0.5 - (row + 0.5) * cellH
+			local rowBase = row * cols
+			for col = c0, c1 do
+				if cells[rowBase + col + 1] then
+					local cx = -width * 0.5 + (col + 0.5) * cellW
+					gridFillCell(gridCellVertsA, gx, gy, cosR, sinR, cx, cy, halfW, halfH)
+					if otherShape == TLP2D.Shape.Type.Circle then
+						if
+							collisionCircleWithPolygon(gridCellVertsA, otherCache.worldX, otherCache.worldY, otherData)
+							~= nil
+						then
+							return true
+						end
+					elseif otherShape == TLP2D.Shape.Type.Rectangle or otherShape == TLP2D.Shape.Type.Polygon then
+						if collisionPolygonSAT(gridCellVertsA, otherCache.transformedVertices) then
+							return true
+						end
+					elseif otherShape == TLP2D.Shape.Type.Point then
+						gridTempManifold.pointCount = 0
+						if
+							physicsInternal.buildPointPolygonManifold(
+								otherCache.worldX,
+								otherCache.worldY,
+								gridCellVertsA,
+								gridTempManifold
+							)
+						then
+							return true
+						end
+					elseif otherShape == TLP2D.Shape.Type.Line then
+						local vv = otherCache.transformedVertices
+						if vv[1] and vv[2] then
+							gridTempManifold.pointCount = 0
+							if
+								physicsInternal.buildLinePolygonManifold(
+									vv[1][1],
+									vv[1][2],
+									vv[2][1],
+									vv[2][2],
+									gridCellVertsA,
+									gridTempManifold,
+									0,
+									0
+								)
+							then
+								return true
+							end
+						end
+					end
+				end
+			end
+		end
+		return false
 	end
 end
 
@@ -3725,6 +4295,7 @@ TLP2D.Shape.Type = {
 	Polygon = 3, -- convex local-space vertex list
 	Point = 4, -- zero-area point mass; shape data is 0
 	Line = 5, -- zero-width segment {x1, y1, x2, y2} in local space
+	Grid = 6, -- rectangular cell grid {width, height, rows, cols, cells}
 }
 
 local TLP2D_Shape_Type_None = TLP2D.Shape.Type.None
@@ -3732,7 +4303,7 @@ local TLP2D_Shape_Type_Circle = TLP2D.Shape.Type.Circle
 local TLP2D_Shape_Type_Rectangle = TLP2D.Shape.Type.Rectangle
 local TLP2D_Shape_Type_Polygon = TLP2D.Shape.Type.Polygon
 
-local shapePredefinedPolygons = {}
+local shapePredefinedPolygons = { __grids = {}, __gridLatestID = 0 }
 local shapePredefinedPolygonID = 0
 
 local function shapeCloneVertices(vertices)
@@ -3828,7 +4399,7 @@ end
 
 --- Remove all predefined polygons and reset predefined-polygon IDs.
 function TLP2D.Shape.reset()
-	shapePredefinedPolygons = {}
+	shapePredefinedPolygons = { __grids = {}, __gridLatestID = 0 }
 	shapePredefinedPolygonID = 0
 end
 
@@ -3871,6 +4442,163 @@ function TLP2D.Shape.getPredefinedPolygonVertices(predefPolygon)
 	)
 end
 
+local function shapeGridRegistry()
+	local grids = shapePredefinedPolygons.__grids
+	if not grids then
+		grids = {}
+		shapePredefinedPolygons.__grids = grids
+	end
+	return grids
+end
+
+local function shapeValidateGridInput(rows, cols, cells, name)
+	if not isInteger(rows) or rows < 1 then
+		error(string_format("bad argument #1 '%s': positive integer expected got %s", name, tostring(rows)), 3)
+	end
+	if not isInteger(cols) or cols < 1 then
+		error(string_format("bad argument #2 '%s': positive integer expected got %s", name, tostring(cols)), 3)
+	end
+	if rows * cols > physicsInternal.MAX_GRID_CELLS then
+		error(
+			string_format("bad argument #1 '%s': grid has more than %d cells", name, physicsInternal.MAX_GRID_CELLS),
+			3
+		)
+	end
+	if type(cells) ~= "table" then
+		error(string_format("bad argument #3 '%s': table of booleans expected got %s", name, type(cells)), 3)
+	end
+	local total = rows * cols
+	for key in pairs(cells) do
+		if not isInteger(key) or key < 1 or key > total then
+			error(string_format("bad argument #3 '%s': cells must be an array of %d booleans", name, total), 3)
+		end
+	end
+	local copy = {}
+	for i = 1, total do
+		local value = cells[i]
+		if type(value) ~= "boolean" then
+			error(string_format("bad argument #3 '%s': cells must contain booleans only", name), 3)
+		end
+		copy[i] = value
+	end
+	return copy
+end
+
+--- Validate and normalize a predefined/inline grid payload.
+--- Rows are ordered from top to bottom, columns from left to right.
+function physicsInternal.normalizeGridShapeData(width, height, rows, cols, cells, argBase, argName)
+	argBase = argBase or 3
+	argName = argName or "shapeData"
+	if not isNumber(width) or width <= 0 then
+		error(string_format("bad argument #%d '%s': width must be a finite number greater than 0", argBase, argName), 2)
+	end
+	if not isNumber(height) or height <= 0 then
+		error(
+			string_format("bad argument #%d '%s': height must be a finite number greater than 0", argBase + 1, argName),
+			2
+		)
+	end
+	if not isInteger(rows) or rows < 1 then
+		error(string_format("bad argument #%d '%s': rows must be a positive integer", argBase + 2, argName), 2)
+	end
+	if not isInteger(cols) or cols < 1 then
+		error(string_format("bad argument #%d '%s': cols must be a positive integer", argBase + 3, argName), 2)
+	end
+	local total = rows * cols
+	if total > physicsInternal.MAX_GRID_CELLS then
+		error(
+			string_format(
+				"bad argument #%d '%s': grid has more than %d cells",
+				argBase + 2,
+				argName,
+				physicsInternal.MAX_GRID_CELLS
+			),
+			2
+		)
+	end
+	if type(cells) ~= "table" then
+		error(string_format("bad argument #%d '%s': cells must be a table of booleans", argBase + 4, argName), 2)
+	end
+	for key in pairs(cells) do
+		if not isInteger(key) or key < 1 or key > total then
+			error(
+				string_format(
+					"bad argument #%d '%s': cells must be an array of %d booleans",
+					argBase + 4,
+					argName,
+					total
+				),
+				2
+			)
+		end
+	end
+	local copy = {}
+	for i = 1, total do
+		local value = cells[i]
+		if type(value) ~= "boolean" then
+			error(string_format("bad argument #%d '%s': cells must contain booleans only", argBase + 4, argName), 2)
+		end
+		copy[i] = value
+	end
+	return { width = width, height = height, rows = rows, cols = cols, cells = copy }
+end
+physicsInternal.MAX_GRID_CELLS = 65536
+
+--- Register a reusable solid-cell grid. ID values are separate from polygon IDs.
+---@param name string Unique non-empty identifier for the grid.
+---@param rows integer Number of rows; positive integer.
+---@param cols integer Number of columns; positive integer.
+---@param cells boolean[] Row-major solid flags (first row is the top row).
+---@return integer predefGridID Positive predefined grid ID or name lookup key.
+function TLP2D.Shape.predefineGrid(name, rows, cols, cells)
+	if type(name) ~= "string" then
+		error("bad argument #1 'name': string expected got " .. type(name), 2)
+	end
+	local grids = shapeGridRegistry()
+	if grids[name] then
+		error(string_format("bad argument #1 'name': predefined grid '%s' already exists", name), 2)
+	end
+	local ok, copyOrError = pcall(shapeValidateGridInput, rows, cols, cells, "cells")
+	if not ok then
+		error(tostring(copyOrError):gsub("bad argument #%d+'cells':", "bad argument #%d 'cells':"), 2)
+	end
+	local id = (shapePredefinedPolygons.__gridLatestID or 0) + 1
+	shapePredefinedPolygons.__gridLatestID = id
+	local record = { id = id, name = name, rows = rows, cols = cols, cells = copyOrError }
+	grids[id] = record
+	grids[name] = record
+	return id
+end
+
+--- Return the row and column count of a predefined grid.
+---@param predefGrid string|integer Predefined grid name or numeric ID.
+---@return integer rows
+---@return integer cols
+function TLP2D.Shape.getPredefinedGridDimensions(predefGrid)
+	local grids = shapeGridRegistry()
+	local data = grids[predefGrid]
+	if data then
+		return data.rows, data.cols
+	end
+	error(string_format("bad argument #1 'predefGrid': predefined grid %s does not exist", tostring(predefGrid)), 2)
+end
+
+--- Return a detached copy of a predefined grid's row-major solid flags.
+---@param predefGrid string|integer Predefined grid name or numeric ID.
+---@return boolean[] cells Copy of the boolean solid flags.
+function TLP2D.Shape.getPredefinedGridCells(predefGrid)
+	local grids = shapeGridRegistry()
+	local data = grids[predefGrid]
+	if not data then
+		error(string_format("bad argument #1 'predefGrid': predefined grid %s does not exist", tostring(predefGrid)), 2)
+	end
+	local copy = {}
+	for i = 1, #data.cells do
+		copy[i] = data.cells[i]
+	end
+	return copy
+end
+
 do
 	local function shapeSameVertices(a, b)
 		if #a ~= #b then
@@ -3900,9 +4628,24 @@ do
 		table_sort(records, function(a, b)
 			return a.id < b.id
 		end)
-		return utilsEncodeLiteral({ version = 1, polygons = records })
+		local gridRecords = {}
+		local grids = shapePredefinedPolygons.__grids or {}
+		for key, grid in pairs(grids) do
+			if type(key) == "number" then
+				gridRecords[#gridRecords + 1] = {
+					id = grid.id,
+					name = grid.name,
+					rows = grid.rows,
+					cols = grid.cols,
+					cells = grid.cells,
+				}
+			end
+		end
+		table_sort(gridRecords, function(a, b)
+			return a.id < b.id
+		end)
+		return utilsEncodeLiteral({ version = 1, polygons = records, grids = gridRecords })
 	end
-
 	--- Merge a predefined polygon snapshot into the current registry.
 	--- Existing polygons keep their IDs and names. Same ID/name with identical
 	--- normalized vertices is idempotent; any conflict aborts atomically.
@@ -3919,7 +4662,7 @@ do
 			error("cannot deserialize shapes: envelope must be a table", 2)
 		end
 		for key in pairs(decoded) do
-			if key ~= "version" and key ~= "polygons" then
+			if key ~= "version" and key ~= "polygons" and key ~= "grids" then
 				error("cannot deserialize shapes: unknown envelope field '" .. tostring(key) .. "'", 2)
 			end
 		end
@@ -4017,6 +4760,114 @@ do
 				shapePredefinedPolygons[record.name] = record
 				if record.id > shapePredefinedPolygonID then
 					shapePredefinedPolygonID = record.id
+				end
+			end
+		end
+		local gridRecords = decoded.grids
+		if gridRecords == nil then
+			gridRecords = {}
+		end
+		if type(gridRecords) ~= "table" then
+			error("cannot deserialize shapes: grids must be an array", 2)
+		end
+		local gridCount = 0
+		for key in pairs(gridRecords) do
+			if not isInteger(key) or key < 1 then
+				error("cannot deserialize shapes: grids must be an array", 2)
+			end
+			gridCount = gridCount + 1
+		end
+		for i = 1, gridCount do
+			if gridRecords[i] == nil then
+				error("cannot deserialize shapes: grids must be a contiguous array", 2)
+			end
+		end
+		local parsedGrids = {}
+		local seenGridIDs, seenGridNames = {}, {}
+		for i = 1, gridCount do
+			local record = gridRecords[i]
+			if type(record) ~= "table" then
+				error("cannot deserialize shapes: grid #" .. i .. " must be a table", 2)
+			end
+			for key in pairs(record) do
+				if key ~= "id" and key ~= "name" and key ~= "rows" and key ~= "cols" and key ~= "cells" then
+					error("cannot deserialize shapes: grid #" .. i .. " has unknown field '" .. tostring(key) .. "'", 2)
+				end
+			end
+			local id = record.id
+			if not isInteger(id) or id < 1 then
+				error("cannot deserialize shapes: grid #" .. i .. " has an invalid id", 2)
+			end
+			local name = record.name
+			if type(name) ~= "string" or name == "" then
+				error("cannot deserialize shapes: grid #" .. i .. " has an invalid name", 2)
+			end
+			if seenGridIDs[id] then
+				error("cannot deserialize shapes: duplicate grid id " .. id, 2)
+			end
+			if seenGridNames[name] then
+				error("cannot deserialize shapes: duplicate grid name '" .. name .. "'", 2)
+			end
+			local okGrid, normalizedCells =
+				pcall(shapeValidateGridInput, record.rows, record.cols, record.cells, "cells")
+			if not okGrid then
+				error("cannot deserialize shapes: grid #" .. i .. " is invalid: " .. tostring(normalizedCells), 2)
+			end
+			seenGridIDs[id], seenGridNames[name] = true, true
+			parsedGrids[i] = { id = id, name = name, rows = record.rows, cols = record.cols, cells = normalizedCells }
+		end
+		local grids = shapeGridRegistry()
+		for i = 1, gridCount do
+			local record = parsedGrids[i]
+			local existingByID = grids[record.id]
+			local existingByName = grids[record.name]
+			if existingByID and existingByID.name ~= record.name then
+				error(
+					"cannot deserialize shapes: grid id "
+						.. record.id
+						.. " conflicts with existing grid '"
+						.. existingByID.name
+						.. "'",
+					2
+				)
+			end
+			if existingByName and existingByName.id ~= record.id then
+				error(
+					"cannot deserialize shapes: grid name '"
+						.. record.name
+						.. "' conflicts with existing grid id "
+						.. existingByName.id,
+					2
+				)
+			end
+			if existingByID then
+				if existingByID.rows ~= record.rows or existingByID.cols ~= record.cols then
+					error(
+						"cannot deserialize shapes: grid '"
+							.. record.name
+							.. "' conflicts with the existing grid of the same id",
+						2
+					)
+				end
+				for j = 1, #record.cells do
+					if existingByID.cells[j] ~= record.cells[j] then
+						error(
+							"cannot deserialize shapes: grid '"
+								.. record.name
+								.. "' conflicts with the existing grid of the same id",
+							2
+						)
+					end
+				end
+			end
+		end
+		for i = 1, gridCount do
+			local record = parsedGrids[i]
+			if not grids[record.id] then
+				grids[record.id] = record
+				grids[record.name] = record
+				if record.id > (shapePredefinedPolygons.__gridLatestID or 0) then
+					shapePredefinedPolygons.__gridLatestID = record.id
 				end
 			end
 		end
@@ -4595,6 +5446,27 @@ do
 				and shapeData[2] > 0
 		elseif shape == TLP2D_Shape_Type_Polygon then
 			return type(shapeData) == "table" and #shapeData >= 3 and collisionPolygonArea2(shapeData) ~= 0
+		elseif shape == shapeType.Grid then
+			if type(shapeData) ~= "table" then
+				return false
+			end
+			local width, height = shapeData.width, shapeData.height
+			local rows, cols, cells = shapeData.rows, shapeData.cols, shapeData.cells
+			if not isNumber(width) or width <= 0 or not isNumber(height) or height <= 0 then
+				return false
+			end
+			if not isInteger(rows) or rows < 1 or not isInteger(cols) or cols < 1 then
+				return false
+			end
+			if type(cells) ~= "table" or rows * cols > physicsInternal.MAX_GRID_CELLS then
+				return false
+			end
+			for i = 1, rows * cols do
+				if type(cells[i]) ~= "boolean" then
+					return false
+				end
+			end
+			return true
 		end
 		return false
 	end
@@ -4618,6 +5490,23 @@ do
 				return shapeCloneVertices(shapeData)
 			end
 			return {}
+		elseif shape == shapeType.Grid then
+			if type(shapeData) == "table" then
+				local cells = {}
+				if type(shapeData.cells) == "table" then
+					for i = 1, #shapeData.cells do
+						cells[i] = shapeData.cells[i]
+					end
+				end
+				return {
+					width = shapeData.width,
+					height = shapeData.height,
+					rows = shapeData.rows,
+					cols = shapeData.cols,
+					cells = cells,
+				}
+			end
+			return {}
 		end
 		return shapeData
 	end
@@ -4630,10 +5519,24 @@ do
 		local aabb = cache.transformedAABB
 		aabb[1], aabb[2], aabb[3], aabb[4] = 0, 0, 0, 0
 		cache.worldX, cache.worldY = 0, 0
+		cache.worldRotation = 0
 		return aabb
 	end
 
-	local function transformShapeCache(cache, shape, shapeData, bodyX, bodyY, cosB, sinB, localX, localY, localRot)
+	local function transformShapeCache(
+		cache,
+		shape,
+		shapeData,
+		bodyX,
+		bodyY,
+		cosB,
+		sinB,
+		localX,
+		localY,
+		localRot,
+		bodyRot
+	)
+		cache.worldRotation = (bodyRot or 0) + localRot
 		local originX = bodyX + localX * cosB - localY * sinB
 		local originY = bodyY + localX * sinB + localY * cosB
 		cache.worldX, cache.worldY = originX, originY
@@ -4689,6 +5592,8 @@ do
 		local count = 0
 		if shape == TLP2D_Shape_Type_Rectangle then
 			count = 4
+		elseif shape == shapeType.Grid and type(shapeData) == "table" then
+			count = 4
 		elseif shape == TLP2D_Shape_Type_Polygon and type(shapeData) == "table" then
 			count = #shapeData
 		end
@@ -4700,12 +5605,14 @@ do
 		local halfWidth, halfHeight = 0, 0
 		if shape == TLP2D_Shape_Type_Rectangle then
 			halfWidth, halfHeight = shapeData[1] * 0.5, shapeData[2] * 0.5
+		elseif shape == shapeType.Grid then
+			halfWidth, halfHeight = shapeData.width * 0.5, shapeData.height * 0.5
 		end
 		local minX, minY = math_huge, math_huge
 		local maxX, maxY = -math_huge, -math_huge
 		for i = 1, count do
 			local vx, vy
-			if shape == TLP2D_Shape_Type_Rectangle then
+			if shape == TLP2D_Shape_Type_Rectangle or shape == shapeType.Grid then
 				vx, vy = RECT_CORNER_X[i] * halfWidth, RECT_CORNER_Y[i] * halfHeight
 			else
 				local source = shapeData[i]
@@ -4749,6 +5656,7 @@ do
 			transformedAABB = { 0, 0, 0, 0 },
 			worldX = 0,
 			worldY = 0,
+			worldRotation = 0,
 			spatialHashMapElementID = nil,
 			treeElementID = nil,
 			broadphasePlacement = 0,
@@ -4897,7 +5805,8 @@ do
 			math_sin(bodyRot),
 			colliderData[COLLIDER_DATA_LOCAL_X],
 			colliderData[COLLIDER_DATA_LOCAL_Y],
-			colliderData[COLLIDER_DATA_LOCAL_ROTATION]
+			colliderData[COLLIDER_DATA_LOCAL_ROTATION],
+			bodyRot
 		)
 	end
 
@@ -4923,7 +5832,8 @@ do
 			math_sin(bodyRot),
 			triggerData[TRIGGER_DATA_LOCAL_X],
 			triggerData[TRIGGER_DATA_LOCAL_Y],
-			triggerData[TRIGGER_DATA_LOCAL_ROTATION]
+			triggerData[TRIGGER_DATA_LOCAL_ROTATION],
+			bodyRot
 		)
 	end
 
@@ -5073,10 +5983,37 @@ do
 						mass = density * area
 						inertia = mass * (width * width + height * height) / 12
 							+ mass * (localX * localX + localY * localY)
-					else
+					elseif shape == shapeType.Grid then
+						local width, height = shapeData.width, shapeData.height
+						local rows, cols, cells = shapeData.rows, shapeData.cols, shapeData.cells
+						local cellW, cellH = width / cols, height / rows
+						local cellArea = cellW * cellH
 						local localRot = colliderData[COLLIDER_DATA_LOCAL_ROTATION]
 						local cosL, sinL = math_cos(localRot), math_sin(localRot)
+						local halfW, halfH = width * 0.5, height * 0.5
+						local solidMass, solidInertia, solidCount = 0, 0, 0
+						local cellMass = density * cellArea
+						local cellInertia = cellMass * (cellW * cellW + cellH * cellH) / 12
+						for row = 0, rows - 1 do
+							local cy0 = halfH - (row + 0.5) * cellH
+							for col = 0, cols - 1 do
+								if cells[row * cols + col + 1] then
+									local cx0 = -halfW + (col + 0.5) * cellW
+									local cx = localX + cx0 * cosL - cy0 * sinL
+									local cy = localY + cx0 * sinL + cy0 * cosL
+									solidMass = solidMass + cellMass
+									solidInertia = solidInertia + cellInertia + cellMass * (cx * cx + cy * cy)
+									solidCount = solidCount + 1
+								end
+							end
+						end
+						area = solidCount * cellArea
+						mass = solidMass
+						inertia = solidInertia
+					else
 						local count = #shapeData
+						local localRot = colliderData[COLLIDER_DATA_LOCAL_ROTATION]
+						local cosL, sinL = math_cos(localRot), math_sin(localRot)
 						local xs, ys = {}, {}
 						for v = 1, count do
 							local vertex = shapeData[v]
@@ -6583,6 +7520,11 @@ do
 	end
 
 	local function jointWakeConnected(worldData, joint)
+		local hook = physicsInternal.wakeJointBodies
+		if hook then
+			hook(worldData, joint)
+			return
+		end
 		local bodyCaches = worldData.bodyCaches
 		local bodyID1, bodyID2 = joint.bodyID1, joint.bodyID2
 		if bodyID1 ~= 0 and bodyCaches[bodyID1] then
@@ -7249,6 +8191,24 @@ local function serializerExportShape(shape, shapeData, context)
 			error(context .. ": invalid polygon shape data: " .. tostring(normalized), 0)
 		end
 		return normalized
+	elseif shape == TLP2D.Shape.Type.Grid then
+		if type(shapeData) ~= "table" then
+			error(context .. ": invalid grid shape data", 0)
+		end
+		local ok, normalized = pcall(
+			physicsInternal.normalizeGridShapeData,
+			shapeData.width,
+			shapeData.height,
+			shapeData.rows,
+			shapeData.cols,
+			shapeData.cells,
+			1,
+			"shapeData"
+		)
+		if not ok then
+			error(context .. ": invalid grid shape data: " .. tostring(normalized), 0)
+		end
+		return normalized
 	end
 	error(context .. ": invalid shape type " .. tostring(shape), 0)
 end
@@ -7451,6 +8411,7 @@ local function serializerBuildWorldEnvelope(worldData, flags)
 			gravityX = worldData.gravityX,
 			gravityY = worldData.gravityY,
 			sleepingEnabled = worldData.sleepingEnabled == true,
+			sleepingStayEvents = worldData.sleepingStayEvents == true,
 			sleepLinearThreshold = worldData.sleepLinearThreshold,
 			sleepAngularThreshold = worldData.sleepAngularThreshold,
 			sleepTimeThreshold = worldData.sleepTimeThreshold,
@@ -7624,6 +8585,8 @@ local worldInternal = { latestID = 0, worlds = {} }
 ---@field triggerBegin fun(worldID: TLP2D.WorldID, triggerBodyID: TLP2D.BodyID, triggerID: integer, otherBodyID: TLP2D.BodyID, colliderID: integer)
 ---@field trigger fun(worldID: TLP2D.WorldID, triggerBodyID: TLP2D.BodyID, triggerID: integer, otherBodyID: TLP2D.BodyID, colliderID: integer)
 ---@field triggerEnd fun(worldID: TLP2D.WorldID, triggerBodyID: TLP2D.BodyID, triggerID: integer, otherBodyID: TLP2D.BodyID, colliderID: integer)
+---@field bodyAwake fun(worldID: TLP2D.WorldID, bodyID: TLP2D.BodyID)
+---@field bodySleep fun(worldID: TLP2D.WorldID, bodyID: TLP2D.BodyID)
 TLP2D.Event = {}
 
 do
@@ -7634,6 +8597,8 @@ do
 		triggerBegin = TLP2D_Utils_emptyFunction,
 		trigger = TLP2D_Utils_emptyFunction,
 		triggerEnd = TLP2D_Utils_emptyFunction,
+		bodyAwake = TLP2D_Utils_emptyFunction,
+		bodySleep = TLP2D_Utils_emptyFunction,
 	}
 	local Event = TLP2D.Event
 	local Collision = TLP2D.Collision
@@ -7660,6 +8625,8 @@ do
 			triggerBegin = {},
 			triggerStay = {},
 			triggerEnd = {},
+			bodyAwakeList = {},
+			bodySleepList = {},
 		}
 	end
 
@@ -7705,6 +8672,50 @@ do
 		end
 	end
 
+	local function callbackEnabled(callback)
+		return type(callback) == "function" and callback ~= TLP2D_Utils_emptyFunction
+	end
+
+	local function bodyAwakeForStay(worldData, bodyID)
+		if bodyID == 0 then
+			return false
+		end
+		local bodyData = worldData.bodiesData[bodyID]
+		if not bodyData or bodyData[BODY_DATA_TYPE] ~= TLP2D_Body_Type_Dynamic then
+			return false
+		end
+		local cache = worldData.bodyCaches[bodyID]
+		return cache ~= nil and cache.awake == true
+	end
+
+	local function shouldEmitStay(worldData, bodyID1, bodyID2)
+		if worldData.sleepingStayEvents == true then
+			return true
+		end
+		return bodyAwakeForStay(worldData, bodyID1) or bodyAwakeForStay(worldData, bodyID2)
+	end
+
+	local function dispatchBodyEventList(worldData, state, list, field)
+		local count = #list
+		if count == 0 then
+			return
+		end
+		for i = 1, count do
+			if worldData.event ~= state or worldInternal.worlds[worldData.id] == nil then
+				return
+			end
+			local callback = Event[field]
+			if callbackEnabled(callback) then
+				local bodyID = list[i]
+				local bodyData = worldData.bodiesData[bodyID]
+				if bodyData and bodyData[BODY_DATA_TYPE] == TLP2D_Body_Type_Dynamic then
+					callback(worldData.id, bodyID)
+				end
+			end
+		end
+		clearList(list)
+	end
+
 	local function detectColliderEvents(worldData, state, stepIndex)
 		local beginList, stayList, endList = state.colliderBegin, state.colliderStay, state.colliderEnd
 		clearList(beginList)
@@ -7742,7 +8753,9 @@ do
 					record.seenStep = stepIndex
 					record.bodyID1 = bodyID1
 					record.bodyID2 = bodyID2
-					stayList[#stayList + 1] = record
+					if shouldEmitStay(worldData, bodyID1, bodyID2) then
+						stayList[#stayList + 1] = record
+					end
 				end
 			end
 		end
@@ -7825,8 +8838,10 @@ do
 			existing.seenStep = stepIndex
 			existing.triggerBodyID = triggerBodyID
 			existing.bodyID = otherBodyID
-			local stayList = state.triggerStay
-			stayList[#stayList + 1] = existing
+			if shouldEmitStay(worldData, triggerBodyID, otherBodyID) then
+				local stayList = state.triggerStay
+				stayList[#stayList + 1] = existing
+			end
 		else
 			local record = {
 				triggerID = triggerID,
@@ -7924,10 +8939,6 @@ do
 		sortList(endList, compareTrigger)
 	end
 
-	local function callbackEnabled(callback)
-		return type(callback) == "function" and callback ~= TLP2D_Utils_emptyFunction
-	end
-
 	local function dispatchColliderList(worldData, state, list, field)
 		local count = #list
 		if count == 0 then
@@ -7986,6 +8997,17 @@ do
 			return
 		end
 		local stepIndex = worldData.stepIndex
+		local bodyEnabled = callbackEnabled(Event.bodyAwake) or callbackEnabled(Event.bodySleep)
+		if bodyEnabled or state.bodyAwakeList[1] ~= nil or state.bodySleepList[1] ~= nil then
+			dispatchBodyEventList(worldData, state, state.bodySleepList, "bodySleep")
+			if worldData.event ~= state or worldInternal.worlds[worldData.id] == nil then
+				return
+			end
+			dispatchBodyEventList(worldData, state, state.bodyAwakeList, "bodyAwake")
+		end
+		if worldData.event ~= state or worldInternal.worlds[worldData.id] == nil then
+			return
+		end
 		local colliderEnabled = callbackEnabled(Event.colliderBegin)
 			or callbackEnabled(Event.collider)
 			or callbackEnabled(Event.colliderEnd)
@@ -8068,40 +9090,267 @@ function worldInternal.getDataOrError(worldID, extraLevel)
 	)
 end
 
+function worldInternal.queueBodySleepEvent(worldData, bodyID, awake)
+	local state = worldData.event
+	if not state then
+		return
+	end
+	local list = awake and state.bodyAwakeList or state.bodySleepList
+	if list then
+		list[#list + 1] = bodyID
+	end
+end
+
 function worldInternal.wakeBodyCache(bodyCache)
 	bodyCache.awake = true
 	bodyCache.sleepTime = 0
 end
 
-function worldInternal.wakeBody(worldData, bodyID)
+--- Wake a dynamic body by ID, queueing Event.bodyAwake only on a real
+--- asleep -> awake transition. Returns true when the body was woken.
+function worldInternal.wakeBodyByID(worldData, bodyID)
 	local bodyData = worldData.bodiesData[bodyID]
 	local bodyCache = worldData.bodyCaches[bodyID]
-	if bodyData and bodyCache and bodyData[BODY_DATA_TYPE] == TLP2D_Body_Type_Dynamic then
-		worldInternal.wakeBodyCache(bodyCache)
+	if not bodyData or not bodyCache or bodyData[BODY_DATA_TYPE] ~= TLP2D_Body_Type_Dynamic then
+		return false
+	end
+	if bodyCache.awake ~= true then
+		bodyCache.awake = true
+		bodyCache.sleepTime = 0
+		worldInternal.queueBodySleepEvent(worldData, bodyID, true)
+	else
+		bodyCache.sleepTime = 0
+	end
+	return true
+end
+
+--- Put a dynamic body to sleep by ID. Queues Event.bodySleep only when it was
+--- awake before. When zeroVelocity is true its velocities are zeroed.
+function worldInternal.sleepBodyByID(worldData, bodyID, zeroVelocity)
+	local bodyData = worldData.bodiesData[bodyID]
+	local bodyCache = worldData.bodyCaches[bodyID]
+	if not bodyData or not bodyCache or bodyData[BODY_DATA_TYPE] ~= TLP2D_Body_Type_Dynamic then
+		return false
+	end
+	if bodyCache.awake == true then
+		bodyCache.awake = false
+		bodyCache.sleepTime = 0
+		worldInternal.queueBodySleepEvent(worldData, bodyID, false)
+	else
+		bodyCache.sleepTime = 0
+	end
+	if zeroVelocity then
+		bodyData[BODY_DATA_LINEAR_VELOCITY_X] = 0
+		bodyData[BODY_DATA_LINEAR_VELOCITY_Y] = 0
+		bodyData[BODY_DATA_ANGULAR_VELOCITY] = 0
+	end
+	return true
+end
+
+function worldInternal.wakeBody(worldData, bodyID)
+	return worldInternal.wakeBodyByID(worldData, bodyID)
+end
+
+function worldInternal.wakeAllDynamic(worldData)
+	local dynamicBodyIDs = worldData.dynamicBodyIDs
+	if not dynamicBodyIDs then
+		return
+	end
+	for i = 1, #dynamicBodyIDs do
+		worldInternal.wakeBodyByID(worldData, dynamicBodyIDs[i])
 	end
 end
 
 function worldInternal.wakeBodyOrAll(worldData, bodyID)
 	local bodyData = worldData.bodiesData[bodyID]
 	if bodyData and bodyData[BODY_DATA_TYPE] == TLP2D_Body_Type_Dynamic then
-		worldInternal.wakeBody(worldData, bodyID)
+		worldInternal.wakeBodyByID(worldData, bodyID)
 	else
 		worldInternal.wakeAllDynamic(worldData)
 	end
 end
 
-function worldInternal.wakeAllDynamic(worldData)
-	local bodyCaches = worldData.bodyCaches
-	local dynamicBodyIDs = worldData.dynamicBodyIDs
-	if not dynamicBodyIDs then
-		return
+--- Collect the dynamic bodies connected to bodyID through active contacts and
+--- joints. For an awake dynamic target this returns an empty set: its island is
+--- already awake by the per-step island union, so wake propagation is skipped.
+function worldInternal.collectBodyWakeIsland(worldData, bodyID)
+	local wake = {}
+	local bodiesData = worldData.bodiesData
+	local bodyData = bodiesData[bodyID]
+	if not bodyData then
+		return wake
 	end
-	for i = 1, #dynamicBodyIDs do
-		local bodyCache = bodyCaches[dynamicBodyIDs[i]]
-		if bodyCache then
-			worldInternal.wakeBodyCache(bodyCache)
+	local bodyType = bodyData[BODY_DATA_TYPE]
+	if bodyType == TLP2D_Body_Type_Dynamic then
+		local cache = worldData.bodyCaches[bodyID]
+		if cache and cache.awake == true then
+			return wake
+		end
+	elseif bodyType ~= TLP2D_Body_Type_Static and bodyType ~= TLP2D_Body_Type_Kinematic then
+		return wake
+	end
+	local function addDynamic(id)
+		if id == 0 or wake[id] then
+			return false
+		end
+		local data = bodiesData[id]
+		if not data or data[BODY_DATA_TYPE] ~= TLP2D_Body_Type_Dynamic then
+			return false
+		end
+		wake[id] = true
+		return true
+	end
+	if bodyType == TLP2D_Body_Type_Dynamic then
+		addDynamic(bodyID)
+	else
+		local cache = worldData.bodyCaches[bodyID]
+		local colliderIDs = cache and cache.colliderIDs
+		if colliderIDs then
+			for i = 1, #colliderIDs do
+				local cid = colliderIDs[i]
+				local colliderData = worldData.collidersData[cid]
+				local colliderCache = worldData.colliderCaches[cid]
+				if
+					colliderData
+					and colliderCache
+					and physicsInternal.colliderIsAttachedShaped(colliderData, colliderCache)
+				then
+					local aabb = physicsInternal.colliderEnsureTransform(colliderData, colliderCache)
+					worldInternal.collectOverlappingDynamicBodies(worldData, aabb[1], aabb[2], aabb[3], aabb[4], wake)
+				end
+			end
 		end
 	end
+	local contacts = worldData.contacts
+	local jointsData = worldData.jointsData
+	local jointIDs = worldData.jointIDs
+	if bodyType ~= TLP2D_Body_Type_Dynamic then
+		for i = 1, #contacts do
+			local contact = contacts[i]
+			if contact.bodyID1 == bodyID then
+				addDynamic(contact.bodyID2)
+			elseif contact.bodyID2 == bodyID then
+				addDynamic(contact.bodyID1)
+			end
+		end
+		if jointsData and jointIDs then
+			for j = 1, #jointIDs do
+				local joint = jointsData[jointIDs[j]]
+				if joint then
+					if joint.bodyID1 == bodyID then
+						addDynamic(joint.bodyID2)
+					elseif joint.bodyID2 == bodyID then
+						addDynamic(joint.bodyID1)
+					end
+				end
+			end
+		end
+	end
+	local changed = true
+	while changed do
+		changed = false
+		for i = 1, #contacts do
+			local contact = contacts[i]
+			local b1, b2 = contact.bodyID1, contact.bodyID2
+			if wake[b1] then
+				if addDynamic(b2) then
+					changed = true
+				end
+			elseif wake[b2] then
+				if addDynamic(b1) then
+					changed = true
+				end
+			end
+		end
+		if jointsData and jointIDs then
+			for j = 1, #jointIDs do
+				local joint = jointsData[jointIDs[j]]
+				if joint then
+					local b1, b2 = joint.bodyID1, joint.bodyID2
+					if wake[b1] then
+						if addDynamic(b2) then
+							changed = true
+						end
+					elseif wake[b2] then
+						if addDynamic(b1) then
+							changed = true
+						end
+					end
+				end
+			end
+		end
+	end
+	return wake
+end
+
+--- Wake all dynamic bodies overlapping bodyID's current shaped colliders.
+function worldInternal.collectBodyOverlapWake(worldData, bodyID)
+	local wake = {}
+	local cache = worldData.bodyCaches[bodyID]
+	if not cache then
+		return wake
+	end
+	local colliderIDs = cache.colliderIDs
+	for i = 1, #colliderIDs do
+		local cid = colliderIDs[i]
+		local colliderData = worldData.collidersData[cid]
+		local colliderCache = worldData.colliderCaches[cid]
+		if colliderData and colliderCache and physicsInternal.colliderIsAttachedShaped(colliderData, colliderCache) then
+			local aabb = physicsInternal.colliderEnsureTransform(colliderData, colliderCache)
+			worldInternal.collectOverlappingDynamicBodies(worldData, aabb[1], aabb[2], aabb[3], aabb[4], wake)
+		end
+	end
+	return wake
+end
+
+--- Prepare a wake set for a body pose mutation. Dynamic awake bodies skip the
+--- graph scan; sleeping dynamics and static/kinematic bodies collect their
+--- connected sleeping contact/joint island before contacts are reset.
+function worldInternal.wakeForBodyMutation(worldData, bodyID)
+	local bodyData = worldData.bodiesData[bodyID]
+	local bodyCache = worldData.bodyCaches[bodyID]
+	if not bodyData or not bodyCache then
+		return {}, false
+	end
+	local needsOverlap = bodyData[BODY_DATA_TYPE] ~= TLP2D_Body_Type_Dynamic or bodyCache.awake ~= true
+	local wake = worldInternal.collectBodyWakeIsland(worldData, bodyID)
+	return wake, needsOverlap
+end
+
+function worldInternal.finishBodyMutationWake(worldData, bodyID, wake, needsOverlap)
+	worldInternal.wakeBodySet(worldData, wake)
+	if needsOverlap then
+		local overlapWake = worldInternal.collectBodyOverlapWake(worldData, bodyID)
+		worldInternal.wakeBodySet(worldData, overlapWake)
+	end
+	worldInternal.wakeBodyByID(worldData, bodyID)
+end
+
+physicsInternal.wakeJointBodies = function(worldData, joint)
+	local bodyID1, bodyID2 = joint.bodyID1, joint.bodyID2
+	if bodyID1 ~= 0 then
+		worldInternal.wakeBodySet(worldData, worldInternal.collectBodyWakeIsland(worldData, bodyID1))
+		worldInternal.wakeBodyByID(worldData, bodyID1)
+	end
+	if bodyID2 ~= 0 then
+		worldInternal.wakeBodySet(worldData, worldInternal.collectBodyWakeIsland(worldData, bodyID2))
+		worldInternal.wakeBodyByID(worldData, bodyID2)
+	end
+end
+
+--- Wake a sleeping dynamic target's connected island before forces/impulses or
+--- velocity edits. Already-awake bodies skip graph traversal.
+function worldInternal.wakeForForce(worldData, bodyID)
+	local bodyData = worldData.bodiesData[bodyID]
+	local bodyCache = worldData.bodyCaches[bodyID]
+	if not bodyData or not bodyCache or bodyData[BODY_DATA_TYPE] ~= TLP2D_Body_Type_Dynamic then
+		return
+	end
+	if bodyCache.awake ~= true then
+		local wake = worldInternal.collectBodyWakeIsland(worldData, bodyID)
+		worldInternal.wakeBodySet(worldData, wake)
+	end
+	worldInternal.wakeBodyByID(worldData, bodyID)
 end
 
 function worldInternal.markBodyMassDirty(bodyCache)
@@ -8250,12 +9499,8 @@ function worldInternal.collectColliderWakeIsland(worldData, colliderID, bodyID, 
 end
 
 function worldInternal.wakeBodySet(worldData, wake)
-	local bodyCaches = worldData.bodyCaches
 	for bodyID in pairs(wake) do
-		local cache = bodyCaches[bodyID]
-		if cache then
-			worldInternal.wakeBodyCache(cache)
-		end
+		worldInternal.wakeBodyByID(worldData, bodyID)
 	end
 end
 
@@ -8620,6 +9865,7 @@ function worldInternal.parseShape(shape, shapeData, shapeIndex, dataIndex, dataN
 		and shape ~= TLP2D_Shape_Type_Polygon
 		and shape ~= shapeType.Point
 		and shape ~= shapeType.Line
+		and shape ~= shapeType.Grid
 	then
 		error(
 			string_format("bad argument #%d 'shape': valid shape type expected got %s", shapeIndex, tostring(shape)),
@@ -8662,6 +9908,23 @@ function worldInternal.parseShape(shape, shapeData, shapeIndex, dataIndex, dataN
 			error(string_format("bad argument #%d '%s': finite number greater than 0 expected", dataIndex, dataName), 1)
 		end
 		return shape, shapeData
+	elseif shape == shapeType.Grid then
+		if type(shapeData) ~= "table" then
+			error(
+				string_format("bad argument #%d '%s': table expected got %s", dataIndex, dataName, type(shapeData)),
+				1
+			)
+		end
+		return shape,
+			physicsInternal.normalizeGridShapeData(
+				shapeData.width,
+				shapeData.height,
+				shapeData.rows,
+				shapeData.cols,
+				shapeData.cells,
+				dataIndex,
+				dataName
+			)
 	elseif shape == TLP2D_Shape_Type_Rectangle then
 		if type(shapeData) ~= "table" then
 			error(
@@ -8846,6 +10109,7 @@ function TLP2D.World.create(options)
 		gravityX = 0,
 		gravityY = 0,
 		sleepingEnabled = true,
+		sleepingStayEvents = false,
 		sleepLinearThreshold = TLP2D.World.DefaultSleepLinearThreshold,
 		sleepAngularThreshold = TLP2D.World.DefaultSleepAngularThreshold,
 		sleepTimeThreshold = TLP2D.World.DefaultSleepTimeThreshold,
@@ -9173,12 +10437,13 @@ function TLP2D.World.setBodyPosition(worldID, bodyID, x, y)
 	assertFiniteNumber(x, 3, "x", 1)
 	assertFiniteNumber(y, 4, "y", 1)
 	local bodyData, worldData = worldInternal.getBodyDataOrError(worldID, bodyID)
+	local wake, needsOverlap = worldInternal.wakeForBodyMutation(worldData, bodyID)
 	bodyData[BODY_DATA_POSITION_X] = x
 	bodyData[BODY_DATA_POSITION_Y] = y
 	local bodyCache = worldData.bodyCaches[bodyID]
 	physicsInternal.markBodyChildrenDirty(bodyCache)
-	worldInternal.wakeBodyOrAll(worldData, bodyID)
 	worldInternal.resetBodyContacts(worldData, bodyID)
+	worldInternal.finishBodyMutationWake(worldData, bodyID, wake, needsOverlap)
 end
 
 --- Translate a body by (dx, dy), refreshing attached geometry and waking it.
@@ -9190,12 +10455,13 @@ function TLP2D.World.changeBodyPosition(worldID, bodyID, dx, dy)
 	assertFiniteNumber(dx, 3, "dx", 1)
 	assertFiniteNumber(dy, 4, "dy", 1)
 	local bodyData, worldData = worldInternal.getBodyDataOrError(worldID, bodyID)
+	local wake, needsOverlap = worldInternal.wakeForBodyMutation(worldData, bodyID)
 	bodyData[BODY_DATA_POSITION_X] = bodyData[BODY_DATA_POSITION_X] + dx
 	bodyData[BODY_DATA_POSITION_Y] = bodyData[BODY_DATA_POSITION_Y] + dy
 	local bodyCache = worldData.bodyCaches[bodyID]
 	physicsInternal.markBodyChildrenDirty(bodyCache)
-	worldInternal.wakeBodyOrAll(worldData, bodyID)
 	worldInternal.resetBodyContacts(worldData, bodyID)
+	worldInternal.finishBodyMutationWake(worldData, bodyID, wake, needsOverlap)
 end
 
 --- Get a body's rotation in radians.
@@ -9213,11 +10479,12 @@ end
 function TLP2D.World.setBodyRotation(worldID, bodyID, rotation)
 	assertFiniteNumber(rotation, 3, "rotation", 1)
 	local bodyData, worldData = worldInternal.getBodyDataOrError(worldID, bodyID)
+	local wake, needsOverlap = worldInternal.wakeForBodyMutation(worldData, bodyID)
 	bodyData[BODY_DATA_ROTATION] = rotation
 	local bodyCache = worldData.bodyCaches[bodyID]
 	physicsInternal.markBodyChildrenDirty(bodyCache)
-	worldInternal.wakeBodyOrAll(worldData, bodyID)
 	worldInternal.resetBodyContacts(worldData, bodyID)
+	worldInternal.finishBodyMutationWake(worldData, bodyID, wake, needsOverlap)
 end
 
 --- Add deltaRotation radians to a body's rotation and wake it.
@@ -9227,11 +10494,12 @@ end
 function TLP2D.World.changeBodyRotation(worldID, bodyID, deltaRotation)
 	assertFiniteNumber(deltaRotation, 3, "deltaRotation", 1)
 	local bodyData, worldData = worldInternal.getBodyDataOrError(worldID, bodyID)
+	local wake, needsOverlap = worldInternal.wakeForBodyMutation(worldData, bodyID)
 	bodyData[BODY_DATA_ROTATION] = bodyData[BODY_DATA_ROTATION] + deltaRotation
 	local bodyCache = worldData.bodyCaches[bodyID]
 	physicsInternal.markBodyChildrenDirty(bodyCache)
-	worldInternal.wakeBodyOrAll(worldData, bodyID)
 	worldInternal.resetBodyContacts(worldData, bodyID)
+	worldInternal.finishBodyMutationWake(worldData, bodyID, wake, needsOverlap)
 end
 
 --- Get a body's linear velocity in units per second.
@@ -9256,10 +10524,10 @@ function TLP2D.World.setBodyVelocity(worldID, bodyID, vx, vy)
 	bodyData[BODY_DATA_LINEAR_VELOCITY_X] = vx
 	bodyData[BODY_DATA_LINEAR_VELOCITY_Y] = vy
 	if bodyData[BODY_DATA_TYPE] == TLP2D_Body_Type_Dynamic then
-		worldInternal.wakeBodyCache(worldData.bodyCaches[bodyID])
+		worldInternal.wakeForForce(worldData, bodyID)
 	elseif bodyData[BODY_DATA_TYPE] == TLP2D_Body_Type_Kinematic then
 		if vx ~= 0 or vy ~= 0 then
-			worldInternal.wakeAllDynamic(worldData)
+			worldInternal.wakeBodySet(worldData, worldInternal.collectBodyWakeIsland(worldData, bodyID))
 		end
 	end
 end
@@ -9276,10 +10544,10 @@ function TLP2D.World.changeBodyVelocity(worldID, bodyID, dvx, dvy)
 	bodyData[BODY_DATA_LINEAR_VELOCITY_X] = bodyData[BODY_DATA_LINEAR_VELOCITY_X] + dvx
 	bodyData[BODY_DATA_LINEAR_VELOCITY_Y] = bodyData[BODY_DATA_LINEAR_VELOCITY_Y] + dvy
 	if bodyData[BODY_DATA_TYPE] == TLP2D_Body_Type_Dynamic then
-		worldInternal.wakeBodyCache(worldData.bodyCaches[bodyID])
+		worldInternal.wakeForForce(worldData, bodyID)
 	elseif bodyData[BODY_DATA_TYPE] == TLP2D_Body_Type_Kinematic then
 		if dvx ~= 0 or dvy ~= 0 then
-			worldInternal.wakeAllDynamic(worldData)
+			worldInternal.wakeBodySet(worldData, worldInternal.collectBodyWakeIsland(worldData, bodyID))
 		end
 	end
 end
@@ -9301,10 +10569,10 @@ function TLP2D.World.setBodyAngularVelocity(worldID, bodyID, angularVelocity)
 	local bodyData, worldData = worldInternal.getBodyDataOrError(worldID, bodyID)
 	bodyData[BODY_DATA_ANGULAR_VELOCITY] = angularVelocity
 	if bodyData[BODY_DATA_TYPE] == TLP2D_Body_Type_Dynamic then
-		worldInternal.wakeBodyCache(worldData.bodyCaches[bodyID])
+		worldInternal.wakeForForce(worldData, bodyID)
 	elseif bodyData[BODY_DATA_TYPE] == TLP2D_Body_Type_Kinematic then
 		if angularVelocity ~= 0 then
-			worldInternal.wakeAllDynamic(worldData)
+			worldInternal.wakeBodySet(worldData, worldInternal.collectBodyWakeIsland(worldData, bodyID))
 		end
 	end
 end
@@ -9318,10 +10586,10 @@ function TLP2D.World.changeBodyAngularVelocity(worldID, bodyID, deltaAngularVelo
 	local bodyData, worldData = worldInternal.getBodyDataOrError(worldID, bodyID)
 	bodyData[BODY_DATA_ANGULAR_VELOCITY] = bodyData[BODY_DATA_ANGULAR_VELOCITY] + deltaAngularVelocity
 	if bodyData[BODY_DATA_TYPE] == TLP2D_Body_Type_Dynamic then
-		worldInternal.wakeBodyCache(worldData.bodyCaches[bodyID])
+		worldInternal.wakeForForce(worldData, bodyID)
 	elseif bodyData[BODY_DATA_TYPE] == TLP2D_Body_Type_Kinematic then
 		if deltaAngularVelocity ~= 0 then
-			worldInternal.wakeAllDynamic(worldData)
+			worldInternal.wakeBodySet(worldData, worldInternal.collectBodyWakeIsland(worldData, bodyID))
 		end
 	end
 end
@@ -9381,6 +10649,84 @@ end
 function TLP2D.World.getBodyAngularMass(worldID, bodyID)
 	local bodyData, worldData = worldInternal.getBodyDataOrError(worldID, bodyID)
 	return physicsInternal.bodyGetAngularMass(bodyData, worldData.bodyCaches[bodyID])
+end
+
+--- Get the current sleep timer (seconds) of a dynamic body.
+---@param worldID TLP2D.WorldID World ID.
+---@param bodyID TLP2D.BodyID Body ID.
+---@return number sleepTime Seconds of continuous low motion.
+function TLP2D.World.getBodySleepTime(worldID, bodyID)
+	local bodyData, worldData = worldInternal.getBodyDataOrError(worldID, bodyID)
+	if bodyData[BODY_DATA_TYPE] ~= TLP2D_Body_Type_Dynamic then
+		return 0
+	end
+	return worldData.bodyCaches[bodyID].sleepTime or 0
+end
+
+--- Get the area-weighted linear drag of a dynamic body (0 for non-dynamic).
+---@param worldID TLP2D.WorldID World ID.
+---@param bodyID TLP2D.BodyID Body ID.
+---@return number drag Linear drag coefficient.
+function TLP2D.World.getBodyLinearDrag(worldID, bodyID)
+	local bodyData, worldData = worldInternal.getBodyDataOrError(worldID, bodyID)
+	local bodyCache = worldData.bodyCaches[bodyID]
+	if bodyData[BODY_DATA_TYPE] ~= TLP2D_Body_Type_Dynamic then
+		return 0
+	end
+	physicsInternal.bodyGetMass(bodyData, bodyCache)
+	return bodyCache.linearDrag or 0
+end
+
+--- Get the area-weighted angular drag of a dynamic body (0 for non-dynamic).
+---@param worldID TLP2D.WorldID World ID.
+---@param bodyID TLP2D.BodyID Body ID.
+---@return number drag Angular drag coefficient.
+function TLP2D.World.getBodyAngularDrag(worldID, bodyID)
+	local bodyData, worldData = worldInternal.getBodyDataOrError(worldID, bodyID)
+	local bodyCache = worldData.bodyCaches[bodyID]
+	if bodyData[BODY_DATA_TYPE] ~= TLP2D_Body_Type_Dynamic then
+		return 0
+	end
+	physicsInternal.bodyGetMass(bodyData, bodyCache)
+	return bodyCache.angularDrag or 0
+end
+
+local function copyIDList(list)
+	local result = {}
+	if not list then
+		return result
+	end
+	for i = 1, #list do
+		result[i] = list[i]
+	end
+	return result
+end
+
+--- Get a detached copy of collider IDs attached to a body.
+---@param worldID TLP2D.WorldID World ID.
+---@param bodyID TLP2D.BodyID Body ID.
+---@return TLP2D.ColliderID[] colliderIDs Collider IDs.
+function TLP2D.World.getBodyColliderIDs(worldID, bodyID)
+	local _, worldData = worldInternal.getBodyDataOrError(worldID, bodyID)
+	return copyIDList(worldData.bodyCaches[bodyID].colliderIDs)
+end
+
+--- Get a detached copy of trigger IDs attached to a body.
+---@param worldID TLP2D.WorldID World ID.
+---@param bodyID TLP2D.BodyID Body ID.
+---@return TLP2D.TriggerID[] triggerIDs Trigger IDs.
+function TLP2D.World.getBodyTriggerIDs(worldID, bodyID)
+	local _, worldData = worldInternal.getBodyDataOrError(worldID, bodyID)
+	return copyIDList(worldData.bodyCaches[bodyID].triggerIDs)
+end
+
+--- Get a detached copy of joint IDs attached to a body.
+---@param worldID TLP2D.WorldID World ID.
+---@param bodyID TLP2D.BodyID Body ID.
+---@return integer[] jointIDs Joint IDs.
+function TLP2D.World.getBodyJointIDs(worldID, bodyID)
+	local _, worldData = worldInternal.getBodyDataOrError(worldID, bodyID)
+	return copyIDList(worldData.bodyCaches[bodyID].jointIDs)
 end
 
 --- Iterate the IDs of all live bodies in world creation order using the
@@ -9562,6 +10908,64 @@ function TLP2D.World.setColliderShapeLine(worldID, colliderID, x1, y1, x2, y2)
 		TLP2D.Shape.Type.Line,
 		{ x1, y1, x2, y2 }
 	)
+end
+
+--- Replace a collider's shape with a rectangular solid-cell grid.
+--- Width and height are full grid extents; cells are row-major booleans
+--- starting at the top-left cell.
+function TLP2D.World.setColliderShapeGrid(worldID, colliderID, width, height, rows, cols, cells)
+	local gridData = physicsInternal.normalizeGridShapeData(width, height, rows, cols, cells, 3, "shapeData")
+	local colliderData, colliderCache, worldData = worldInternal.getColliderDataOrError(worldID, colliderID)
+	worldInternal.applyColliderShape(
+		worldData,
+		colliderID,
+		colliderData,
+		colliderCache,
+		TLP2D.Shape.Type.Grid,
+		gridData
+	)
+end
+
+--- Replace a collider's shape with a grid copied from a predefined grid.
+--- Width and height are full grid extents in collider-local space.
+function TLP2D.World.setColliderShapePredefinedGrid(worldID, colliderID, width, height, predefGrid)
+	if not isNumber(width) or width <= 0 then
+		error("bad argument #3 'width': finite number greater than 0 expected", 2)
+	end
+	if not isNumber(height) or height <= 0 then
+		error("bad argument #4 'height': finite number greater than 0 expected", 2)
+	end
+	local rows, cols = TLP2D.Shape.getPredefinedGridDimensions(predefGrid)
+	local cells = TLP2D.Shape.getPredefinedGridCells(predefGrid)
+	local gridData = physicsInternal.normalizeGridShapeData(width, height, rows, cols, cells, 3, "shapeData")
+	local colliderData, colliderCache, worldData = worldInternal.getColliderDataOrError(worldID, colliderID)
+	worldInternal.applyColliderShape(
+		worldData,
+		colliderID,
+		colliderData,
+		colliderCache,
+		TLP2D.Shape.Type.Grid,
+		gridData
+	)
+end
+
+--- Return a collider's grid payload or nil when the shape is not a grid.
+---@return number? width
+---@return number? height
+---@return integer? rows
+---@return integer? cols
+---@return boolean[]? cells
+function TLP2D.World.getColliderGrid(worldID, colliderID)
+	local colliderData = worldInternal.getColliderDataOrError(worldID, colliderID)
+	if colliderData[COLLIDER_DATA_SHAPE] ~= TLP2D.Shape.Type.Grid then
+		return nil
+	end
+	local data = colliderData[COLLIDER_DATA_SHAPE_DATA]
+	local cells = {}
+	for i = 1, #data.cells do
+		cells[i] = data.cells[i]
+	end
+	return data.width, data.height, data.rows, data.cols, cells
 end
 
 --- Get the radius of a circle collider, or 0 for any other shape.
@@ -10058,6 +11462,42 @@ function TLP2D.World.setTriggerShapeLine(worldID, triggerID, x1, y1, x2, y2)
 	worldInternal.applyTriggerShape(triggerCache, triggerData, TLP2D.Shape.Type.Line, { x1, y1, x2, y2 })
 end
 
+--- Replace a trigger's shape with a rectangular solid-cell grid.
+function TLP2D.World.setTriggerShapeGrid(worldID, triggerID, width, height, rows, cols, cells)
+	local gridData = physicsInternal.normalizeGridShapeData(width, height, rows, cols, cells, 3, "shapeData")
+	local triggerData, triggerCache = worldInternal.getTriggerDataOrError(worldID, triggerID)
+	worldInternal.applyTriggerShape(triggerCache, triggerData, TLP2D.Shape.Type.Grid, gridData)
+end
+
+--- Replace a trigger's shape with a grid copied from a predefined grid.
+function TLP2D.World.setTriggerShapePredefinedGrid(worldID, triggerID, width, height, predefGrid)
+	if not isNumber(width) or width <= 0 then
+		error("bad argument #3 'width': finite number greater than 0 expected", 2)
+	end
+	if not isNumber(height) or height <= 0 then
+		error("bad argument #4 'height': finite number greater than 0 expected", 2)
+	end
+	local rows, cols = TLP2D.Shape.getPredefinedGridDimensions(predefGrid)
+	local cells = TLP2D.Shape.getPredefinedGridCells(predefGrid)
+	local gridData = physicsInternal.normalizeGridShapeData(width, height, rows, cols, cells, 3, "shapeData")
+	local triggerData, triggerCache = worldInternal.getTriggerDataOrError(worldID, triggerID)
+	worldInternal.applyTriggerShape(triggerCache, triggerData, TLP2D.Shape.Type.Grid, gridData)
+end
+
+--- Return a trigger's grid payload or nil when the shape is not a grid.
+function TLP2D.World.getTriggerGrid(worldID, triggerID)
+	local triggerData = worldInternal.getTriggerDataOrError(worldID, triggerID)
+	if triggerData[TRIGGER_DATA_SHAPE] ~= TLP2D.Shape.Type.Grid then
+		return nil
+	end
+	local data = triggerData[TRIGGER_DATA_SHAPE_DATA]
+	local cells = {}
+	for i = 1, #data.cells do
+		cells[i] = data.cells[i]
+	end
+	return data.width, data.height, data.rows, data.cols, cells
+end
+
 --- Get the radius of a circle trigger, or 0 for any other shape.
 ---@param worldID TLP2D.WorldID World ID.
 ---@param triggerID TLP2D.TriggerID Trigger ID.
@@ -10412,7 +11852,7 @@ end
 function TLP2D.World.wakeBody(worldID, bodyID)
 	local bodyData, worldData = worldInternal.getBodyDataOrError(worldID, bodyID)
 	if bodyData[BODY_DATA_TYPE] == TLP2D_Body_Type_Dynamic then
-		worldInternal.wakeBodyCache(worldData.bodyCaches[bodyID])
+		worldInternal.wakeBodyByID(worldData, bodyID)
 	else
 		worldInternal.wakeAllDynamic(worldData)
 	end
@@ -10427,12 +11867,7 @@ function TLP2D.World.sleepBody(worldID, bodyID)
 	if bodyData[BODY_DATA_TYPE] ~= TLP2D_Body_Type_Dynamic then
 		return
 	end
-	local bodyCache = worldData.bodyCaches[bodyID]
-	bodyCache.awake = false
-	bodyCache.sleepTime = 0
-	bodyData[BODY_DATA_LINEAR_VELOCITY_X] = 0
-	bodyData[BODY_DATA_LINEAR_VELOCITY_Y] = 0
-	bodyData[BODY_DATA_ANGULAR_VELOCITY] = 0
+	worldInternal.sleepBodyByID(worldData, bodyID, true)
 end
 
 --- Enable or disable automatic sleep. Disabling wakes all dynamic bodies;
@@ -10464,6 +11899,26 @@ end
 ---@return boolean enabled True when sleeping is enabled.
 function TLP2D.World.getSleepingEnabled(worldID)
 	return worldInternal.getDataOrError(worldID).sleepingEnabled == true
+end
+
+--- When true, collider/trigger stay callbacks are emitted even for pairs where
+--- no dynamic body is awake (legacy behavior). Default false skips stay events
+--- for sleeping pairs while keeping begin/end events and pair state intact.
+---@param worldID TLP2D.WorldID World ID.
+---@param enabled boolean True to emit stay callbacks for sleeping pairs.
+function TLP2D.World.setSleepingStayEvents(worldID, enabled)
+	if type(enabled) ~= "boolean" then
+		error("bad argument #2 'enabled': boolean expected got " .. type(enabled), 2)
+	end
+	local worldData = worldInternal.getDataOrError(worldID)
+	worldData.sleepingStayEvents = enabled
+end
+
+--- Return whether stay callbacks for sleeping pairs are enabled.
+---@param worldID TLP2D.WorldID World ID.
+---@return boolean enabled True when sleeping-pair stay callbacks are emitted.
+function TLP2D.World.getSleepingStayEvents(worldID)
+	return worldInternal.getDataOrError(worldID).sleepingStayEvents == true
 end
 
 function worldInternal.assertNonNegative(value, argIndex, argName)
@@ -10904,6 +12359,31 @@ function worldInternal.buildManifold(contact, manifold, colliderData1, colliderC
 	local vertices2 = colliderCache2.transformedVertices
 	local shapeData1 = colliderData1[COLLIDER_DATA_SHAPE_DATA]
 	local shapeData2 = colliderData2[COLLIDER_DATA_SHAPE_DATA]
+	-- Grid shapes are unions of solid cells; they compose cell manifolds.
+	if shape1 == shapeType.Grid then
+		return physicsInternal.buildGridOtherManifold(
+			shapeData1,
+			colliderCache1,
+			shape2,
+			shapeData2,
+			colliderCache2,
+			manifold
+		)
+	elseif shape2 == shapeType.Grid then
+		local hit = physicsInternal.buildGridOtherManifold(
+			shapeData2,
+			colliderCache2,
+			shape1,
+			shapeData1,
+			colliderCache1,
+			manifold
+		)
+		if hit then
+			manifold.normalX = -manifold.normalX
+			manifold.normalY = -manifold.normalY
+		end
+		return hit
+	end
 	-- Point and Line shapes (zero-area).
 	if shape1 == shapeType.Point then
 		local px, py = colliderCache1.worldX, colliderCache1.worldY
@@ -10952,7 +12432,11 @@ function worldInternal.buildManifold(contact, manifold, colliderData1, colliderC
 				manifold
 			)
 		end
-		return physicsInternal.buildLinePolygonManifold(v1[1], v1[2], v2[1], v2[2], vertices2, manifold)
+		local prefX, prefY = 0, 0
+		if contact.active then
+			prefX, prefY = -contact.normalX, -contact.normalY
+		end
+		return physicsInternal.buildLinePolygonManifold(v1[1], v1[2], v2[1], v2[2], vertices2, manifold, prefX, prefY)
 	elseif shape2 == shapeType.Line then
 		local v1, v2 = vertices2[1], vertices2[2]
 		local hit
@@ -10968,7 +12452,12 @@ function worldInternal.buildManifold(contact, manifold, colliderData1, colliderC
 				manifold
 			)
 		else
-			hit = physicsInternal.buildLinePolygonManifold(v1[1], v1[2], v2[1], v2[2], vertices1, manifold)
+			local prefX, prefY = 0, 0
+			if contact.active then
+				prefX, prefY = contact.normalX, contact.normalY
+			end
+			hit =
+				physicsInternal.buildLinePolygonManifold(v1[1], v1[2], v2[1], v2[2], vertices1, manifold, prefX, prefY)
 		end
 		if hit then
 			manifold.normalX = -manifold.normalX
@@ -11448,8 +12937,7 @@ function worldInternal.updateIslandsAndWake(worldData)
 				or bodyData2[BODY_DATA_ANGULAR_VELOCITY] ~= 0
 			then
 				cache1.sleepBlocked = true
-				cache1.awake = true
-				cache1.sleepTime = 0
+				worldInternal.wakeBodyByID(worldData, contact.bodyID1)
 			end
 		elseif type2 == TLP2D_Body_Type_Dynamic and type1 == TLP2D_Body_Type_Kinematic then
 			if
@@ -11458,8 +12946,7 @@ function worldInternal.updateIslandsAndWake(worldData)
 				or bodyData1[BODY_DATA_ANGULAR_VELOCITY] ~= 0
 			then
 				cache2.sleepBlocked = true
-				cache2.awake = true
-				cache2.sleepTime = 0
+				worldInternal.wakeBodyByID(worldData, contact.bodyID2)
 			end
 		end
 	end
@@ -11481,8 +12968,8 @@ function worldInternal.updateIslandsAndWake(worldData)
 				worldInternal.unionIslands(worldData, bodyID1, bodyID2)
 				if joint.motorEnabled and jc1 and jc2 then
 					jc1.sleepBlocked, jc2.sleepBlocked = true, true
-					jc1.awake, jc2.awake = true, true
-					jc1.sleepTime, jc2.sleepTime = 0, 0
+					worldInternal.wakeBodyByID(worldData, bodyID1)
+					worldInternal.wakeBodyByID(worldData, bodyID2)
 				end
 			elseif dyn1 then
 				local movingKinematic = false
@@ -11493,8 +12980,7 @@ function worldInternal.updateIslandsAndWake(worldData)
 				end
 				if jc1 and (joint.motorEnabled or movingKinematic) then
 					jc1.sleepBlocked = true
-					jc1.awake = true
-					jc1.sleepTime = 0
+					worldInternal.wakeBodyByID(worldData, bodyID1)
 				end
 			elseif dyn2 then
 				local movingKinematic = false
@@ -11505,8 +12991,7 @@ function worldInternal.updateIslandsAndWake(worldData)
 				end
 				if jc2 and (joint.motorEnabled or movingKinematic) then
 					jc2.sleepBlocked = true
-					jc2.awake = true
-					jc2.sleepTime = 0
+					worldInternal.wakeBodyByID(worldData, bodyID2)
 				end
 			end
 		end
@@ -11525,8 +13010,7 @@ function worldInternal.updateIslandsAndWake(worldData)
 		if not cache.awake then
 			local root = worldInternal.findIslandRoot(worldData, bodyID)
 			if bodyCaches[root].islandAwake then
-				cache.awake = true
-				cache.sleepTime = 0
+				worldInternal.wakeBodyByID(worldData, bodyID)
 			end
 		end
 	end
@@ -11587,11 +13071,7 @@ function worldInternal.updateSleep(worldData, deltaTime)
 			local root = worldInternal.findIslandRoot(worldData, bodyID)
 			local rootCache = bodyCaches[root]
 			if rootCache.islandCanSleep and rootCache.islandMinSleep >= timeThreshold then
-				cache.awake = false
-				cache.sleepTime = 0
-				bodyData[BODY_DATA_LINEAR_VELOCITY_X] = 0
-				bodyData[BODY_DATA_LINEAR_VELOCITY_Y] = 0
-				bodyData[BODY_DATA_ANGULAR_VELOCITY] = 0
+				worldInternal.sleepBodyByID(worldData, bodyID, true)
 			end
 		end
 	end
@@ -11913,8 +13393,10 @@ do
 		if
 			shapeA == shapeType.Point
 			or shapeA == shapeType.Line
+			or shapeA == shapeType.Grid
 			or shapeB == shapeType.Point
 			or shapeB == shapeType.Line
+			or shapeB == shapeType.Grid
 		then
 			return nil
 		end
@@ -12509,7 +13991,7 @@ function worldInternal.restoreWorld(worldData, envelope, flags)
 	local hasFlag = physicsInternal.serializerHasFlag
 	local ws = envelope.world
 	local iterations, positionIterations, positionCorrection, penetrationSlop, restitutionThreshold
-	local subSteps, fixedStep, maxSubSteps, accumulator, gravityX, gravityY, sleepingEnabled
+	local subSteps, fixedStep, maxSubSteps, accumulator, gravityX, gravityY, sleepingEnabled, sleepingStayEvents
 	local sleepLinearThreshold, sleepAngularThreshold, sleepTimeThreshold, restoredBoundary, gridSize, maximumCells, broadphase
 	if hasFlag(flags, 1) then
 		iterations = worldInternal.restoreInteger(ws.velocityIterations, "world.velocityIterations", 1)
@@ -12544,6 +14026,11 @@ function worldInternal.restoreWorld(worldData, envelope, flags)
 		gravityX = worldInternal.restoreFinite(ws.gravityX, "world.gravityX")
 		gravityY = worldInternal.restoreFinite(ws.gravityY, "world.gravityY")
 		sleepingEnabled = worldInternal.restoreBoolean(ws.sleepingEnabled, "world.sleepingEnabled")
+		if ws.sleepingStayEvents == nil then
+			sleepingStayEvents = false
+		else
+			sleepingStayEvents = worldInternal.restoreBoolean(ws.sleepingStayEvents, "world.sleepingStayEvents")
+		end
 		sleepLinearThreshold = worldInternal.restoreFinite(ws.sleepLinearThreshold, "world.sleepLinearThreshold")
 		sleepAngularThreshold = worldInternal.restoreFinite(ws.sleepAngularThreshold, "world.sleepAngularThreshold")
 		sleepTimeThreshold = worldInternal.restoreFinite(ws.sleepTimeThreshold, "world.sleepTimeThreshold")
@@ -12596,6 +14083,7 @@ function worldInternal.restoreWorld(worldData, envelope, flags)
 		gravityX = worldData.gravityX
 		gravityY = worldData.gravityY
 		sleepingEnabled = worldData.sleepingEnabled
+		sleepingStayEvents = worldData.sleepingStayEvents == true
 		sleepLinearThreshold = worldData.sleepLinearThreshold
 		sleepAngularThreshold = worldData.sleepAngularThreshold
 		sleepTimeThreshold = worldData.sleepTimeThreshold
@@ -13149,6 +14637,7 @@ function worldInternal.restoreWorld(worldData, envelope, flags)
 	worldData.gravityX = gravityX
 	worldData.gravityY = gravityY
 	worldData.sleepingEnabled = sleepingEnabled
+	worldData.sleepingStayEvents = sleepingStayEvents == true
 	worldData.sleepLinearThreshold = sleepLinearThreshold
 	worldData.sleepAngularThreshold = sleepAngularThreshold
 	worldData.sleepTimeThreshold = sleepTimeThreshold
@@ -13263,7 +14752,7 @@ do
 	local JOINT_TYPE_PRISMATIC = TLP2D.Joint.Type.Prismatic
 
 	local function wakeWithForce(worldData, bodyID, bodyCache)
-		worldInternal.wakeBody(worldData, bodyID)
+		worldInternal.wakeForForce(worldData, bodyID)
 		bodyCache.sleepBlocked = true
 	end
 
@@ -13376,9 +14865,9 @@ do
 		end
 		local cache = worldData.bodyCaches[bodyID]
 		local invMass = prepareImpulseBody(bodyData, cache)
+		worldInternal.wakeForForce(worldData, bodyID)
 		bodyData[BODY_DATA_LINEAR_VELOCITY_X] = bodyData[BODY_DATA_LINEAR_VELOCITY_X] + impulseX * invMass
 		bodyData[BODY_DATA_LINEAR_VELOCITY_Y] = bodyData[BODY_DATA_LINEAR_VELOCITY_Y] + impulseY * invMass
-		worldInternal.wakeBody(worldData, bodyID)
 	end
 
 	function TLP2D.World.applyAngularImpulse(worldID, bodyID, impulse)
@@ -13392,8 +14881,8 @@ do
 		end
 		local cache = worldData.bodyCaches[bodyID]
 		local _, invAngular = prepareImpulseBody(bodyData, cache)
+		worldInternal.wakeForForce(worldData, bodyID)
 		bodyData[BODY_DATA_ANGULAR_VELOCITY] = bodyData[BODY_DATA_ANGULAR_VELOCITY] + impulse * invAngular
-		worldInternal.wakeBody(worldData, bodyID)
 	end
 
 	function TLP2D.World.applyImpulseAtPoint(worldID, bodyID, impulseX, impulseY, pointX, pointY)
@@ -13413,10 +14902,10 @@ do
 		end
 		local cache = worldData.bodyCaches[bodyID]
 		local invMass, invAngular = prepareImpulseBody(bodyData, cache)
+		worldInternal.wakeForForce(worldData, bodyID)
 		bodyData[BODY_DATA_LINEAR_VELOCITY_X] = bodyData[BODY_DATA_LINEAR_VELOCITY_X] + impulseX * invMass
 		bodyData[BODY_DATA_LINEAR_VELOCITY_Y] = bodyData[BODY_DATA_LINEAR_VELOCITY_Y] + impulseY * invMass
 		bodyData[BODY_DATA_ANGULAR_VELOCITY] = bodyData[BODY_DATA_ANGULAR_VELOCITY] + torque * invAngular
-		worldInternal.wakeBody(worldData, bodyID)
 	end
 
 	function TLP2D.World.clearBodyForces(worldID, bodyID)
@@ -14011,6 +15500,12 @@ if setObjectMetatable then
 	function TLP2D.WorldObject:getContacts()
 		return TLP2D.World.getContacts(self._worldID)
 	end
+	function TLP2D.WorldObject:getSleepingStayEvents()
+		return TLP2D.World.getSleepingStayEvents(self._worldID)
+	end
+	function TLP2D.WorldObject:setSleepingStayEvents(enabled)
+		return TLP2D.World.setSleepingStayEvents(self._worldID, enabled)
+	end
 	function TLP2D.WorldObject:serialize(flags)
 		return TLP2D.World.serialize(self._worldID, flags)
 	end
@@ -14419,6 +15914,24 @@ if setObjectMetatable then
 	function TLP2D.BodyObject:getAngularMass()
 		return TLP2D.World.getBodyAngularMass(self._world._worldID, self._bodyID)
 	end
+	function TLP2D.BodyObject:getSleepTime()
+		return TLP2D.World.getBodySleepTime(self._world._worldID, self._bodyID)
+	end
+	function TLP2D.BodyObject:getLinearDrag()
+		return TLP2D.World.getBodyLinearDrag(self._world._worldID, self._bodyID)
+	end
+	function TLP2D.BodyObject:getAngularDrag()
+		return TLP2D.World.getBodyAngularDrag(self._world._worldID, self._bodyID)
+	end
+	function TLP2D.BodyObject:getColliderIDs()
+		return TLP2D.World.getBodyColliderIDs(self._world._worldID, self._bodyID)
+	end
+	function TLP2D.BodyObject:getTriggerIDs()
+		return TLP2D.World.getBodyTriggerIDs(self._world._worldID, self._bodyID)
+	end
+	function TLP2D.BodyObject:getJointIDs()
+		return TLP2D.World.getBodyJointIDs(self._world._worldID, self._bodyID)
+	end
 	function TLP2D.BodyObject:isAwake()
 		return TLP2D.World.isBodyAwake(self._world._worldID, self._bodyID)
 	end
@@ -14527,6 +16040,29 @@ if setObjectMetatable then
 	end
 	function TLP2D.ColliderObject:getLineEndpoints()
 		return TLP2D.World.getColliderLineEndpoints(self._world._worldID, self._colliderID)
+	end
+	function TLP2D.ColliderObject:setShapeGrid(width, height, rows, cols, cells)
+		return TLP2D.World.setColliderShapeGrid(
+			self._world._worldID,
+			self._colliderID,
+			width,
+			height,
+			rows,
+			cols,
+			cells
+		)
+	end
+	function TLP2D.ColliderObject:setShapePredefinedGrid(width, height, predefGrid)
+		return TLP2D.World.setColliderShapePredefinedGrid(
+			self._world._worldID,
+			self._colliderID,
+			width,
+			height,
+			predefGrid
+		)
+	end
+	function TLP2D.ColliderObject:getGrid()
+		return TLP2D.World.getColliderGrid(self._world._worldID, self._colliderID)
 	end
 	function TLP2D.ColliderObject:getAABB()
 		return TLP2D.World.getColliderAABB(self._world._worldID, self._colliderID)
@@ -14673,6 +16209,21 @@ if setObjectMetatable then
 	end
 	function TLP2D.TriggerObject:getLineEndpoints()
 		return TLP2D.World.getTriggerLineEndpoints(self._world._worldID, self._triggerID)
+	end
+	function TLP2D.TriggerObject:setShapeGrid(width, height, rows, cols, cells)
+		return TLP2D.World.setTriggerShapeGrid(self._world._worldID, self._triggerID, width, height, rows, cols, cells)
+	end
+	function TLP2D.TriggerObject:setShapePredefinedGrid(width, height, predefGrid)
+		return TLP2D.World.setTriggerShapePredefinedGrid(
+			self._world._worldID,
+			self._triggerID,
+			width,
+			height,
+			predefGrid
+		)
+	end
+	function TLP2D.TriggerObject:getGrid()
+		return TLP2D.World.getTriggerGrid(self._world._worldID, self._triggerID)
 	end
 	function TLP2D.TriggerObject:getAABB()
 		return TLP2D.World.getTriggerAABB(self._world._worldID, self._triggerID)

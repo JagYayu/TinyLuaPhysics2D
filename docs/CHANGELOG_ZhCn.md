@@ -6,6 +6,34 @@ TinyLuaPhysics2D 的重要版本记录。本库是单个纯 Lua 文件，无外�
 
 维护说明：TinyLuaPhysics 最初由 JagYayu 创建并维护（v0.3）。自 v0.4.0 起，TinyLuaPhysics2D 由 JagYayu 主导并维护，AI 协助完成实现、测试、文档与基准测试工作。
 
+## 0.12.0
+
+### 新增
+
+- **Grid 形状。** `Shape.Type.Grid = 6` 新增以宽×高为中心、划分为等大行×列单元格的网格形状，每格为实心/空心布尔标志（行优先，首行为顶部）。可用 `Shape.predefineGrid(name, rows, cols, cells)` 预定义可复用网格，并用 `getPredefinedGridDimensions` / `getPredefinedGridCells` 查询；通过 `World.setColliderShapeGrid` / `setColliderShapePredefinedGrid`（以及触发器对应接口）使用，用 `getColliderGrid` / `getTriggerGrid` 读取。质量与转动惯量按实心单元面积绕碰撞体原点累加；实心单元可与其他任意形状碰撞/触发；零面积形状对仍永不碰撞。Shape 序列化包含 `grids`，Grid 支持 OO 包装、脚本门面与快照 v3。Grid 跳过 CCD 扫掠。
+- **休眠事件与静默 stay。** `Event.bodyAwake(worldID, bodyID)` 与 `Event.bodySleep(worldID, bodyID)` 在 Dynamic 状态转换时触发（入队并在子步末分发，先于碰撞体/触发器事件）。默认一对对象中没有任何清醒 Dynamic 刚体时跳过 `collider` / `trigger` 的 stay 回调；begin/end 与配对跟踪不变。`World.get/setSleepingStayEvents` 可按世界恢复旧的始终发送 stay 行为。
+- **只读刚体查询 API。** `getBodySleepTime`、`getBodyLinearDrag`、`getBodyAngularDrag`、`getBodyColliderIDs`、`getBodyTriggerIDs`、`getBodyJointIDs`，以及 OO 与脚本门面对应接口。
+- **受限岛屿唤醒传播。** 移动/旋转/缩放休眠 Dynamic 刚体、对其施力或冲量、移动 Static/Kinematic 刚体或编辑几何时，只唤醒受影响的接触/关节连通岛屿（包括旧/新 AABB 重叠）；远处休眠体保持休眠。已清醒 Dynamic 刚体的编辑无需完整岛屿扫描。
+
+### 修复
+
+- **Line 与多边形角点抖动。** `collisionLineWithPolygon` 现在执行严格支撑线分离判定、相对于所选多边形面计算每个接触点的深度、过滤仅位于边界上的点，并在深度并列时优先沿用上一法线（滞后）。45° 线段撞击方块角点时不再横向弹飞或抖动。
+- Playground 默认不再为休眠对扫描 stay 事件；sleep_watch 示例脚本演示如何手动管理休眠/唤醒回调。
+
+### 游乐场
+
+- HUD：移除冗余的速度倍率，Awake 只统计 Dynamic 刚体，并显示鼠标世界坐标（视口外显示 `Mouse --`）。
+- 新增 **Performance Monitor** 性能监测浮层（顶栏/左侧 Monitor 按钮）：四条折线图及当前/平均/最大值，分别显示脚本回调、引擎物理、帧总耗时与 Lua 内存 KB（`collectgarbage("count")`，不强制 GC），支持暂停与清空。
+- 检查器：新增可编辑的 Tool Strength 字段（Push X/Y、Torque、拖动/旋转弹簧与阻尼），供按住施力与 Push/Torque 拖动共同使用；碰撞体、触发器与关节检查器下方新增只读 BODY INFO 摘要（所属刚体、类型、组合材质摘要、质量、角质量、线性/角阻力、碰撞体/触发器/关节 ID、力、力矩、休眠时长、清醒状态）。
+- Kinematic 的 Move/Rotate 拖动改为写入速度/角速度（松开时清零），因此 Kinematic 刚体能推动 Dynamic 刚体；Static 仍为瞬移，并在检查器中给出说明。
+- Grid 形状的渲染/编辑/拾取/缩放、带实心/空心单元的 **Grid** 预设以及检查器中的 Grid 字段。
+- Debug 标签页：新增休眠时仍发送 stay 事件的开关与说明，以及 Monitor 快捷按钮；左侧面板提供 Script editor 与 Monitor 按钮。
+
+### 测试
+
+- 新增 `test_v120.lua`（8 项测试）覆盖 Grid 校验/预定义/变换/质量、实心/空心/凹形行为、触发事件、序列化、OO 包装以及 45° 线段角点修复；新增 `test_sleep_v120.lua`（7 项测试）覆盖 bodyAwake/bodySleep、stay 跳过/选择恢复、新 getter 与受限唤醒传播（位姿/速度/力/关节/Static/Kinematic）。更新线段裁剪与唤醒相关断言。
+- 引擎套件：**5400 项测试**，覆盖 18 种运行时/构建配置与 32 个测试文件。LOVE smoke 45 项与 selftest **2195** 项在 standard、minified 与打包构建上通过。
+
 ## 0.11.4
 
 ### 变更

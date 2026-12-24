@@ -2,7 +2,7 @@
 
 [English](API.md) | **简体中文** · [README](../README_ZhCn.md) · [基准测试](BENCHMARKS_ZhCn.md) · [更新日志](CHANGELOG_ZhCn.md)
 
-本参考对应 TinyLuaPhysics2D **0.11.4**。本库是单文件纯 Lua 实现，无外部依赖。所有公开模块都挂在 `require` 返回的表上（直接加载文件时即全局 `TLP2D`）。
+本参考对应 TinyLuaPhysics2D **0.12.0**。本库是单文件纯 Lua 实现，无外部依赖。所有公开模块都挂在 `require` 返回的表上（直接加载文件时即全局 `TLP2D`）。
 
 ## 1. 约定与类型
 
@@ -31,7 +31,7 @@
 | `TLP2D.MaterialData` | `id, name, density, restitution, staticFriction, dynamicFriction, frictionCombine, linearDrag, angularDrag` |
 | `TLP2D.MaterialRef` | 材质函数接受的 `MaterialID | MaterialName | MaterialData` |
 | `TLP2D.Vertex` | 点/顶点数组 `{x, y}` |
-| `TLP2D.ShapeType` | `TLP2D.Shape.Type`：`None = 0`、`Circle = 1`、`Rectangle = 2`、`Polygon = 3`、`Point = 4`、`Line = 5` |
+| `TLP2D.ShapeType` | `TLP2D.Shape.Type`：`None = 0`、`Circle = 1`、`Rectangle = 2`、`Polygon = 3`、`Point = 4`、`Line = 5`、`Grid = 6` |
 | `TLP2D.ShapeData` | 圆半径（number）、矩形 `{width, height}`、多边形 `Vertex[]`，或表示无形状的 `0` |
 | `TLP2D.BodyType` | `TLP2D.Body.Type`：`Static = 1`、`Kinematic = 2`、`Dynamic = 3` |
 | `TLP2D.FrictionCombineMode` | `TLP2D.Material.FrictionCombine`：`Average = 1`、`Minimum = 2`、`Maximum = 3`、`Multiply = 4` |
@@ -67,7 +67,7 @@
 | `TLP2D.Joint` | table | `Joint.Type` 枚举（Distance/Revolute/Weld/Prismatic；第 14 节） |
 | `TLP2D.Collider` | table | `Collider.DefaultMaterial`（第 11 节） |
 | `TLP2D.Trigger` | table | 触发器类型标记表（第 11 节） |
-| `TLP2D.Event` | table | 六个全局碰撞/触发回调（第 12 节） |
+| `TLP2D.Event` | table | 八个全局碰撞/触发/休眠回调（第 12 节） |
 | `TLP2D.Serializer` | table | `Serializer.type` 与 `Serializer.WorldFlags`（第 13 节） |
 | `TLP2D.World` | table | 世界、实体、求解器设置、步进与序列化（第 14 节） |
 | `TLP2D.WorldObject`, `BodyObject`, `ColliderObject`, `TriggerObject`, `JointObject` | tables | OO 包装（第 15 节） |
@@ -224,14 +224,19 @@ TLP2D.Material.getDefaultMaterial()
 
 | 字段 / 函数 | 返回 | 说明 |
 |---|---|---|
-| `Shape.Type` | `ShapeType` 枚举 | `None = 0`、`Circle = 1`、`Rectangle = 2`、`Polygon = 3`、`Point = 4`、`Line = 5` |
+| `Shape.Type` | `ShapeType` 枚举 | `None = 0`、`Circle = 1`、`Rectangle = 2`、`Polygon = 3`、`Point = 4`、`Line = 5`、`Grid = 6` |
 | `Shape.predefinePolygon(name, vertices)` | `integer` | 注册命名可复用凸多边形。`name` 为唯一非空字符串；顶点校验（至少 3 个不同点、有限、非零面积、凸、允许共线），克隆并规范化为逆时针。返回单调预定义多边形 ID |
 | `Shape.getPredefinedPolygonVertices(predefPolygon)` | `Vertex[]` | 返回预定义 ID 或名称对应的顶点副本 |
-| `Shape.reset()` | — | 清除全部预定义多边形并重置 ID 计数器 |
-| `Shape.serialize()` | string | 版本化字面量 `{version = 1, polygons = {{id, name, vertices}, ...}}`，按 ID 排序 |
+| `Shape.predefineGrid(name, rows, cols, cells)` | `integer` | 注册命名可复用的实心/空心网格。`name` 为唯一非空字符串；`rows`/`cols` 为正整数且 `rows * cols <= 65536`；`cells` 是按行优先（首行为顶部）排列的 `rows * cols` 个布尔值数组。返回单调预定义网格 ID |
+| `Shape.getPredefinedGridDimensions(predefGrid)` | `rows, cols` | 按预定义网格 ID 或名称获取行列数 |
+| `Shape.getPredefinedGridCells(predefGrid)` | `boolean[]` | 返回行优先实心标志的副本 |
+| `Shape.reset()` | — | 清除全部预定义多边形与网格并重置两个 ID 计数器 |
+| `Shape.serialize()` | string | 版本化字面量 `{version = 1, polygons = {{id, name, vertices}, ...}, grids = {{id, name, rows, cols, cells}, ...}}`，按 ID 排序；旧快照中的 `grids` 可省略 |
 | `Shape.deserialize(buffer)` | — | 解析并**合并**预定义多边形；已有 ID/名称必须一致且规范化顶点完全相同，否则原子抛错（`cannot deserialize shapes: ...`）；新多边形按快照 ID 追加 |
 
 预定义多边形可直接以名称或 ID 作为多边形参数传给 `setColliderShapePolygon` / `setTriggerShapePolygon`，也可传给 `Shape.getPredefinedPolygonVertices`。
+
+预定义网格可按名称或 ID 传给 `setColliderShapePredefinedGrid` / `setTriggerShapePredefinedGrid`。内联网格数据为 `{width, height, rows, cols, cells}`；每个单元格尺寸为 `width / cols` × `height / rows`。`true` 单元格参与碰撞/触发，`false` 单元格为空。质量 = 材质密度 × 实心单元面积；转动惯量按各实心单元绕碰撞体原点的面积矩求和。每个实心单元作为独立凸块处理；Grid 在碰撞体局部空间中轴对齐。
 
 ## 10. TLP2D.Layer
 
@@ -272,7 +277,7 @@ TLP2D.World.setColliderLayer(worldID, playerCollider, player)
 
 ## 12. TLP2D.Event
 
-六个全局回调（所有世界共享），默认空操作。赋值为函数启用；赋值为 nil、非函数或原始空操作可禁用。回调在每个物理子步结束后（休眠更新后）调用一次，由 `World.step`/`World.tick` 触发。
+八个全局回调（所有世界共享），默认空操作。赋值为函数启用；赋值为 nil、非函数或原始空操作可禁用。回调在每个物理子步结束后（休眠更新后）调用一次，由 `World.step`/`World.tick` 触发。
 
 | 字段 | 签名 | 触发时机 |
 |---|---|---|
@@ -282,10 +287,13 @@ TLP2D.World.setColliderLayer(worldID, playerCollider, player)
 | `Event.triggerBegin` | `(worldID, triggerBodyID, triggerID, otherBodyID, colliderID)` | 碰撞体开始与触发器重叠 |
 | `Event.trigger` | 同上 | 重叠保持（stay），每子步一次 |
 | `Event.triggerEnd` | 同上 | 重叠结束 |
+| `Event.bodyAwake` | `(worldID, bodyID)` | Dynamic 刚体由休眠转为清醒 |
+| `Event.bodySleep` | `(worldID, bodyID)` | Dynamic 刚体由清醒转为休眠 |
 
 - 碰撞体事件对采用规范顺序 `colliderID1 < colliderID2`；参数给出各碰撞体所属刚体（`bodyID1, colliderID1, bodyID2, colliderID2`）。
 - 触发器事件先给触发器所属刚体（`triggerBodyID, triggerID`），再给另一刚体/碰撞体。只有触发器-碰撞体对产生触发事件：触发器-触发器和同刚体对忽略。
 - 重叠是持久的：开始时触发一次 begin，持续每子步 stay，结束时触发一次 end。检测使用碰撞体/触发器层掩码与严格形状重叠；休眠刚体也会被检测。
+- 默认当一对对象中没有任何清醒的 Dynamic 刚体时，跳过 `collider`/`trigger` 的 stay 回调（begin/end 与配对跟踪不变）；刚体唤醒后 stay 恢复且不会重复 begin。调用 `World.setSleepingStayEvents(worldID, true)` 可让休眠对也接收 stay 事件（0.12 之前的行为）。`bodyAwake`/`bodySleep` 在状态转换时入队，并在与碰撞事件相同的子步末分发（下一次 `step`/`tick` 可见），先于碰撞体/触发器事件；回调内再次入队的转换会在同一子步继续分发。只有 Dynamic 刚体会触发这两个事件。
 - 回调队列是当前子步的快照。回调可以安全修改世界（销毁实体、清空、重置事件状态、反序列化）；已不存在或绑定不再匹配的排队条目会跳过，重置世界事件状态会停止该步剩余分发。回调抛出的错误会传播到 `step`/`tick` 调用方。
 - `World.clearBodies` 与 `World.deserialize` 静默重置世界的配对状态（不发 end 事件）；之后重新形成的活跃对会再次触发 `begin`。
 - 触发器检测针对已绑定、有形状的触发器与已绑定、有形状的碰撞体；未绑定/无形状或同刚体实体不触发。
@@ -467,6 +475,9 @@ end
 | `World.setColliderShapeCircle(worldID, colliderID, radius)` | — | 圆，半径 > 0 |
 | `World.setColliderShapeRectangle(worldID, colliderID, width, height)` | — | 居中矩形，完整宽高 > 0 |
 | `World.setColliderShapePolygon(worldID, colliderID, vertices)` | — | 碰撞体局部顶点或预定义多边形名称/ID 的凸多边形 |
+| `World.setColliderShapeGrid(worldID, colliderID, width, height, rows, cols, cells)` | — | 以宽×高为中心的网格，划分为等大的 rows×cols 单元（正数/正整数，`rows * cols <= 65536`，连续布尔数组）；`cells` 会被复制 |
+| `World.setColliderShapePredefinedGrid(worldID, colliderID, width, height, predefGrid)` | — | 使用按名称/ID 指定的预定义网格及给定尺寸 |
+| `World.getColliderGrid(worldID, colliderID)` | `width, height, rows, cols, cells` 或 nil | 形状为 Grid 时返回网格数据副本 |
 | `World.getColliderRadius(worldID, colliderID)` | number | 圆半径，否则 0 |
 | `World.getColliderVertices(worldID, colliderID)` | `Vertex[]` | 世界空间顶点副本（矩形 4、多边形 N、线段 2 个端点，圆/点/无形状/未绑定为空） |
 | `World.setColliderShapePoint(worldID, colliderID)` | — | 点质量形状（载荷为 `0`） |
@@ -483,7 +494,7 @@ end
 | `World.setColliderLayerMask(worldID, colliderID, layerMask)` | — | 校验并克隆整数或混合掩码；清除该碰撞体接触 |
 | `World.getColliderSerializable` / `setColliderSerializable` | boolean / — | 是否纳入快照 |
 
-`World.setColliderShape` 接收形状枚举与载荷（圆半径、`{width, height}`、顶点、Point 的 `0`、或 Line 的 `{x1, y1, x2, y2}`）；类型/载荷无效时抛错并保留原形状。形状、局部位置/旋转以及重新绑定刚体时会清除该碰撞体接触，并唤醒受影响的相邻休眠 Dynamic 刚体（旧/新 AABB 重叠与接触/关节岛屿），避免几何修改后上层堆叠物体仍悬空休眠。Point 与 Line 是可运动形状：Point 质量 = 密度（转动惯量 = 质量 × 偏移²），Line 质量 = 密度 × 长度（转动惯量含 L²/12 与中心偏移²）。Point–Point、Point–Line、Line–Line 永不碰撞或触发。Point/Line 碰撞体跳过 CCD 扫掠（常规窄相仍生效）。触发器对应提供 `setTriggerShapePoint`、`setTriggerShapeLine`、`getTriggerPoint`、`getTriggerLineEndpoints`；触发器形状使用同样的严格重叠规则。
+`World.setColliderShape` 接收形状枚举与载荷（圆半径、`{width, height}`、顶点、Point 的 `0`、Line 的 `{x1, y1, x2, y2}`、或 Grid 的 `{width, height, rows, cols, cells}`）；类型/载荷无效时抛错并保留原形状。形状、局部位置/旋转以及重新绑定刚体时会清除该碰撞体接触，并唤醒受影响的相邻休眠 Dynamic 刚体（旧/新 AABB 重叠与接触/关节岛屿），避免几何修改后上层堆叠物体仍悬空休眠。Point 与 Line 是可运动形状：Point 质量 = 密度（转动惯量 = 质量 × 偏移²），Line 质量 = 密度 × 长度（转动惯量含 L²/12 与中心偏移²）。Point–Point、Point–Line、Line–Line 永不碰撞或触发。Line-多边形接触使用严格支撑线分离判定、相对于所选多边形面的逐接触点深度与沿用上一法线的滞后机制，避免角点误判与抖动。Point/Line/Grid 碰撞体跳过 CCD 扫掠（常规窄相仍生效）。触发器对应提供 `setTriggerShapePoint`、`setTriggerShapeLine`、`getTriggerPoint`、`getTriggerLineEndpoints`、`setTriggerShapeGrid`、`setTriggerShapePredefinedGrid`、`getTriggerGrid`；触发器形状使用同样的严格重叠规则。
 
 ### 触发器
 
@@ -516,6 +527,12 @@ Static 与 Kinematic 永远报告唤醒。通过活跃 Dynamic–Dynamic 接触�
 | `World.sleepBody(worldID, bodyID)` | — | 立即令 Dynamic 刚体休眠并清零速度；对 Static/Kinematic 无效果 |
 | `World.setSleepingEnabled` / `getSleepingEnabled` | — / boolean | 自动休眠开关；禁用会唤醒全部 Dynamic 刚体 |
 | `World.setSleepSettings` / `getSleepSettings` | — / 三个数值 | 非负有限阈值（线速度、角速度、秒）；设置时唤醒全部 Dynamic 刚体 |
+| `World.getSleepingStayEvents` / `setSleepingStayEvents` | boolean / — | 按世界选择休眠对是否仍发送 stay 事件（默认 false = 无清醒 Dynamic 成员时跳过） |
+| `World.getBodySleepTime(worldID, bodyID)` | number | 刚体低于运动阈值已持续的秒数（唤醒后立即为 0） |
+| `World.getBodyLinearDrag` / `getBodyAngularDrag` | number / number | 当前碰撞体/材质下面积加权的有效阻力 |
+| `World.getBodyColliderIDs` / `getBodyTriggerIDs` / `getBodyJointIDs` | `ID[]` | 已绑定碰撞体、触发器与关节 ID 列表的副本 |
+
+移动、旋转、缩放、给休眠 Dynamic 施力/冲量、移动 Static/Kinematic 刚体或编辑碰撞体几何时，只唤醒受影响的接触/关节连通休眠岛屿（包括旧/新 AABB 重叠）；无关的休眠体保持休眠。已清醒 Dynamic 刚体的位姿/速度/力编辑无需全岛扫描；Static/Kinematic 的编辑总是唤醒接触或关节相连的休眠体。快照会保存 `sleepingStayEvents` 世界标志。
 
 ### 边界、宽相与空间哈希
 
@@ -610,19 +627,19 @@ world:delete()
 
 ### WorldObject 公共方法
 
-显式转发到函数式 API（隐式 `self` 后传相同参数）：`tick`、`step`、`getID`、`exists`、`delete`、`clearBodies`、`getVelocityIterations`、`setVelocityIterations`、`getSubSteps`、`setSubSteps`、`getPositionIterations`、`setPositionIterations`、`getPositionCorrection`、`setPositionCorrection`、`getPenetrationSlop`、`setPenetrationSlop`、`getRestitutionThreshold`、`setRestitutionThreshold`、`setFixedStep`、`getFixedStep`、`getGravity`、`setGravity`、`getSleepingEnabled`、`setSleepingEnabled`、`getSleepSettings`、`setSleepSettings`、`getBoundary`、`setBoundary`、`getGridSize`、`setGridSize`、`getSpatialHashMapMaximumCells`、`setSpatialHashMapMaximumCells`、`getBroadphase`、`setBroadphase`、`getContactCount`、`getContacts`、`serialize`、`deserialize`、`getBodyCount`、`iterateBodies`、`getColliderCount`、`iterateColliders`、`getTriggerCount`、`iterateTriggers`、`newStaticBody`、`newKinematicBody`、`newDynamicBody`、`newCollider`、`newTrigger`、`createJoint`、`hasJoint`、`getJointCount`、`iterateJoints`、`clearForces`。
+显式转发到函数式 API（隐式 `self` 后传相同参数）：`tick`、`step`、`getID`、`exists`、`delete`、`clearBodies`、`getVelocityIterations`、`setVelocityIterations`、`getSubSteps`、`setSubSteps`、`getPositionIterations`、`setPositionIterations`、`getPositionCorrection`、`setPositionCorrection`、`getPenetrationSlop`、`setPenetrationSlop`、`getRestitutionThreshold`、`setRestitutionThreshold`、`setFixedStep`、`getFixedStep`、`getGravity`、`setGravity`、`getSleepingEnabled`、`setSleepingEnabled`、`getSleepSettings`、`setSleepSettings`、`getBoundary`、`setBoundary`、`getGridSize`、`setGridSize`、`getSpatialHashMapMaximumCells`、`setSpatialHashMapMaximumCells`、`getBroadphase`、`setBroadphase`、`getContactCount`、`getContacts`、`serialize`、`deserialize`、`getBodyCount`、`iterateBodies`、`getColliderCount`、`iterateColliders`、`getTriggerCount`、`iterateTriggers`、`newStaticBody`、`newKinematicBody`、`newDynamicBody`、`newCollider`、`newTrigger`、`createJoint`、`hasJoint`、`getJointCount`、`iterateJoints`、`clearForces`、`getSleepingStayEvents`、`setSleepingStayEvents`。
 
 ### BodyObject 方法
 
-`getID`、`getWorld`、`exists`、`delete`、`getType`、`getPosition`、`setPosition`、`changePosition`、`getVelocity`、`setVelocity`、`changeVelocity`、`getRotation`、`setRotation`、`changeRotation`、`getAngularVelocity`、`setAngularVelocity`、`changeAngularVelocity`、`applyForce`、`applyTorque`、`applyForceAtPoint`、`applyImpulse`、`applyAngularImpulse`、`applyImpulseAtPoint`、`clearForces`、`getForce`、`getTorque`、`getAABB`、`getMass`、`getAngularMass`、`isAwake`、`wake`、`sleep`、`getCCD`、`setCCD`、`isSerializable`、`setSerializable`、`createCollider`、`createTrigger`。
+`getID`、`getWorld`、`exists`、`delete`、`getType`、`getPosition`、`setPosition`、`changePosition`、`getVelocity`、`setVelocity`、`changeVelocity`、`getRotation`、`setRotation`、`changeRotation`、`getAngularVelocity`、`setAngularVelocity`、`changeAngularVelocity`、`applyForce`、`applyTorque`、`applyForceAtPoint`、`applyImpulse`、`applyAngularImpulse`、`applyImpulseAtPoint`、`clearForces`、`getForce`、`getTorque`、`getAABB`、`getMass`、`getAngularMass`、`isAwake`、`wake`、`sleep`、`getSleepTime`、`getLinearDrag`、`getAngularDrag`、`getColliderIDs`、`getTriggerIDs`、`getJointIDs`、`getCCD`、`setCCD`、`isSerializable`、`setSerializable`、`createCollider`、`createTrigger`。
 
 `getWorld()` 返回所属 `WorldObject`；`createCollider`/`createTrigger` 返回已绑定到该刚体的碰撞体/触发器包装。
 
 ### ColliderObject 与 TriggerObject 方法
 
-ColliderObject：`getID`、`getWorld`、`exists`、`delete`、`getBody`、`setBody(bodyObject?, localX?, localY?, localRotation?)`、`getLocalPosition`、`setLocalPosition`、`getLocalRotation`、`setLocalRotation`、`getShape`、`setShape`、`getShapeData`、`setShapeCircle`、`setShapeRectangle`、`setShapePolygon`、`getRadius`、`getVertices`、`getRadiusOrVertices`、`getAABB`、`getMaterial`、`setMaterial`、`getLayer`、`setLayer`、`getLayerMask`、`setLayerMask`、`isSerializable`、`setSerializable`。
+ColliderObject：`getID`、`getWorld`、`exists`、`delete`、`getBody`、`setBody(bodyObject?, localX?, localY?, localRotation?)`、`getLocalPosition`、`setLocalPosition`、`getLocalRotation`、`setLocalRotation`、`getShape`、`setShape`、`getShapeData`、`setShapeCircle`、`setShapeRectangle`、`setShapePolygon`、`setShapePoint`、`setShapeLine`、`setShapeGrid`、`setShapePredefinedGrid`、`getPoint`、`getLineEndpoints`、`getGrid`、`getRadius`、`getVertices`、`getRadiusOrVertices`、`getAABB`、`getMaterial`、`setMaterial`、`getLayer`、`setLayer`、`getLayerMask`、`setLayerMask`、`isSerializable`、`setSerializable`。
 
-TriggerObject：除材质方法外与 ColliderObject 相同：`getID`、`getWorld`、`exists`、`delete`、`getBody`、`setBody`、`getLocalPosition`、`setLocalPosition`、`getLocalRotation`、`setLocalRotation`、`getShape`、`setShape`、`getShapeData`、`setShapeCircle`、`setShapeRectangle`、`setShapePolygon`、`getRadius`、`getVertices`、`getRadiusOrVertices`、`getAABB`、`getLayer`、`setLayer`、`getLayerMask`、`setLayerMask`、`isSerializable`、`setSerializable`。
+TriggerObject：除材质方法外与 ColliderObject 相同：`getID`、`getWorld`、`exists`、`delete`、`getBody`、`setBody`、`getLocalPosition`、`setLocalPosition`、`getLocalRotation`、`setLocalRotation`、`getShape`、`setShape`、`getShapeData`、`setShapeCircle`、`setShapeRectangle`、`setShapePolygon`、`setShapePoint`、`setShapeLine`、`setShapeGrid`、`setShapePredefinedGrid`、`getPoint`、`getLineEndpoints`、`getGrid`、`getRadius`、`getVertices`、`getRadiusOrVertices`、`getAABB`、`getLayer`、`setLayer`、`getLayerMask`、`setLayerMask`、`isSerializable`、`setSerializable`。
 
 ### JointObject 方法
 
@@ -658,15 +675,15 @@ TriggerObject：除材质方法外与 ColliderObject 相同：`getID`、`getWorl
 
 ### 已知限制
 
-- 仅二维；仅凸多边形（不做凹多边形分解）；碰撞体/触发器形状为圆、矩形与凸多边形。
+- 仅二维；仅凸多边形（不做凹多边形分解）；碰撞体/触发器形状为圆、矩形、凸多边形、Point、Line 与 Grid。Grid 在碰撞体局部空间中轴对齐且最多 65536 个单元格；每个实心单元作为独立凸块处理，实心单元的质量/惯量与接触均精确。
 - 关节为刚性约束（Distance/Revolute/Weld/Prismatic），不是可断裂关节或软体弹簧；不支持齿轮/齿条/滑轮关节；除触发器外无传感器（触发器只产生事件，不产生力）；无逐碰撞体休眠/CCD 覆盖；世界边界无摩擦。
 - 关节选项是创建时的世界空间锚点；之后移动刚体位置/旋转会按预期移动相连锚点（用关节访问器查询当前世界锚点）。关节马达与限制使用带暖启动的顺序冲量，并参与岛屿休眠。
-- 事件为全局六个回调（不是逐世界/逐对订阅）；触发重叠使用严格形状检测和碰撞体/触发器层掩码，触发器之间不触发。
+- 事件为全局八个回调（不是逐世界/逐对订阅）；触发重叠使用严格形状检测和碰撞体/触发器层掩码，触发器之间不触发。除非世界通过 `setSleepingStayEvents(true)` 选择接收，休眠对的 stay 事件会被跳过。
 - 两个刚体之间除非至少一方启用 CCD，否则不做连续碰撞检测；CCD 扫掠依据上次积分得到的刚体运动，每个子步在首次撞击处停止。
 - 世界快照按名称保存材质，不内嵌材质/形状/层注册表；恢复前需确保这些注册表已有引用项。
 - `Serializer.Default` 仅支持有限数、布尔、字符串与表；任意 userdata/函数不能序列化。
 
-## 17. 迁移说明（0.6.x → 0.11.4）
+## 17. 迁移说明（0.6.x → 0.12.0）
 
 - 刚体不再携带形状或材质。创建碰撞体（`World.createCollider(worldID)`），设置形状/材质/层，再用 `World.setColliderBody(worldID, colliderID, bodyID, ...)` 绑定。刚体工厂只接收 `worldID` 并在 `(0, 0)` 创建；用 `setBodyPosition`/`setBodyRotation` 设置位姿。旧 `setBodyShape*`、`getBodyShape*`、`setBodyMaterial`、`getBodyMaterial`、`getBodyData`、`getBodyRadius`、`getBodyVertices`、`getBodyShapeRadiusOrVertices` 已移除。
 - `TLP2D.Body.DefaultMaterial` → `TLP2D.Collider.DefaultMaterial`。`Material.reset(true)` 移除内置材质并令默认材质为 nil（推进有形状 Dynamic 碰撞体前需先创建/注册材质）。
@@ -684,6 +701,8 @@ TriggerObject：除材质方法外与 ColliderObject 相同：`getID`、`getWorl
 - 0.11.1 的引擎 API 与 0.11.0 保持一致，本版本主要更新 Physics Playground（SemiBold 默认字体、预设重力 −9.81、Move/Rotate/Push/Torque/Scale 工具、按住持续施力、碰撞体/触发器列表筛选、自定义层与碰撞矩阵编辑、沙盒脚本与编辑器、修复嵌套存档目录创建、在 `dist/` 中提供 Windows 独立发布包）。
 - 0.10.4 将两个材质接触时的恢复系数改为取**较大值**（此前取较小值），因此 Bouncy（0.95）撞到 Stone（0.1）无论顺序如何都会明显反弹。Physics Playground 增大默认字号，新增主题字体/字号/界面缩放与独立全局界面缩放、从 `fonts/` 发现字体、可配置存档目录和槽位/全部删除，并修复 Bounce 预设。详见 [CHANGELOG_ZhCn.md](CHANGELOG_ZhCn.md)。
 - 0.10.3 修复了仅注册整数层时使用混合表掩码的崩溃：引擎层掩码快速路径遇到表掩码会自动回退到混合处理；Physics Playground 新增主题、本地化、图标、多世界会话、对象命名/搜索和调试材质标签，引擎 API 未变。详见 [CHANGELOG_ZhCn.md](CHANGELOG_ZhCn.md)。
+
+- 0.12.0 引擎新增 **Grid** 形状（`Shape.Type.Grid = 6`），支持预定义/内联实心单元网格、碰撞体/触发器 setter 与 getter、OO/脚本门面与序列化（快照仍为 v3）；新增休眠事件 `Event.bodyAwake`/`Event.bodySleep`、按世界的 `get/setSleepingStayEvents`、只读刚体 getter（`getBodySleepTime`、`getBodyLinearDrag`、`getBodyAngularDrag`、`getBodyColliderIDs`、`getBodyTriggerIDs`、`getBodyJointIDs`）以及针对位姿/速度/力/关节/Static/Kinematic 编辑的受限岛屿唤醒。Line-多边形接触重写（严格支撑线分离、逐接触点深度与法线滞后）以消除角点/45° 抖动。Playground 新增 Grid 编辑/预设、只统计 Dynamic 的 Awake HUD、鼠标世界坐标、性能监测浮层、可编辑的工具力度/阻尼、Kinematic 拖动速度、碰撞体/触发器/关节检查器中的刚体摘要，以及默认跳过休眠 stay 事件与 sleep_watch 示例脚本。引擎测试：32 个文件共 5400 项。
 
 ### 当前 API 快速对照
 

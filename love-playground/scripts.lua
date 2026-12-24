@@ -276,7 +276,7 @@ local function makeWorldAPI(app, session, runtime)
 	local worldID = session.worldID
 	local api = {}
 	api.BodyType = { Static = T.Body.Type.Static, Kinematic = T.Body.Type.Kinematic, Dynamic = T.Body.Type.Dynamic }
-	api.ShapeType = { None = T.Shape.Type.None, Circle = T.Shape.Type.Circle, Rectangle = T.Shape.Type.Rectangle, Polygon = T.Shape.Type.Polygon }
+	api.ShapeType = { None = T.Shape.Type.None, Circle = T.Shape.Type.Circle, Rectangle = T.Shape.Type.Rectangle, Polygon = T.Shape.Type.Polygon, Point = T.Shape.Type.Point, Line = T.Shape.Type.Line, Grid = T.Shape.Type.Grid }
 	api.worldID = worldID
 	local function check()
 		T = app.T
@@ -289,6 +289,11 @@ local function makeWorldAPI(app, session, runtime)
 			local out = {}
 			for i = 1, #data do out[i] = { data[i][1], data[i][2] } end
 			return out
+		end
+		if shape == T.Shape.Type.Grid then
+			local cells = {}
+			for i = 1, #data.cells do cells[i] = data.cells[i] end
+			return { width = data.width, height = data.height, rows = data.rows, cols = data.cols, cells = cells }
 		end
 		local out = {}
 		for i = 1, #data do out[i] = data[i] end
@@ -325,6 +330,14 @@ local function makeWorldAPI(app, session, runtime)
 	function api.clearBodyForces(id) check(); return W.clearBodyForces(worldID, id) end
 	function api.getBodyForce(id) check(); return W.getBodyForce(worldID, id) end
 	function api.getBodyTorque(id) check(); return W.getBodyTorque(worldID, id) end
+	function api.getBodySleepTime(id) check(); return W.getBodySleepTime(worldID, id) end
+	function api.getBodyLinearDrag(id) check(); return W.getBodyLinearDrag(worldID, id) end
+	function api.getBodyAngularDrag(id) check(); return W.getBodyAngularDrag(worldID, id) end
+	function api.getBodyColliderIDs(id) check(); return W.getBodyColliderIDs(worldID, id) end
+	function api.getBodyTriggerIDs(id) check(); return W.getBodyTriggerIDs(worldID, id) end
+	function api.getBodyJointIDs(id) check(); return W.getBodyJointIDs(worldID, id) end
+	function api.getSleepingStayEvents() check(); return W.getSleepingStayEvents(worldID) end
+	function api.setSleepingStayEvents(enabled) check(); return W.setSleepingStayEvents(worldID, enabled) end
 	function api.getGravity() check(); return W.getGravity(worldID) end
 	function api.setGravity(x, y) check(); return W.setGravity(worldID, x, y) end
 	function api.getIterations() check(); return W.getVelocityIterations(worldID) end
@@ -344,6 +357,9 @@ local function makeWorldAPI(app, session, runtime)
 	function api.setColliderShapeLine(id, x1, y1, x2, y2) check(); return W.setColliderShapeLine(worldID, id, x1, y1, x2, y2) end
 	function api.getColliderPoint(id) check(); return W.getColliderPoint(worldID, id) end
 	function api.getColliderLineEndpoints(id) check(); return W.getColliderLineEndpoints(worldID, id) end
+	function api.setColliderShapeGrid(id, width, height, rows, cols, cells) check(); return W.setColliderShapeGrid(worldID, id, width, height, rows, cols, cells) end
+	function api.setColliderShapePredefinedGrid(id, width, height, predefGrid) check(); return W.setColliderShapePredefinedGrid(worldID, id, width, height, predefGrid) end
+	function api.getColliderGrid(id) check(); local width, height, rows, cols, cells = W.getColliderGrid(worldID, id); if not width then return nil end; local copy = {}; for i = 1, #cells do copy[i] = cells[i] end; return width, height, rows, cols, copy end
 	function api.getColliderVertices(id) check(); local out = {}; local verts = W.getColliderVertices(worldID, id); for i = 1, #verts do out[i] = { verts[i][1], verts[i][2] } end; return out end
 	function api.getTriggerIDs() check(); local out = {}; for _, id in W.iterateTriggerIDs(worldID) do out[#out + 1] = id end; return out end
 	function api.getTriggerBody(id) check(); return W.getTriggerBody(worldID, id) end
@@ -354,6 +370,9 @@ local function makeWorldAPI(app, session, runtime)
 	function api.setTriggerShapeLine(id, x1, y1, x2, y2) check(); return W.setTriggerShapeLine(worldID, id, x1, y1, x2, y2) end
 	function api.getTriggerPoint(id) check(); return W.getTriggerPoint(worldID, id) end
 	function api.getTriggerLineEndpoints(id) check(); return W.getTriggerLineEndpoints(worldID, id) end
+	function api.setTriggerShapeGrid(id, width, height, rows, cols, cells) check(); return W.setTriggerShapeGrid(worldID, id, width, height, rows, cols, cells) end
+	function api.setTriggerShapePredefinedGrid(id, width, height, predefGrid) check(); return W.setTriggerShapePredefinedGrid(worldID, id, width, height, predefGrid) end
+	function api.getTriggerGrid(id) check(); local width, height, rows, cols, cells = W.getTriggerGrid(worldID, id); if not width then return nil end; local copy = {}; for i = 1, #cells do copy[i] = cells[i] end; return width, height, rows, cols, copy end
 	function api.getContacts() check(); local out = {}; local contacts = W.getContacts(worldID); for i = 1, #contacts do local c = contacts[i]; local copy = {}; for k, v in pairs(c) do if k ~= "points" then copy[k] = v elseif type(v) == "table" then copy.points = {}; for j = 1, #v do local pt = v[j]; local pcopy = {}; for pk, pv in pairs(pt) do pcopy[pk] = pv end; copy.points[j] = pcopy end end end; out[i] = copy end; return out end
 	local getters = { "getJointIDs", "getJointType", "getJointBodies", "getJointAnchor1", "getJointAnchor2" }
 	function api.getJointIDs() check(); local out = {}; for _, id in W.iterateJointIDs(worldID) do out[#out + 1] = id end; return out end

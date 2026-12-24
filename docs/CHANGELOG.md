@@ -6,6 +6,34 @@ All notable versions of TinyLuaPhysics2D. The library is a single pure-Lua file 
 
 Maintenance: TinyLuaPhysics was originally created and maintained by JagYayu (v0.3). Since v0.4.0, TinyLuaPhysics2D has been directed and maintained by JagYayu, with AI assisting in implementation, testing, documentation, and benchmarking.
 
+## 0.12.0
+
+### Added
+
+- **Grid shape.** `Shape.Type.Grid = 6` adds a centered width × height block of equal rows × cols cells with per-cell solid/empty booleans (row-major, top row first). Predefine reusable grids with `Shape.predefineGrid(name, rows, cols, cells)` plus `getPredefinedGridDimensions` / `getPredefinedGridCells`; use them via `World.setColliderShapeGrid` / `setColliderShapePredefinedGrid` (and trigger equivalents), inspect with `getColliderGrid` / `getTriggerGrid`. Mass and inertia sum solid cell areas about the collider origin; solid cells collide/trigger against every other shape; zero-area pairs still never collide. Shape serialization now includes `grids` and Grid works through OO wrappers, the script facade and snapshot v3. Grid CCD sweeps are skipped.
+- **Sleep events and quiet stays.** `Event.bodyAwake(worldID, bodyID)` and `Event.bodySleep(worldID, bodyID)` fire on Dynamic transitions (queued and dispatched at the end of the substep, before collider/trigger events). By default `collider` / `trigger` stay callbacks are skipped while no Dynamic body in the pair is awake; begin/end and pair tracking are unchanged. `World.get/setSleepingStayEvents` opts a world back into the old always-stay behavior.
+- **Read-only body inspection APIs.** `getBodySleepTime`, `getBodyLinearDrag`, `getBodyAngularDrag`, `getBodyColliderIDs`, `getBodyTriggerIDs`, `getBodyJointIDs` plus OO and script-facade equivalents.
+- **Restricted island wake propagation.** Moving/rotating/scaling a sleeping Dynamic body, applying forces or impulses to it, moving a Static/Kinematic body or editing geometry now wakes only the affected connected contact/joint islands (including old/new overlaps); far sleepers stay asleep. Already-awake Dynamic edits skip the full island scan.
+
+### Fixed
+
+- **Line vs polygon corner jitter.** `collisionLineWithPolygon` now performs a strict supporting-line separation test, computes per-contact depths relative to the selected polygon face, filters boundary-only points and prefers the previous normal on ties (hysteresis). The 45-degree line hitting a box corner no longer ejects sideways or jitters.
+- Playground stay events no longer rescan sleeping pairs by default, and the sleep_watch sample script demonstrates manual sleep/wake callback management.
+
+### Playground
+
+- HUD: removed the redundant speed multiplier, Awake counts only Dynamic bodies, and the mouse world position is shown (or `Mouse --` outside the viewport).
+- New **Performance Monitor** overlay (top/left Monitor button): four line charts with current/avg/max for script callbacks, engine physics, total frame time and Lua memory KB (`collectgarbage("count")`, no forced GC), with pause and clear.
+- Inspector: editable Tool Strength fields (Push X/Y, Torque, drag/torque spring and damping) used by hold forces and Push/Torque drags; collider, trigger and joint inspectors show a read-only BODY INFO summary below (belonging body, type, combined material summary, mass, angular mass, linear/angular drag, collider/trigger/joint IDs, force, torque, sleep time, awake state).
+- Kinematic Move/Rotate dragging now writes velocity/angular velocity (cleared on release) so Kinematic bodies push Dynamic bodies; Static bodies remain teleport-only, with explanatory notes in the Inspector.
+- Grid shape rendering/editing/picking/scaling, a **Grid** preset with solid/empty cells, and Grid fields in the Inspector.
+- Debug tab: stay-events-while-sleeping toggle with explanation plus a Monitor shortcut; left panel has Script editor and Monitor buttons.
+
+### Tests
+
+- New `test_v120.lua` (8 tests) for Grid validation/predefs/transforms/mass, solid/empty/concave behavior, trigger events, serialization, OO wrappers and the 45-degree line corner fix; new `test_sleep_v120.lua` (7 tests) for bodyAwake/bodySleep, stay skipping/opt-in, new getters and restricted wake propagation (pose/velocity/force/joint/static/kinematic). Updated line-clipping and wake expectations.
+- Engine suite: **5400 tests** across 18 runtime/build configurations and 32 files. LOVE smoke 45 and selftest **2195** pass on standard, minified and packaged builds.
+
 ## 0.11.4
 
 ### Changed

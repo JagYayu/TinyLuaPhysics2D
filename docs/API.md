@@ -2,7 +2,7 @@
 
 **English** | [简体中文](API_ZhCn.md) · [README](../README.md) · [Benchmarks](BENCHMARKS.md) · [Changelog](CHANGELOG.md)
 
-Reference for TinyLuaPhysics2D **0.11.4**. The library is a single pure-Lua file with no external dependencies. Every public module lives on the table returned by `require` (or the global `TLP2D` when the file is loaded directly).
+Reference for TinyLuaPhysics2D **0.12.0**. The library is a single pure-Lua file with no external dependencies. Every public module lives on the table returned by `require` (or the global `TLP2D` when the file is loaded directly).
 
 ## 1. Conventions and types
 
@@ -31,7 +31,7 @@ Reference for TinyLuaPhysics2D **0.11.4**. The library is a single pure-Lua file
 | `TLP2D.MaterialData` | `id, name, density, restitution, staticFriction, dynamicFriction, frictionCombine, linearDrag, angularDrag`. |
 | `TLP2D.MaterialRef` | `MaterialID | MaterialName | MaterialData` accepted by material functions. |
 | `TLP2D.Vertex` | Point/vertex array `{x, y}`. |
-| `TLP2D.ShapeType` | `TLP2D.Shape.Type`: `None = 0`, `Circle = 1`, `Rectangle = 2`, `Polygon = 3`, `Point = 4`, `Line = 5`. |
+| `TLP2D.ShapeType` | `TLP2D.Shape.Type`: `None = 0`, `Circle = 1`, `Rectangle = 2`, `Polygon = 3`, `Point = 4`, `Line = 5`, `Grid = 6`. |
 | `TLP2D.ShapeData` | Circle radius (number), rectangle `{width, height}`, polygon `Vertex[]`, or `0` for no shape. |
 | `TLP2D.BodyType` | `TLP2D.Body.Type`: `Static = 1`, `Kinematic = 2`, `Dynamic = 3`. |
 | `TLP2D.FrictionCombineMode` | `TLP2D.Material.FrictionCombine`: `Average = 1`, `Minimum = 2`, `Maximum = 3`, `Multiply = 4`. |
@@ -224,14 +224,19 @@ TLP2D.Material.getDefaultMaterial()
 
 | Field / function | Returns | Description |
 |---|---|---|
-| `Shape.Type` | `ShapeType` enum | `None = 0`, `Circle = 1`, `Rectangle = 2`, `Polygon = 3`, `Point = 4`, `Line = 5`. |
+| `Shape.Type` | `ShapeType` enum | `None = 0`, `Circle = 1`, `Rectangle = 2`, `Polygon = 3`, `Point = 4`, `Line = 5`, `Grid = 6`. |
 | `Shape.predefinePolygon(name, vertices)` | `integer` | Register a named reusable convex polygon. `name` must be a unique non-empty string; vertices are validated (at least 3 distinct points, finite, non-zero area, convex, collinear allowed), cloned and normalized counter-clockwise. Returns a monotonic predefined-polygon ID. |
 | `Shape.getPredefinedPolygonVertices(predefPolygon)` | `Vertex[]` | Detached copy of the vertices for a predefined ID or name. |
-| `Shape.reset()` | — | Clear all predefined polygons and reset the ID counter. |
-| `Shape.serialize()` | string | Versioned literal `{version = 1, polygons = {{id, name, vertices}, ...}}` sorted by ID. |
+| `Shape.predefineGrid(name, rows, cols, cells)` | `integer` | Register a named reusable solid/empty grid. `name` unique non-empty string; `rows`/`cols` positive integers with `rows * cols <= 65536`; `cells` is a contiguous array of `rows * cols` booleans in row-major order, top row first. Returns a monotonic predefined-grid ID. |
+| `Shape.getPredefinedGridDimensions(predefGrid)` | `rows, cols` | Dimensions for a predefined grid ID or name. |
+| `Shape.getPredefinedGridCells(predefGrid)` | `boolean[]` | Detached copy of the row-major solid flags. |
+| `Shape.reset()` | — | Clear all predefined polygons and grids and reset both ID counters. |
+| `Shape.serialize()` | string | Versioned literal `{version = 1, polygons = {{id, name, vertices}, ...}, grids = {{id, name, rows, cols, cells}, ...}}` sorted by ID; `grids` is optional in older snapshots. |
 | `Shape.deserialize(buffer)` | — | Parse and **merge** predefined polygons; existing IDs/names must agree with identical normalized vertices or the call raises atomically (`cannot deserialize shapes: ...`); new polygons are appended preserving IDs. |
 
 Predefined polygons can be passed directly as the polygon argument to `setColliderShapePolygon` / `setTriggerShapePolygon` (by name or ID), as well as to `Shape.getPredefinedPolygonVertices`.
+
+Predefined grids can be passed by name or ID to `setColliderShapePredefinedGrid` / `setTriggerShapePredefinedGrid`. Inline grid payloads are `{width, height, rows, cols, cells}`; every cell has size `width / cols` × `height / rows`. `true` cells collide/trigger, `false` cells are empty. Mass = material density × solid cell area; inertia sums each solid cell's area moment about the collider origin. Each solid cell behaves as an independent convex block; a Grid is axis-aligned in collider-local space.
 
 ## 10. TLP2D.Layer
 
@@ -272,7 +277,7 @@ Bit operations use `bit32` when available (including Luau), then LuaJIT/5.2 `bit
 
 ## 12. TLP2D.Event
 
-Six global callbacks (shared by every world) with no-op defaults. Assign a function to enable; assign `nil`, a non-function or `TLP2D.Event`'s original no-op to disable. Callbacks run after each physics substep finishes (after sleeping update), once per substep, from `World.step`/`World.tick`.
+Eight global callbacks (shared by every world) with no-op defaults. Assign a function to enable; assign `nil`, a non-function or `TLP2D.Event`'s original no-op to disable. Callbacks run after each physics substep finishes (after sleeping update), once per substep, from `World.step`/`World.tick`.
 
 | Field | Signature | Fired when |
 |---|---|---|
@@ -282,10 +287,13 @@ Six global callbacks (shared by every world) with no-op defaults. Assign a funct
 | `Event.triggerBegin` | `(worldID, triggerBodyID, triggerID, otherBodyID, colliderID)` | A collider starts overlapping a trigger. |
 | `Event.trigger` | same | Overlap remains active (stay); once per substep. |
 | `Event.triggerEnd` | same | Overlap ended. |
+| `Event.bodyAwake` | `(worldID, bodyID)` | A Dynamic body transitions from asleep to awake. |
+| `Event.bodySleep` | `(worldID, bodyID)` | A Dynamic body transitions from awake to asleep. |
 
 - Collider event pairs use canonical order `colliderID1 < colliderID2`; arguments identify the bodies owning each collider (`bodyID1, colliderID1, bodyID2, colliderID2`).
 - Trigger events identify the trigger's owning body first (`triggerBodyID, triggerID`) and the other body/collider second. Only trigger-vs-collider pairs generate trigger events: trigger-trigger and same-body pairs are ignored.
 - Overlaps are persistent: begin fires once when the pair starts, stay each substep while it persists, end once when it stops. Detection uses collider/trigger layer masks and strict shape overlap. Sleeping bodies are still tested.
+- By default `collider` and `trigger` stay callbacks are suppressed for a pair when no Dynamic body involved is awake (begin/end and pair tracking are unchanged); stay resumes after wake without a duplicate begin. Call `World.setSleepingStayEvents(worldID, true)` to receive stay events for sleeping pairs as well (pre-0.12 behavior). `bodyAwake`/`bodySleep` are queued on the transition and dispatched at the same end-of-substep point as collision events (visible on the next `step`/`tick`), before collider/trigger events; transitions queued inside callbacks are drained in the same substep. Only Dynamic bodies emit these two events.
 - Callback queues are snapshots for the current substep. Callbacks may safely mutate worlds (destroy entities, clear, reset event state, deserialize); queued entries for entities that no longer exist or no longer match their recorded bindings are skipped, and resetting the world's event state stops remaining dispatches of that step. Errors raised by callbacks propagate to the caller of `step`/`tick`.
 - `World.clearBodies` and `World.deserialize` reset per-world event pair state silently (no end events); previously active pairs will fire `begin` again if they re-form.
 - Trigger detection uses attached, shaped triggers against attached, shaped colliders. Unbound/shapeless entities and entities attached to the same body never fire.
@@ -467,6 +475,9 @@ All setters validate their arguments before mutating the joint, wake connected D
 | `World.setColliderShapeCircle(worldID, colliderID, radius)` | — | Circle with radius > 0. |
 | `World.setColliderShapeRectangle(worldID, colliderID, width, height)` | — | Centered rectangle, full width/height > 0. |
 | `World.setColliderShapePolygon(worldID, colliderID, vertices)` | — | Convex polygon from collider-local vertices or a predefined polygon name/ID. |
+| `World.setColliderShapeGrid(worldID, colliderID, width, height, rows, cols, cells)` | — | Centered grid block `width` × `height` with `rows` × `cols` equal cells (positive numbers/integers, `rows * cols <= 65536`, contiguous booleans); `cells` is copied. |
+| `World.setColliderShapePredefinedGrid(worldID, colliderID, width, height, predefGrid)` | — | Grid using a predefined grid by name or ID and the given footprint size. |
+| `World.getColliderGrid(worldID, colliderID)` | `width, height, rows, cols, cells` or `nil` | Detached grid payload when the shape is Grid. |
 | `World.getColliderRadius(worldID, colliderID)` | number | Circle radius, else 0. |
 | `World.getColliderVertices(worldID, colliderID)` | `Vertex[]` | Detached world-space vertices (4 rectangle, N polygon, 2 line endpoints, empty circle/point/shapeless/unbound). |
 | `World.setColliderShapePoint(worldID, colliderID)` | — | Point shape (point mass) with payload `0`. |
@@ -483,7 +494,7 @@ All setters validate their arguments before mutating the joint, wake connected D
 | `World.setColliderLayerMask(worldID, colliderID, layerMask)` | — | Validate and clone an integer or hybrid mask; clears contacts for the collider. |
 | `World.getColliderSerializable(worldID, colliderID)` / `setColliderSerializable(worldID, colliderID, serializable)` | boolean / — | Snapshot inclusion. |
 
-`World.setColliderShape` accepts the shape enum and a payload (circle radius, `{width, height}`, vertices, `0` for Point, or `{x1, y1, x2, y2}` for Line); invalid type/payload raises and the existing shape stays. Shape, local position/rotation and collider-body changes clear contacts for the collider and wake affected sleeping Dynamic bodies (old/new AABB overlap and contact/joint islands) so stacked bodies cannot remain asleep after geometry edits. Point and Line are movable shapes: Point mass = density (inertia = mass × offset²), Line mass = density × length (inertia includes L²/12 plus center offset²). Point–Point, Point–Line and Line–Line never collide or trigger. CCD sweeping is skipped for Point/Line colliders (regular narrowphase still applies). Triggers mirror the setters/getters as `setTriggerShapePoint`, `setTriggerShapeLine`, `getTriggerPoint`, `getTriggerLineEndpoints`; trigger shapes use the same strict overlap rules.
+`World.setColliderShape` accepts the shape enum and a payload (circle radius, `{width, height}`, vertices, `0` for Point, `{x1, y1, x2, y2}` for Line, or `{width, height, rows, cols, cells}` for Grid); invalid type/payload raises and the existing shape stays. Shape, local position/rotation and collider-body changes clear contacts for the collider and wake affected sleeping Dynamic bodies (old/new AABB overlap and contact/joint islands) so stacked bodies cannot remain asleep after geometry edits. Point and Line are movable shapes: Point mass = density (inertia = mass × offset²), Line mass = density × length (inertia includes L²/12 plus center offset²). Point–Point, Point–Line and Line–Line never collide or trigger. Line-polygon contacts use a strict supporting-line separation test, per-contact depths relative to the selected polygon face and hysteresis on the prior normal to avoid corner false hits and jitter. CCD sweeping is skipped for Point/Line/Grid colliders (regular narrowphase still applies). Triggers mirror the setters/getters as `setTriggerShapePoint`, `setTriggerShapeLine`, `getTriggerPoint`, `getTriggerLineEndpoints`, `setTriggerShapeGrid`, `setTriggerShapePredefinedGrid`, `getTriggerGrid`; trigger shapes use the same strict overlap rules.
 
 ### Triggers
 
@@ -516,6 +527,12 @@ Static and Kinematic bodies always report awake. Dynamic bodies connected throug
 | `World.sleepBody(worldID, bodyID)` | — | Put a Dynamic body to sleep immediately, zeroing velocities; no effect on Static/Kinematic. |
 | `World.setSleepingEnabled(worldID, enabled)` / `getSleepingEnabled(worldID)` | — / boolean | Automatic sleeping toggle; disabling wakes all Dynamic bodies. |
 | `World.setSleepSettings(worldID, linearThreshold, angularThreshold, timeThreshold)` / `getSleepSettings(worldID)` | — / 3 numbers | Non-negative finite thresholds (linear speed, angular speed, seconds); setting wakes all Dynamic bodies. |
+| `World.getSleepingStayEvents(worldID)` / `setSleepingStayEvents(worldID, enabled)` | boolean / — | Per-world opt-in for stay events on sleeping pairs (default false = skip while no Dynamic member is awake). |
+| `World.getBodySleepTime(worldID, bodyID)` | number | Seconds the body has been below the motion thresholds (0 immediately after waking). |
+| `World.getBodyLinearDrag(worldID, bodyID)` / `getBodyAngularDrag(worldID, bodyID)` | number / number | Effective area-weighted drag for the body's current colliders/materials. |
+| `World.getBodyColliderIDs(worldID, bodyID)` / `getBodyTriggerIDs(worldID, bodyID)` / `getBodyJointIDs(worldID, bodyID)` | `ID[]` | Detached copies of the attached collider, trigger and joint ID lists. |
+
+Moving, rotating, scaling, applying forces/impulses to a sleeping Dynamic body, moving a Static/Kinematic body or editing collider geometry wakes only affected connected sleeping contact/joint islands (old/new overlaps included); unrelated sleepers remain asleep. Pose/velocity/force edits on an already-awake Dynamic body do not need a full island scan; Static/Kinematic edits always wake touching or joint-connected sleepers. Snapshots include the `sleepingStayEvents` world flag.
 
 ### Boundary, broadphase and spatial hash
 
@@ -610,19 +627,19 @@ world:delete()
 
 ### Shared WorldObject methods
 
-Bound explicitly to the functional API (same arguments after the implicit `self`): `tick`, `step`, `getID`, `exists`, `delete`, `clearBodies`, `getVelocityIterations`, `setVelocityIterations`, `getSubSteps`, `setSubSteps`, `getPositionIterations`, `setPositionIterations`, `getPositionCorrection`, `setPositionCorrection`, `getPenetrationSlop`, `setPenetrationSlop`, `getRestitutionThreshold`, `setRestitutionThreshold`, `setFixedStep`, `getFixedStep`, `getGravity`, `setGravity`, `getSleepingEnabled`, `setSleepingEnabled`, `getSleepSettings`, `setSleepSettings`, `getBoundary`, `setBoundary`, `getGridSize`, `setGridSize`, `getSpatialHashMapMaximumCells`, `setSpatialHashMapMaximumCells`, `getBroadphase`, `setBroadphase`, `getContactCount`, `getContacts`, `serialize`, `deserialize`, `getBodyCount`, `iterateBodies`, `getColliderCount`, `iterateColliders`, `getTriggerCount`, `iterateTriggers`, `newStaticBody`, `newKinematicBody`, `newDynamicBody`, `newCollider`, `newTrigger`, `createJoint`, `hasJoint`, `getJointCount`, `iterateJoints`, `clearForces`.
+Bound explicitly to the functional API (same arguments after the implicit `self`): `tick`, `step`, `getID`, `exists`, `delete`, `clearBodies`, `getVelocityIterations`, `setVelocityIterations`, `getSubSteps`, `setSubSteps`, `getPositionIterations`, `setPositionIterations`, `getPositionCorrection`, `setPositionCorrection`, `getPenetrationSlop`, `setPenetrationSlop`, `getRestitutionThreshold`, `setRestitutionThreshold`, `setFixedStep`, `getFixedStep`, `getGravity`, `setGravity`, `getSleepingEnabled`, `setSleepingEnabled`, `getSleepSettings`, `setSleepSettings`, `getBoundary`, `setBoundary`, `getGridSize`, `setGridSize`, `getSpatialHashMapMaximumCells`, `setSpatialHashMapMaximumCells`, `getBroadphase`, `setBroadphase`, `getContactCount`, `getContacts`, `serialize`, `deserialize`, `getBodyCount`, `iterateBodies`, `getColliderCount`, `iterateColliders`, `getTriggerCount`, `iterateTriggers`, `newStaticBody`, `newKinematicBody`, `newDynamicBody`, `newCollider`, `newTrigger`, `createJoint`, `hasJoint`, `getJointCount`, `iterateJoints`, `clearForces`, `getSleepingStayEvents`, `setSleepingStayEvents`.
 
 ### BodyObject methods
 
-`getID`, `getWorld`, `exists`, `delete`, `getType`, `getPosition`, `setPosition`, `changePosition`, `getVelocity`, `setVelocity`, `changeVelocity`, `getRotation`, `setRotation`, `changeRotation`, `getAngularVelocity`, `setAngularVelocity`, `changeAngularVelocity`, `applyForce`, `applyTorque`, `applyForceAtPoint`, `applyImpulse`, `applyAngularImpulse`, `applyImpulseAtPoint`, `clearForces`, `getForce`, `getTorque`, `getAABB`, `getMass`, `getAngularMass`, `isAwake`, `wake`, `sleep`, `getCCD`, `setCCD`, `isSerializable`, `setSerializable`, `createCollider`, `createTrigger`.
+`getID`, `getWorld`, `exists`, `delete`, `getType`, `getPosition`, `setPosition`, `changePosition`, `getVelocity`, `setVelocity`, `changeVelocity`, `getRotation`, `setRotation`, `changeRotation`, `getAngularVelocity`, `setAngularVelocity`, `changeAngularVelocity`, `applyForce`, `applyTorque`, `applyForceAtPoint`, `applyImpulse`, `applyAngularImpulse`, `applyImpulseAtPoint`, `clearForces`, `getForce`, `getTorque`, `getAABB`, `getMass`, `getAngularMass`, `isAwake`, `wake`, `sleep`, `getSleepTime`, `getLinearDrag`, `getAngularDrag`, `getColliderIDs`, `getTriggerIDs`, `getJointIDs`, `getCCD`, `setCCD`, `isSerializable`, `setSerializable`, `createCollider`, `createTrigger`.
 
 `getWorld()` returns the owning `WorldObject`; `createCollider`/`createTrigger` return collider/trigger wrappers attached to this body.
 
 ### ColliderObject and TriggerObject methods
 
-ColliderObject: `getID`, `getWorld`, `exists`, `delete`, `getBody`, `setBody(bodyObject?, localX?, localY?, localRotation?)`, `getLocalPosition`, `setLocalPosition`, `getLocalRotation`, `setLocalRotation`, `getShape`, `setShape`, `getShapeData`, `setShapeCircle`, `setShapeRectangle`, `setShapePolygon`, `getRadius`, `getVertices`, `getRadiusOrVertices`, `getAABB`, `getMaterial`, `setMaterial`, `getLayer`, `setLayer`, `getLayerMask`, `setLayerMask`, `isSerializable`, `setSerializable`.
+ColliderObject: `getID`, `getWorld`, `exists`, `delete`, `getBody`, `setBody(bodyObject?, localX?, localY?, localRotation?)`, `getLocalPosition`, `setLocalPosition`, `getLocalRotation`, `setLocalRotation`, `getShape`, `setShape`, `getShapeData`, `setShapeCircle`, `setShapeRectangle`, `setShapePolygon`, `setShapePoint`, `setShapeLine`, `setShapeGrid`, `setShapePredefinedGrid`, `getPoint`, `getLineEndpoints`, `getGrid`, `getRadius`, `getVertices`, `getRadiusOrVertices`, `getAABB`, `getMaterial`, `setMaterial`, `getLayer`, `setLayer`, `getLayerMask`, `setLayerMask`, `isSerializable`, `setSerializable`.
 
-TriggerObject: the same except material methods: `getID`, `getWorld`, `exists`, `delete`, `getBody`, `setBody`, `getLocalPosition`, `setLocalPosition`, `getLocalRotation`, `setLocalRotation`, `getShape`, `setShape`, `getShapeData`, `setShapeCircle`, `setShapeRectangle`, `setShapePolygon`, `getRadius`, `getVertices`, `getRadiusOrVertices`, `getAABB`, `getLayer`, `setLayer`, `getLayerMask`, `setLayerMask`, `isSerializable`, `setSerializable`.
+TriggerObject: the same except material methods: `getID`, `getWorld`, `exists`, `delete`, `getBody`, `setBody`, `getLocalPosition`, `setLocalPosition`, `getLocalRotation`, `setLocalRotation`, `getShape`, `setShape`, `getShapeData`, `setShapeCircle`, `setShapeRectangle`, `setShapePolygon`, `setShapePoint`, `setShapeLine`, `setShapeGrid`, `setShapePredefinedGrid`, `getPoint`, `getLineEndpoints`, `getGrid`, `getRadius`, `getVertices`, `getRadiusOrVertices`, `getAABB`, `getLayer`, `setLayer`, `getLayerMask`, `setLayerMask`, `isSerializable`, `setSerializable`.
 
 ### JointObject methods
 
@@ -658,15 +675,15 @@ TriggerObject: the same except material methods: `getID`, `getWorld`, `exists`, 
 
 ### Known limitations
 
-- 2D only; convex polygons only (no concave polygon decomposition); circles, rectangles and convex polygons as collider/trigger shapes.
+- 2D only; convex polygons only (no concave polygon decomposition); shapes are circle, rectangle, convex polygon, Point, Line and Grid. A Grid is axis-aligned in collider-local space and limited to 65536 cells; each solid cell is handled as an independent convex block, so mass/inertia and contacts are exact for solid cells.
 - Joints are rigid constraints (Distance/Revolute/Weld/Prismatic), not breakable or soft springs/soft bodies; there is no gear/rack-and-pinion/pulley joint, no collision sensors beyond triggers (triggers create events, not forces), no per-collider sleep/CCD overrides, and no friction against the world boundary (boundary is frictionless).
 - Joint options are world-space anchors at creation; changing body position/rotation afterwards moves the connected anchors as expected (use the joint accessors to query current world anchors). Joint motors and limits use sequential impulses with warm starting and participate in island sleeping.
-- Events are global six-callback hooks (not per-world/per-pair subscriptions); trigger overlap uses strict shape tests and collider/trigger layer masks, and triggers do not collide with each other.
+- Events are global eight-callback hooks (not per-world/per-pair subscriptions); trigger overlap uses strict shape tests and collider/trigger layer masks, and triggers do not collide with each other. Stay events skip sleeping pairs unless the world opts in with `setSleepingStayEvents(true)`.
 - No continuous collision between two bodies unless at least one involved body has CCD enabled; CCD sweep uses body motion from the last integration and stops at first impact per substep.
 - World snapshots store materials by name and do not embed material/shape/layer registries; restore requires those registries to contain the referenced entries first.
 - Serializer.Default encodes finite numbers/booleans/strings/tables only; arbitrary userdata/functions cannot be serialized.
 
-## 17. Migration notes (0.6.x → 0.11.4)
+## 17. Migration notes (0.6.x → 0.12.0)
 
 - Bodies no longer carry shapes or materials. Create a collider (`World.createCollider(worldID)`), set its shape/material/layer, and attach it with `World.setColliderBody(worldID, colliderID, bodyID, ...)`. Body factories take only `worldID` and create the body at `(0, 0)`; set pose via `setBodyPosition`/`setBodyRotation`. Old `setBodyShape*`, `getBodyShape*`, `setBodyMaterial`, `getBodyMaterial`, `getBodyData`, `getBodyRadius`, `getBodyVertices`, `getBodyShapeRadiusOrVertices` were removed.
 - `TLP2D.Body.DefaultMaterial` → `TLP2D.Collider.DefaultMaterial`. `Material.reset(true)` removes built-in materials and makes the default material nil (create/register materials before stepping shaped Dynamic colliders).
@@ -684,6 +701,8 @@ TriggerObject: the same except material methods: `getID`, `getWorld`, `exists`, 
 - In 0.11.1 the engine API is unchanged from 0.11.0; the release focuses on the Physics Playground (SemiBold default font, preset gravity −9.81, Move/Rotate/Push/Torque/Scale tools, hold-to-apply forces, collider/trigger filters, custom layer and collision matrix editing, sandboxed scripts with an editor, fixed nested save-directory creation, and a standalone Windows package under `dist/`).
 - In 0.10.4, combined contact restitution is the **maximum** of the two collider materials (previously the minimum), so Bouncy (`0.95`) rebounds strongly off Stone (`0.1`) in either order; update tests or gameplay expectations that relied on the minimum rule. The Physics Playground gained larger default typography, theme typography/scale and global UI scale, font discovery from `fonts/`, configurable save directories with slot/bulk deletion, and the Bounce preset fix. See [CHANGELOG.md](CHANGELOG.md).
 - In 0.10.3, the engine layer-mask fast path falls back to hybrid handling for table masks (fixing a crash when hybrid masks were enabled with only integer layers), and the Physics Playground gained themes, localization, icons, multi-world sessions, object naming/search and debug material labels. The engine API is unchanged. See [CHANGELOG.md](CHANGELOG.md).
+
+- In 0.12.0 the engine adds the **Grid** shape (`Shape.Type.Grid = 6`) with predefined/inline solid-cell grids, collider/trigger setters and getters, OO/script facades and serializer support (snapshot v3 unchanged); sleep events `Event.bodyAwake`/`Event.bodySleep`; per-world `get/setSleepingStayEvents`; read-only body getters (`getBodySleepTime`, `getBodyLinearDrag`, `getBodyAngularDrag`, `getBodyColliderIDs`, `getBodyTriggerIDs`, `getBodyJointIDs`); and restricted island wake propagation for pose/velocity/force/joint/static/kinematic edits. Line-polygon contacts were reworked (strict supporting-line separation, per-contact depths, normal hysteresis) to stop corner/45-degree jitter. The Playground adds Grid editing/preset, Dynamic-only Awake HUD, mouse world coordinates, a Performance Monitor overlay, editable tool strength/damping, Kinematic drag velocity, body summaries in collider/trigger/joint inspectors, and stay-event skipping with a sleep_watch sample script. Engine tests: 5400 across 32 files.
 
 ### Current API quick map
 

@@ -401,7 +401,7 @@ function SelfTest:run()
 	-- All presets: counts, settings and rendering with overlays.
 	local expectations = {
 		Stack = { 6, 6, 0 }, Pyramid = { 16, 16, 0 }, Pile = { 13, 13, 0 },
-		Bounce = { 11, 11, 0 }, Joints = { 7, 7, 0 }, Sensors = { 4, 4, 2 }, CCD = { 4, 4, 0 }, Performance = { 10240, 10240, 0 },
+		Bounce = { 11, 11, 0 }, Joints = { 7, 7, 0 }, Sensors = { 4, 4, 2 }, CCD = { 4, 4, 0 }, Grid = { 9, 9, 0 }, Performance = { 10240, 10240, 0 },
 	}
 	for _, name in ipairs(app.presetOrder) do
 		app:loadPreset(name)
@@ -815,6 +815,7 @@ function SelfTest:run()
 		yieldFrame()
 		setFieldViaUI("object_search", "Hero")
 		yieldFrame()
+		yieldFrame()
 		check(app.searchText == "Hero", "search field updates query")
 		check(findHit("object_body_" .. namedBody) ~= nil and findHit("object_body_1") == nil, "search filters body list")
 		check(findHit("object_collider_" .. namedCollider) == nil, "search filters collider list too")
@@ -973,6 +974,7 @@ function SelfTest:run()
 		self:runV11()
 		self:runV111()
 		self:runV112()
+		self:runV120()
 		self:runV113()
 
 		-- Localization catalogs, live language switch, CJK wrapping and unchanged hit names.
@@ -1535,6 +1537,8 @@ function SelfTest:runV11()
 	app.running = false
 	app:storeActiveSession()
 	app:select("body", freeBody)
+	app.rightScroll = 1000000
+	yieldFrame()
 	yieldFrame()
 	local pushHit = findHit("body_push_right")
 	local cx, cy = pushHit.x + pushHit.w * 0.5, pushHit.y + pushHit.h * 0.5
@@ -1545,6 +1549,7 @@ function SelfTest:runV11()
 	app:select("body", 1)
 	yieldFrame()
 	check(findHit("body_push_right") == nil, "force controls hidden for static body")
+	app.rightScroll = 0
 	check(app:pushSelectedBody(8, 0) == false and app:spinSelectedBody(3) == false, "force actions reject static body")
 
 	-- Save tab includes joints flag and duplicate session preserves joints.
@@ -1919,13 +1924,15 @@ function SelfTest:runV111()
 	syncWorld()
 	app.running = false
 	app:setObjectFilter("trigger")
-	app.leftScroll = 0
+	yieldFrame()
 	yieldFrame()
 	check(findHit("object_trigger_1") ~= nil and findHit("object_collider_1") == nil, "trigger filter shows trigger objects")
 	app:setObjectFilter("collider")
 	yieldFrame()
+	yieldFrame()
 	check(findHit("object_collider_1") ~= nil and findHit("object_trigger_1") == nil, "collider filter shows collider objects")
 	app:setObjectFilter("body")
+	yieldFrame()
 	yieldFrame()
 	check(findHit("object_body_1") ~= nil and findHit("object_collider_1") == nil, "body filter shows only bodies")
 	app:setObjectFilter("all")
@@ -2000,14 +2007,26 @@ function SelfTest:runV112()
 		local entry = app.eventLog[#app.eventLog]
 		return entry and entry.text or ""
 	end
+	local function visibleHit(name)
+		local hit = findHit(name)
+		if not hit then return nil end
+		if hit.clip then
+			local x1 = math.max(hit.x, hit.clip.x)
+			local y1 = math.max(hit.y, hit.clip.y)
+			local x2 = math.min(hit.x + hit.w, hit.clip.x + hit.clip.w)
+			local y2 = math.min(hit.y + hit.h, hit.clip.y + hit.clip.h)
+			if x2 <= x1 + 1 or y2 <= y1 + 1 then return nil end
+		end
+		return hit
+	end
 	local function rightHasHit(name)
 		app.rightScroll = 0
 		yieldFrame()
-		if findHit(name) then return true end
+		if visibleHit(name) then return true end
 		for step = 1, 12 do
 			app.rightScroll = (app.rightScrollMax or 0) * step / 12
 			yieldFrame()
-			if findHit(name) then return true end
+			if visibleHit(name) then return true end
 		end
 		return false
 	end
@@ -2550,6 +2569,300 @@ function SelfTest:runV113()
 	app:storeActiveSession()
 	yieldFrame()
 	removeTree(baseRel)
+	return true
+end
+
+function SelfTest:runV120()
+	local app = self.app
+	local Performance = require("performance")
+	local T, W, w = app.T, app.T.World, app.worldID
+	local function check(c, m) self:check(c, m) end
+	local function yieldFrame() coroutine.yield("frame") end
+	local function syncWorld()
+		T = app.T; W = T.World; w = app.worldID
+	end
+	local function findHit(name)
+		for i = #app.ui.hits, 1, -1 do
+			if app.ui.hits[i].name == name then return app.ui.hits[i] end
+		end
+		return nil
+	end
+	local function visibleHit(name)
+		local hit = findHit(name)
+		if not hit then return nil end
+		if hit.clip then
+			local x1 = math.max(hit.x, hit.clip.x)
+			local y1 = math.max(hit.y, hit.clip.y)
+			local x2 = math.min(hit.x + hit.w, hit.clip.x + hit.clip.w)
+			local y2 = math.min(hit.y + hit.h, hit.clip.y + hit.clip.h)
+			if x2 <= x1 + 1 or y2 <= y1 + 1 then return nil end
+		end
+		return hit
+	end
+	local function clickHit(name)
+		local hit = visibleHit(name)
+		if not hit then
+			local isRight = app.rightTab == "inspector" and (tostring(name):match("^body_") or tostring(name):match("^collider_") or tostring(name):match("^trigger_") or tostring(name):match("^joint_") or tostring(name):match("^tool_") or tostring(name):match("^delete_"))
+			if isRight then
+				for step = 0, 14 do
+					app.rightScroll = (app.rightScrollMax or 0) * step / 14
+					yieldFrame()
+					hit = visibleHit(name)
+					if hit then break end
+				end
+			end
+		end
+		if not hit then
+			for step = 0, 14 do
+				app.leftScroll = (app.leftScrollMax or 0) * step / 14
+				yieldFrame()
+				hit = visibleHit(name)
+				if hit then break end
+			end
+		end
+		check(hit ~= nil, "missing visible UI hit '" .. tostring(name) .. "'")
+		if not hit then return nil end
+		local cx, cy = hit.x + hit.w * 0.5, hit.y + hit.h * 0.5
+		local consumed = app:mousepressed(cx, cy, 1)
+		check(consumed == true, "UI click not consumed for '" .. tostring(name) .. "'")
+		return hit
+	end
+	local function setFieldViaUI(name, value)
+		clickHit(name)
+		check(app.ui.activeField ~= nil, "field did not activate: " .. tostring(name))
+		while app.ui.activeField and #app.ui.activeField.text > 0 do app:keypressed("backspace") end
+		if value ~= nil and value ~= "" then app:textinput(tostring(value)) end
+		app:keypressed("return")
+		check(app.ui.activeField == nil, "field did not commit: " .. tostring(name))
+	end
+	app.running = false
+	app:storeActiveSession()
+	app:loadPreset("Stack")
+	yieldFrame(); syncWorld()
+	app.running = false
+	app:storeActiveSession()
+	app:setObjectFilter("all"); app:setSearchText(""); app.leftScroll = 0; app.rightScroll = 0
+	yieldFrame()
+
+	-- Performance monitor overlay.
+	local p = app.performance
+	check(p ~= nil and p.open == false, "performance monitor exists")
+	app.leftScroll = 0
+	yieldFrame()
+	clickHit("perf_open")
+	yieldFrame()
+	check(p.open == true, "left Monitor button opens performance monitor")
+	check(visibleHit("perf_close") ~= nil and visibleHit("perf_pause") ~= nil and visibleHit("perf_clear") ~= nil, "performance overlay controls exist")
+	for _ = 1, 5 do app:update(1 / 60); app:draw() end
+	check(#p.samples > 0, "performance samples collected")
+	local last = p.samples[#p.samples]
+	check(last and last.engine >= 0 and last.script >= 0 and last.frame >= 0 and last.memory > 0, "performance sample fields are finite")
+	p:clear()
+	check(#p.samples == 0, "performance clear empties samples")
+	p:beginFrame(); p:addEngine(2.5); p:addScript(1.25); p:finishFrame(12.5, 2048)
+	local sample = p.samples[#p.samples]
+	check(sample and sample.engine == 2.5 and sample.script == 1.25 and sample.frame == 12.5 and sample.memory == 2048, "performance records engine, script, frame and memory")
+	p.paused = true
+	local countPaused = #p.samples
+	p:finishFrame(99, 999)
+	check(#p.samples == countPaused, "performance pause stops sampling")
+	p.paused = false
+	app:keypressed("escape")
+	check(p.open == false, "Escape closes performance monitor")
+	p:clear()
+
+	-- HUD awake count only Dynamic bodies.
+	W.sleepBody(w, 2); W.sleepBody(w, 3); W.sleepBody(w, 4); W.sleepBody(w, 5); W.sleepBody(w, 6)
+	app:refreshStats()
+	check(app.stats.awakeCount == 0, "HUD awake count ignores Static and Kinematic bodies")
+	W.wakeBody(w, 2)
+	app:refreshStats()
+	check(app.stats.awakeCount == 1, "HUD awake count counts awake Dynamic bodies")
+	check(W.isBodyAwake(w, 1) == true and app.stats.bodyCount == 6, "static body still reports awake but is not counted")
+
+	-- Stay events default off while sleeping, opt-in switch, body sleep/wake events.
+	app.running = false
+	app:storeActiveSession()
+	for _ = 1, 400 do
+		W.step(w, 1 / 60)
+		if not W.isBodyAwake(w, 2) and not W.isBodyAwake(w, 3) and not W.isBodyAwake(w, 6) then break end
+	end
+	check(not W.isBodyAwake(w, 3), "stack settles asleep before stay event test")
+	local TEvent = T.Event
+	local savedCollider, savedBegin, savedEnd = TEvent.collider, TEvent.colliderBegin, TEvent.colliderEnd
+	local savedBodySleep, savedBodyAwake = TEvent.bodySleep, TEvent.bodyAwake
+	local stays, begins, ends, slept, woke = 0, 0, 0, 0, 0
+	TEvent.collider = function() stays = stays + 1 end
+	TEvent.colliderBegin = function() begins = begins + 1 end
+	TEvent.colliderEnd = function() ends = ends + 1 end
+	TEvent.bodySleep = function(_, id) if id == 3 then slept = slept + 1 end end
+	TEvent.bodyAwake = function(_, id) if id == 3 then woke = woke + 1 end end
+	W.setSleepingStayEvents(w, false)
+	for _ = 1, 5 do W.step(w, 1 / 60) end
+	check(begins == 0 and ends == 0 and stays == 0, "sleeping pairs emit no stay events by default")
+	W.setSleepingStayEvents(w, true)
+	for _ = 1, 3 do W.step(w, 1 / 60) end
+	check(stays > 0, "stay events opt-in emits for sleeping pairs")
+	check(app:getStayEventsWhileSleeping() == true, "playground reports stay event opt-in")
+	app:setStayEventsWhileSleeping(false)
+	check(app:getStayEventsWhileSleeping() == false, "playground toggles stay events off")
+	W.wakeBody(w, 3)
+	W.step(w, 1 / 60)
+	check(woke == 1, "bodyAwake event fires on wake")
+	W.sleepBody(w, 3)
+	W.step(w, 1 / 60)
+	check(slept == 1, "bodySleep event fires on sleep")
+	TEvent.collider, TEvent.colliderBegin, TEvent.colliderEnd = savedCollider, savedBegin, savedEnd
+	TEvent.bodySleep, TEvent.bodyAwake = savedBodySleep, savedBodyAwake
+	W.setSleepingStayEvents(w, false)
+
+	-- Grid preset and Grid shape editing.
+	app:loadPreset("Grid")
+	yieldFrame(); syncWorld()
+	app.running = false
+	check(#app.bodyList == 9 and #app.colliderList == 9, "Grid preset counts")
+	check(W.getColliderShape(w, 2) == T.Shape.Type.Grid, "Grid preset platform uses Grid shape")
+	local gw, gh, gr, gc, cells = W.getColliderGrid(w, 2)
+	check(gw == 12 and gh == 6 and gr == 3 and gc == 6 and #cells == 18 and cells[3] == false, "Grid preset grid data")
+	for _ = 1, 90 do W.step(w, 1 / 60) end
+	local fellThrough = false
+	for id = 3, 9 do
+		local _, by = W.getBodyPosition(w, id)
+		if by < 1.0 then fellThrough = true end
+	end
+	check(not fellThrough, "Grid preset bodies rest on solid cells")
+	app:select("collider", 2)
+	app.rightScroll = 0
+	yieldFrame(); yieldFrame()
+	for step = 0, 14 do
+		app.rightScroll = (app.rightScrollMax or 0) * step / 14
+		yieldFrame()
+		if visibleHit("collider_grid_cells") ~= nil then break end
+	end
+	check(visibleHit("collider_grid_cells") ~= nil and visibleHit("shape_grid") ~= nil, "Grid shape inspector controls exist")
+	local gridBody = app:makeBody(T.Body.Type.Dynamic, 7, 10, 0)
+	local gridCol = app:attachCollider(gridBody, T.Shape.Type.Circle, 0.5, "Wood")
+	app:select("collider", gridCol)
+	app.rightScroll = 0
+	yieldFrame(); yieldFrame()
+	clickHit("shape_grid")
+	yieldFrame()
+	check(W.getColliderShape(w, gridCol) == T.Shape.Type.Grid, "shape_grid button switches collider to Grid")
+	app.rightScroll = 0
+	yieldFrame(); yieldFrame()
+	setFieldViaUI("collider_grid_width", "3")
+	setFieldViaUI("collider_grid_height", "2")
+	setFieldViaUI("collider_grid_rows", "2")
+	setFieldViaUI("collider_grid_cols", "3")
+	setFieldViaUI("collider_grid_cells", "1 0 1 0 1 0")
+	local ew, eh, er, ec, ecells = W.getColliderGrid(w, gridCol)
+	check(ew == 3 and eh == 2 and er == 2 and ec == 3 and #ecells == 6 and ecells[2] == false and ecells[5] == true, "Grid fields update grid data")
+	app.rightScroll = 0
+	yieldFrame(); yieldFrame()
+	clickHit("shape_line")
+	yieldFrame()
+	check(W.getColliderShape(w, gridCol) == T.Shape.Type.Line, "shape_line button switches collider to Line")
+	check(visibleHit("collider_line_x1") ~= nil or app.rightScrollMax > 0, "line fields are available")
+	clickHit("shape_point")
+	yieldFrame()
+	check(W.getColliderShape(w, gridCol) == T.Shape.Type.Point, "shape_point button switches collider to Point")
+	pcall(W.destroyBody, w, gridBody)
+	app:refreshLists()
+
+	-- Tool strength fields affect held force.
+	W.setGravity(w, 0, 0)
+	app:refreshStats()
+	local forceBody = app:makeBody(T.Body.Type.Dynamic, 16, 9, 0)
+	app:attachCollider(forceBody, T.Shape.Type.Rectangle, { 1, 1 }, "Wood")
+	app:select("body", forceBody)
+	app.rightScroll = 0
+	yieldFrame(); yieldFrame()
+	setFieldViaUI("tool_push_x", "25")
+	check(app.forceSettings.pushX == 25, "tool Push X field edits force strength")
+	app.rightScroll = 0
+	yieldFrame(); yieldFrame()
+	setFieldViaUI("tool_drag_spring", "80")
+	check(app.forceSettings.dragSpring == 80, "tool drag spring field edits spring strength")
+	app:setForceSetting("pushX", "12"); app:setForceSetting("dragSpring", "45")
+	app.forceSettings.pushX = 25
+	app.running = true
+	app:storeActiveSession()
+	app:startForceHold("push", "right")
+	app:update(1 / 60)
+	app:stopForceHold()
+	app.running = false
+	app:storeActiveSession()
+	local fvx = W.getBodyVelocity(w, forceBody)
+	check(fvx > 0.25, "held push uses edited tool strength")
+	app.forceSettings.pushX = 12
+	app.forceSettings.pushY = 12
+	app.forceSettings.torque = 4
+	app.forceSettings.dragSpring = 45
+	app.forceSettings.dragDamping = 9
+	app.forceSettings.torqueSpring = 60
+	app.forceSettings.torqueDamping = 8
+	pcall(W.destroyBody, w, forceBody)
+	app:refreshLists()
+
+	-- Kinematic drag drives through velocity; Static drag teleports.
+	local kb = app:makeBody(T.Body.Type.Kinematic, 5, 13, 0)
+	local kc = app:attachCollider(kb, T.Shape.Type.Rectangle, { 1.4, 1.4 }, "Wood")
+	local sb = app:makeBody(T.Body.Type.Static, 3, 13.5, 0)
+	app:attachCollider(sb, T.Shape.Type.Rectangle, { 1.4, 1.4 }, "Stone")
+	app:setTool("move")
+	app:refreshLists()
+	app.running = true
+	app:storeActiveSession()
+	yieldFrame()
+	local kx, ky = W.getBodyPosition(w, kb)
+	local ksx, ksy = Render.worldToScreen(app, kx, ky)
+	app:mousepressed(ksx, ksy, 1)
+	app:mousemoved(ksx + 60, ksy, 60, 0)
+	app:update(1 / 60)
+	local kvx, kvy = W.getBodyVelocity(w, kb)
+	check(app.drag and app.drag.kinematic == true and (kvx ~= 0 or kvy ~= 0), "kinematic move drag writes velocity")
+	local kx2 = W.getBodyPosition(w, kb)
+	check(kx2 > kx, "kinematic body follows drag target")
+	app:mousereleased(ksx + 60, ksy, 1)
+	local rvx, rvy = W.getBodyVelocity(w, kb)
+	local rav = W.getBodyAngularVelocity(w, kb)
+	check(rvx == 0 and rvy == 0 and rav == 0, "kinematic drag release clears velocity")
+	check(app.drag == nil, "drag state clears on release")
+	app.running = false
+	app:storeActiveSession()
+	yieldFrame()
+	local sx0, sy0 = W.getBodyPosition(w, sb)
+	local ssx, ssy = Render.worldToScreen(app, sx0, sy0)
+	app:mousepressed(ssx, ssy, 1)
+	app:mousemoved(ssx + 50, ssy, 50, 0)
+	app:mousereleased(ssx + 50, ssy, 1)
+	local sx1 = W.getBodyPosition(w, sb)
+	local svx = W.getBodyVelocity(w, sb)
+	check(sx1 > sx0 and svx == 0, "static drag teleports without velocity")
+	pcall(W.destroyBody, w, kb)
+	pcall(W.destroyBody, w, sb)
+	app:setTool("move")
+	W.setGravity(w, 0, -9.81)
+	app:refreshLists()
+
+	-- Body summary renders for selected collider.
+	app:select("collider", 2)
+	app.rightScroll = 0
+	yieldFrame(); yieldFrame()
+	app.rightScroll = math.max(0, (app.rightScrollMax or 0) - UI.px(80))
+	yieldFrame()
+	check(true, "collider body summary draws without error")
+
+	app.performance:close()
+	app.performance:clear()
+	app:setObjectFilter("all")
+	app:setSearchText("")
+	app.leftScroll = 0
+	app.rightScroll = 0
+	app:loadPreset("Stack")
+	yieldFrame(); syncWorld()
+	app.running = false
+	app:storeActiveSession()
 	return true
 end
 

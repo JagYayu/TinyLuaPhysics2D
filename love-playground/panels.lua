@@ -333,7 +333,10 @@ local function drawLeft(app, layout)
 	end)
 	local mountedCount = 0
 	if app.scriptMounts then for _ in pairs(app.scriptMounts) do mountedCount = mountedCount + 1 end end
-	ui:button(mountedCount > 0 and t("Script editor (%d)", mountedCount) or "Script editor", x, y, w, size.controlSm, function() app:openScriptEditor() end, { variant = "secondary", small = true, name = "scripts_open", rawLabel = true, icon = "save", padX = 6 })
+	local toolGap = UI.px(6)
+	local toolHalf = math.floor((w - toolGap) * 0.5)
+	ui:button(mountedCount > 0 and t("Script editor (%d)", mountedCount) or "Script editor", x, y, toolHalf, size.controlSm, function() app:openScriptEditor() end, { variant = "secondary", small = true, name = "scripts_open", rawLabel = true, icon = "save", padX = 4 })
+	ui:button("Monitor", x + toolHalf + toolGap, y, w - toolHalf - toolGap, size.controlSm, function() app:openPerformanceMonitor() end, { variant = "secondary", small = true, name = "perf_open", icon = "bolt", padX = 4 })
 	y = y + size.controlSm + UI.px(4)
 	if #sessions > (app.SESSION_WARNING_THRESHOLD or 2) then
 		y = ui:wrapText("Warning: many worlds are open. Running several worlds at once can cause severe lag.", x, y, w, theme.warning, "small") + space.xs
@@ -483,17 +486,18 @@ local function drawShapeSection(app, kind, id, x, y, w)
 	local defs = {
 		{ "None", "none", "shape_none" }, { "Circle", "circle", "shape_circle" }, { "Rect", "rectangle", "shape_rect" },
 		{ "Poly", "polygon", "shape_poly" }, { "Point", "point", "shape_point" }, { "Line", "line", "shape_line" },
+		{ "Grid", "grid", "shape_grid" },
 	}
 	for i = 1, #defs do
 		local def = defs[i]
-		local active = (def[2] == "none" and shape == T.Shape.Type.None) or (def[2] == "circle" and shape == T.Shape.Type.Circle) or (def[2] == "rectangle" and shape == T.Shape.Type.Rectangle) or (def[2] == "polygon" and shape == T.Shape.Type.Polygon) or (def[2] == "point" and shape == T.Shape.Type.Point) or (def[2] == "line" and shape == T.Shape.Type.Line)
+		local active = (def[2] == "none" and shape == T.Shape.Type.None) or (def[2] == "circle" and shape == T.Shape.Type.Circle) or (def[2] == "rectangle" and shape == T.Shape.Type.Rectangle) or (def[2] == "polygon" and shape == T.Shape.Type.Polygon) or (def[2] == "point" and shape == T.Shape.Type.Point) or (def[2] == "line" and shape == T.Shape.Type.Line) or (def[2] == "grid" and shape == T.Shape.Type.Grid)
 		local bx = x + ((i - 1) % 3) * (bw + gap)
 		local by = y + math.floor((i - 1) / 3) * (size.controlSm + UI.px(4))
 		ui:button(def[1], bx, by, bw, size.controlSm, function() app:setShape(kind, id, def[2]) end, {
 			variant = "segment", active = active, small = true, name = def[3],
 		})
 	end
-	y = y + size.controlSm * 2 + UI.px(4) + UI.px(6)
+	y = y + math.ceil(#defs / 3) * (size.controlSm + UI.px(4)) + UI.px(2)
 	local names = app.predefinedShapeNames or {}
 	if #names > 0 then
 		local pw = math.floor((w - gap * (#names - 1)) / #names)
@@ -522,10 +526,72 @@ local function drawShapeSection(app, kind, id, x, y, w)
 		y = addField(ui, kind .. "_line_x2", "X2", fmt(data[3]), x, y, w, UI.px(86), function(text) app:setFieldValue(kind, id, "line_x2", text) end)
 		y = addField(ui, kind .. "_line_y2", "Y2", fmt(data[4]), x, y, w, UI.px(86), function(text) app:setFieldValue(kind, id, "line_y2", text) end)
 		y = ui:wrapText("Local-space endpoints. A line is a zero-width segment; it never collides with another line or a point.", x, y, w, theme.textMuted, "small") + UI.px(4)
+	elseif shape == T.Shape.Type.Grid then
+		local gw, gh, grows, gcols, gcells
+		if isCollider then gw, gh, grows, gcols, gcells = W.getColliderGrid(wid, id) else gw, gh, grows, gcols, gcells = W.getTriggerGrid(wid, id) end
+		local gridGap = UI.px(4)
+		local cellW = math.floor((w - gridGap) / 2)
+		local function gridField(label, fieldName, text, col)
+			return ui:field(label, kind .. "_grid_" .. fieldName, text, x + col * (cellW + gridGap), y, cellW, function(value) app:setFieldValue(kind, id, "grid_" .. fieldName, value) end)
+		end
+		local bottomA = gridField("Width", "width", fmt(gw), 0)
+		local bottomB = gridField("Height", "height", fmt(gh), 1)
+		y = math.max(bottomA, bottomB) + UI.px(4)
+		bottomA = gridField("Rows", "rows", tostring(grows), 0)
+		bottomB = gridField("Cols", "cols", tostring(gcols), 1)
+		y = math.max(bottomA, bottomB) + UI.px(4)
+		local cellText = {}
+		for i = 1, #gcells do cellText[i] = gcells[i] and "1" or "0" end
+		y = addField(ui, kind .. "_grid_cells", "Cells", table.concat(cellText, " "), x, y, w, UI.px(86), function(text) app:setFieldValue(kind, id, "grid_cells", text) end, { mono = true })
+		y = ui:wrapText("Row-major top to bottom. 1 = solid cell, 0 = empty cell. Width/Height are the whole grid; Rows/Cols evenly divide it.", x, y, w, theme.textMuted, "small") + UI.px(4)
 	else
 		y = ui:wrapText("No geometry. Pick a shape above to enable physics for this collider.", x, y, w, theme.textMuted, "small") + UI.px(4)
 	end
 	return y + UI.px(2)
+end
+
+local function formatIDList(list)
+	if not list or #list == 0 then return "-" end
+	local parts = {}
+	for i = 1, #list do parts[i] = tostring(list[i]) end
+	return table.concat(parts, ", ")
+end
+
+local function drawBodySummary(app, bodyID, x, y, w, labelW)
+	local ui, T, W, wid = app.ui, app.T, app.T.World, app.worldID
+	if not bodyID or bodyID == 0 or not W.hasBody(wid, bodyID) then return y end
+	y = section(ui, "BODY INFO", x, y)
+	local function row(label, value)
+		ui:print(label, x, y, theme.textMuted, "small")
+		ui:print(tostring(value), x + labelW, y, theme.text, "normal", true)
+		y = y + size.field + UI.px(6)
+	end
+	local bodyType = W.getBodyType(wid, bodyID)
+	local bodyName = app:getObjectName("body", bodyID)
+	row("Body", bodyName and (bodyName .. " (#" .. tostring(bodyID) .. ")") or t("Body #%d", bodyID))
+	row("Type", bodyTypeLabel(T, bodyType))
+	local materials = {}
+	local seen = {}
+	for _, colliderID in ipairs(W.getBodyColliderIDs(wid, bodyID) or {}) do
+		local ok, matName = pcall(T.Material.getName, W.getColliderMaterial(wid, colliderID))
+		if ok and matName and not seen[matName] then seen[matName] = true; materials[#materials + 1] = matName end
+	end
+	row("Materials", #materials > 0 and table.concat(materials, ", ") or "-")
+	local mass, inverseMass = W.getBodyMass(wid, bodyID)
+	local inertia, inverseInertia = W.getBodyAngularMass(wid, bodyID)
+	row("Mass", t("%.4g (1/m %.4g)", mass, inverseMass))
+	row("Angular mass", t("%.4g (1/I %.4g)", inertia, inverseInertia))
+	row("Linear drag", fmt(W.getBodyLinearDrag(wid, bodyID)))
+	row("Angular drag", fmt(W.getBodyAngularDrag(wid, bodyID)))
+	row("Collider IDs", formatIDList(W.getBodyColliderIDs(wid, bodyID)))
+	row("Trigger IDs", formatIDList(W.getBodyTriggerIDs(wid, bodyID)))
+	row("Joint IDs", formatIDList(W.getBodyJointIDs(wid, bodyID)))
+	local fx, fy = W.getBodyForce(wid, bodyID)
+	row("Force", fmt(fx) .. ", " .. fmt(fy))
+	row("Torque", fmt(W.getBodyTorque(wid, bodyID)))
+	row("Sleep time", fmt(W.getBodySleepTime(wid, bodyID)))
+	row("Awake", W.isBodyAwake(wid, bodyID) and t("yes") or t("no"))
+	return y
 end
 
 local function drawJointInspector(app, id, x, y, w, labelW)
@@ -608,6 +674,10 @@ local function drawJointInspector(app, id, x, y, w, labelW)
 	elseif jointType == T.Joint.Type.Weld then
 		y = ui:wrapText("A weld locks the relative position and angle of the two bodies.", x, y, w, theme.textSecondary, "small") + space.sm
 	end
+	y = y + space.sm
+	local body1, body2 = W.getJointBodies(wid, id)
+	if body1 and body1 ~= 0 then y = drawBodySummary(app, body1, x, y, w, labelW) + space.sm end
+	if body2 and body2 ~= 0 then y = drawBodySummary(app, body2, x, y, w, labelW) + space.sm end
 	ui:button("Delete Joint", x, y, w, size.controlSm, function() app:deleteSelection() end, { variant = "danger", small = true, name = "delete_joint" })
 	y = y + size.controlSm
 	return y
@@ -617,6 +687,24 @@ local function drawInspector(app, layout, x, y, w)
 	local ui, T, W, wid = app.ui, app.T, app.T.World, app.worldID
 	local kind, id = app.selection.kind, app.selection.id
 	local labelW = UI.px(104)
+	local toolCol = math.floor((w - UI.px(8)) * 0.5)
+	local function toolField(idName, label, value, fieldName, col)
+		return ui:field(label, idName, fmt(value), x + col * (toolCol + UI.px(8)), y, toolCol, function(text) app:setForceSetting(fieldName, text) end)
+	end
+	y = section(ui, "TOOL STRENGTH", x, y)
+	local fs = app.forceSettings or {}
+	local bottomLeft = toolField("tool_push_x", "Push X", fs.pushX, "pushX", 0)
+	local bottomRight = toolField("tool_push_y", "Push Y", fs.pushY, "pushY", 1)
+	y = math.max(bottomLeft, bottomRight) + UI.px(4)
+	bottomLeft = toolField("tool_torque", "Torque", fs.torque, "torque", 0)
+	bottomRight = toolField("tool_drag_damping", "Drag damping", fs.dragDamping, "dragDamping", 1)
+	y = math.max(bottomLeft, bottomRight) + UI.px(4)
+	bottomLeft = toolField("tool_drag_spring", "Drag spring", fs.dragSpring, "dragSpring", 0)
+	bottomRight = toolField("tool_torque_damping", "Spin damping", fs.torqueDamping, "torqueDamping", 1)
+	y = math.max(bottomLeft, bottomRight) + UI.px(4)
+	bottomLeft = toolField("tool_torque_spring", "Spin spring", fs.torqueSpring, "torqueSpring", 0)
+	y = bottomLeft + UI.px(4)
+	y = y + space.sm
 	if not kind then
 		local emptyBottom = ui:emptyState(
 			"Nothing selected",
@@ -674,7 +762,13 @@ local function drawInspector(app, layout, x, y, w)
 		else
 			ui:print("State: Prescribed motion", x, y, theme.textMuted, "small")
 		end
-		y = y + ui.fonts.small:getHeight() + UI.px(6)
+		y = y + ui.fonts.small:getHeight() + UI.px(4)
+		if bodyType == T.Body.Type.Static then
+			y = ui:wrapText("Static body: never integrated and not affected by gravity or collisions. Move/Rotate teleport it directly; it still pushes Dynamic bodies out of its shape.", x, y, w, theme.textMuted, "small") + UI.px(6)
+		elseif bodyType == T.Body.Type.Kinematic then
+			y = ui:wrapText("Kinematic body: ignores gravity and collisions, but follows its velocity and angular velocity. Move/Rotate drive it through those velocities so it pushes Dynamic bodies.", x, y, w, theme.textMuted, "small") + UI.px(6)
+		end
+		y = y + UI.px(4)
 		local btnW = math.floor((w - space.sm) * 0.5)
 		ui:button("Wake", x, y, btnW, size.controlSm, function()
 			local ok, err = pcall(W.wakeBody, wid, id)
@@ -749,6 +843,8 @@ local function drawInspector(app, layout, x, y, w)
 		y = drawShapeSection(app, "collider", id, x, y, w)
 		ui:toggle("Serializable", x, y + UI.px(2), w, W.getColliderSerializable(wid, id), function() app:setFieldValue("collider", id, "serializable", tostring(not W.getColliderSerializable(wid, id))) end)
 		y = y + size.toggle + UI.px(6)
+		y = y + space.sm
+		y = drawBodySummary(app, W.getColliderBody(wid, id), x, y, w, labelW) + space.sm
 		ui:button("Delete Collider", x, y, w, size.controlSm, function() app:deleteSelection() end, { variant = "danger", small = true, name = "delete_collider" })
 		y = y + size.controlSm
 		return y
@@ -782,6 +878,8 @@ local function drawInspector(app, layout, x, y, w)
 		y = drawShapeSection(app, "trigger", id, x, y, w)
 		ui:toggle("Serializable", x, y + UI.px(2), w, W.getTriggerSerializable(wid, id), function() app:setFieldValue("trigger", id, "serializable", tostring(not W.getTriggerSerializable(wid, id))) end)
 		y = y + size.toggle + UI.px(6)
+		y = y + space.sm
+		y = drawBodySummary(app, bodyID, x, y, w, labelW) + space.sm
 		ui:button("Delete Trigger", x, y, w, size.controlSm, function() app:deleteSelection() end, { variant = "danger", small = true, name = "delete_trigger" })
 		y = y + size.controlSm
 		return y
@@ -878,7 +976,17 @@ local function drawDebugTab(app, layout, x, y, w)
 		ui:toggle(item[2], bx, by, colW, app.debug[item[1]], function() app:toggleDebug(item[1]) end, { small = true })
 	end
 	y = y + math.ceil(#toggles / 2) * (size.toggle + UI.px(2)) + UI.px(2)
+	y = section(ui, "EVENTS", x, y)
+	local stayEnabled = false
+	if app.getStayEventsWhileSleeping then stayEnabled = app:getStayEventsWhileSleeping() == true end
+	ui:toggle("Stay events while sleeping", x, y, w, stayEnabled, function()
+		app:setStayEventsWhileSleeping(not app:getStayEventsWhileSleeping())
+	end, { name = "stay_events_sleeping" })
+	y = y + size.toggle + space.sm
+	y = ui:wrapText("By default collider stay and trigger stay callbacks only fire for pairs containing an awake Dynamic body. Enable this to keep emitting them while both bodies sleep. Begin/end events and bodyAwake/bodySleep events are always emitted; scripts can poll sleeping bodies manually in update().", x, y, w, theme.textMuted, "small") + space.md
 	y = section(ui, "PERFORMANCE", x, y)
+	ui:button("Open performance monitor", x, y, w, size.controlSm, function() app:openPerformanceMonitor() end, { variant = "secondary", small = true, name = "perf_open_debug", icon = "bolt" })
+	y = y + size.controlSm + UI.px(6)
 	local stats = app.stats
 	local lineStep = ui.fonts.small:getHeight() + UI.px(4)
 	ui:print(t("FPS %d   physics %.3f ms   last steps %d", stats.fps or 0, stats.physicsMs or 0, stats.lastSteps or 0), x, y, theme.text, "small", true)

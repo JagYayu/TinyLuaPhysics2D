@@ -408,7 +408,7 @@ over recomputing values in hot loops.
   `--selftest --engine=standard|minified` (set `APPDATA` to a writable workspace
   directory under the sandbox). The playground reads `dist/` directly, so no
  copy/sync step is needed after building. Keep smoke at 45 checks and selftest
-  at 2057 checks. When adding public World/Body/Collider/Trigger/Joint APIs, expose
+  at 2195 checks. When adding public World/Body/Collider/Trigger/Joint APIs, expose
   OO wrappers and playground controls if applicable.
 - New API changes require updating `.tools/dev/tests/` suites (`test_collider.lua`,
   `test_trigger.lua`, `test_layer.lua`, `test_event.lua`, `test_serialize_v07.lua`,
@@ -574,7 +574,7 @@ over recomputing values in hot loops.
 - Maintain per-world index lists instead of scanning every body/collider: dynamicBodyIDs, kinematicBodyIDs, shaped Static collider list (staticShapedColliderIDs + index), dirtyColliderIDs, activeColliderIDs, and boundaryBodyIDs. Keep them in sync in create/destroy/clear/restore/attach/remove/shape changes.
 - Queue a collider only when its transform/AABB changes (markShapeCacheDirty(cache, worldData, colliderID) with dirtyQueued guard); sync the queue at the start of broadphase/trigger events and never allocate a new list per step.
 - Cache material validation behind physicsInternal.materialsRevision and worldData.materialValidationDirty; bump the revision in Material.register/reset/deserialize and mark the world dirty on collider material/attach/shape changes.
-- Regression coverage lives in .tools/dev/tests/test_world_optimization.lua; behaviour must remain identical to full scans. Verification gates: 5130 engine tests across 18 configs and 30 files.
+- Regression coverage lives in .tools/dev/tests/test_world_optimization.lua; behaviour must remain identical to full scans. Verification gates: 5400 engine tests across 18 configs and 32 files.
 
 ### Point/Line shapes, geometry wake and large-scene UI (v0.11.3)
 
@@ -582,5 +582,16 @@ over recomputing values in hot loops.
 - Any collider geometry mutation (shape, local position/rotation, rebind) must collect the old AABB, current contact/joint islands and the new AABB, wake the Dynamic bodies in that set, then reset contacts. Trigger mutations never wake colliders. Keep the helper logic on `worldInternal` (no new top-level locals; Lua 5.1 has a ~200-local main-chunk limit).
 - Playground large scenes: never build per-frame full lists of object hit buttons. `panels.lua` `drawList` creates only visible rows and records `app.listVirtualStats`; `render.lua` culls by visible world bounds and records `app.renderStats`. Throttle automatic refresh (`App:refreshLists`/`refreshStats` at most every 0.15 s) and keep `logQuiet` event classes counting without logging.
 - File opening on Windows must load `shell32` with `ffi.load` before calling `ShellExecuteW` and resolve symbols in `Platform.checkWindowsOpener()`; keep the `explorer.exe` fallback. `openDirectory` remains injectable (`opener`, `dryRun`) for tests.
-- Verification gates: LOVE smoke 45 / selftest 2057 both builds and packaged `.love`/fused exe; engine suite 5130 tests across 18 configs and 30 files; globals audit GSET=0; StyLua check; README examples; rockspec lint.
+- Verification gates: LOVE smoke 45 / selftest 2195 both builds and packaged `.love`/fused exe; engine suite 5400 tests across 18 configs and 32 files; globals audit GSET=0; StyLua check; README examples; rockspec lint.
 - Planning: use the planning-with-files skill. Initialize with `powershell.exe -NoProfile -ExecutionPolicy Bypass -File <skill>/scripts/init-session.ps1 "<task>"` (execution policy blocks direct `&` in this environment); validate with `check-complete.ps1 -Validate -PlanFile <abs path>`; keep `.planning/` untracked/local.
+
+
+### Grid shape, sleep events and restricted wake (v0.12.0)
+
+- **Grid shape.** `Shape.Type.Grid = 6`; payload `{width, height, rows, cols, cells}` with contiguous boolean cells in row-major order (top row first), `rows * cols <= 65536` and equal cell size `width/cols` × `height/rows`. Keep predefined grids in the Shape registry and serialize them alongside polygons (`grids` is optional when reading older Shape snapshots). Solid cells are independent convex blocks: mass = density × solid area, inertia sums each solid cell's area moment about the collider origin. Grid CCD sweeps are skipped; strict zero-area rules stay unchanged.
+- **Events.** Add `Event.bodyAwake` / `Event.bodySleep` for Dynamic transitions, queued and dispatched before collider/trigger events at the end of the substep. Stay callbacks (`collider`/`trigger`) default to skipping pairs with no awake Dynamic member; keep pair tracking so wake resumes stay without duplicate begin. Per-world `setSleepingStayEvents(true)` restores the old behavior. `shapeOverlap` must implement Grid via the same strict rules for triggers.
+- **Wake propagation.** Before mutating a body pose/rotation/velocity, force/impulse, Static/Kinematic pose or collider geometry, collect the affected sleeping island (old/new AABB overlaps plus contact/joint BFS). An already-awake Dynamic body returns an empty wake set immediately; Static/Kinematic edits wake touching/joint-connected sleepers. Keep helper logic in `worldInternal`/do-blocks (no new top-level locals).
+- **Line-polygon contacts.** `collisionLineWithPolygon` performs a strict supporting-line separation test, computes per-clipped-point depth relative to the selected face, drops boundary-only points, and prefers the prior normal on depth ties. Both manifold builders and hysteresis inputs live on `physicsInternal`; regression tests cover 45-degree corners, reversed collider order and resting/sliding.
+- **Playground.** Keep HUD Awake Dynamic-only, show mouse world coordinates, and remove the redundant speed multiplier. The Performance Monitor is an overlay in `performance.lua` with ring buffers; never force GC. Tool Strength fields feed the same `forceSettings` used by hold forces and Push/Torque drags. Kinematic Move/Rotate dragging writes velocity/angular velocity and clears it on release; Static stays teleport-only. Collider/trigger/joint inspectors append a read-only BODY INFO summary. `scripts/sleep_watch.lua` is the reference sleep-event sample.
+- **Verification gates.** Engine suite 5400 tests across 18 configurations and 32 files; LOVE smoke 45 / selftest 2195 for standard, minified and packaged builds; globals audit GSET=0; StyLua check; README examples; rockspec lint.
+- **Planning.** Use the planning-with-files skill. Initialize with `powershell.exe -NoProfile -ExecutionPolicy Bypass -File <skill>/scripts/init-session.ps1 "<task>"` (execution policy blocks direct `&` in this environment); validate with `check-complete.ps1 -Validate -PlanFile <abs path>`; keep `.planning/` untracked/local.

@@ -371,7 +371,7 @@ text in secondary colour. Empty logs show a one-line explanation.
 | `fonts.lua`, `fonts/` | Font discovery from `.ttf`/`.otf`, bundled Noto Sans SC font + OFL license |
 | `savedir.lua` | Configurable save root, path validation, writability probes, atomic-write fallback, config |
 | `icons.lua`, `assets/` | Vector icons and app icon |
-| `selftest.lua`, `smoke.lua` | Automated LOVE checks; selftest 2057 checks across both engine builds |
+| `selftest.lua`, `smoke.lua` | Automated LOVE checks; selftest 2195 checks across both engine builds |
 
 ## Verification
 
@@ -421,3 +421,14 @@ The engine tracks Dynamic and Kinematic bodies, shaped Static colliders, boundar
 - **Wake propagation.** Collider geometry changes (shape, local pose, owner rebind) wake Dynamic bodies in the old/new AABB plus contact/joint islands before resetting contacts. Trigger edits do not wake bodies.
 - **Folder actions.** `platform.lua` loads `shell32` and `kernel32` with `ffi.load` and resolves symbols before any open action, with an explorer fallback.
 - **Verification.** LOVE smoke 45 / selftest 2057 for standard, minified, packaged `.love` and fused executable; engine suite 5130 tests (30 files).
+
+
+## v0.12.0 grid shapes, sleep events and the performance monitor
+
+- **HUD** — the redundant speed multiplier is removed; **Awake** counts only Dynamic bodies (Static/Kinematic always report awake in the engine but are not shown as awake); a fourth row shows the mouse world position, or `Mouse --` when the pointer is outside the viewport. The HUD width is responsive (`min(px(580), viewport width)`).
+- **Performance Monitor overlay** (`performance.lua`) — a dedicated full-screen overlay opened from the left-panel **Monitor** button or the Debug tab. Four large line charts show Script callbacks, Engine physics, Frame total and Lua memory KB (from `collectgarbage("count")`, never forced GC) with current/avg/max values, 240-sample ring buffers, and localized Clear/Pause/Close buttons. The overlay runs the same theme tokens as the rest of the window and blocks scene input while open.
+- **Tool Strength** — the Inspector top section exposes Push X/Y, Torque, drag spring/damping and spin spring/damping fields. Hold-to-apply buttons, arrow-key forces and the Push/Torque drag tools all read the same `app.forceSettings` values, so strength is editable live without recompiling constants.
+- **Grid shape UI** — the Shape section has None/Circle/Rect/Poly/Point/Line/Grid in a three-column grid; Grid rows show width, height, rows, cols and a comma-separated cells field (row-major, top row first). Solid cells render as filled cell quads; triggers render dashed cells; picking tests the cell under the pointer; the Scale tool scales the footprint. The **Grid** preset demonstrates holes, ledges and stacked bodies.
+- **Body summary** — selecting a collider, trigger or joint shows a read-only **BODY INFO** section under the editable properties: belonging body, type, combined material summary, mass, angular mass, linear/angular drag, collider IDs, trigger IDs, joint IDs, force, torque, sleep time and awake state. Static/Kinematic notes explain that Static teleports on tool drags while Kinematic writes velocity/angular velocity and pushes Dynamic bodies.
+- **Sleep-aware events** — the Debug tab exposes a **Stay events while sleeping** toggle (calls `World.setSleepingStayEvents`). Default stay callbacks skip pairs with no awake Dynamic body; begin/end still fire and resume stay after wake without a duplicate begin. `scripts/sleep_watch.lua` demonstrates polling sleeping bodies in `update` and drawing badges in `render`.
+- **Verification** — LOVE smoke 45 / selftest 2195 for standard, minified and packaged builds; engine suite 5400 tests across 18 configurations and 32 files.

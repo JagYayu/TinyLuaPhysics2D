@@ -254,7 +254,55 @@ local function triggerWorldShape(app, triggerID)
 	return nil
 end
 
+local function drawGridCells(app, kind, id, fillColor, lineAlpha, lineColor, lineWidth)
+	local T, W, wid = app.T, app.T.World, app.worldID
+	local isCollider = kind == "collider"
+	local bodyID = isCollider and W.getColliderBody(wid, id) or W.getTriggerBody(wid, id)
+	if not bodyID or bodyID == 0 then return false end
+	local width, height, rows, cols, cells
+	local lx, ly, localRotation
+	if isCollider then
+		width, height, rows, cols, cells = W.getColliderGrid(wid, id)
+		lx, ly = W.getColliderLocalPosition(wid, id)
+		localRotation = W.getColliderLocalRotation(wid, id)
+	else
+		width, height, rows, cols, cells = W.getTriggerGrid(wid, id)
+		lx, ly = W.getTriggerLocalPosition(wid, id)
+		localRotation = W.getTriggerLocalRotation(wid, id)
+	end
+	if not width then return false end
+	local bx, by = W.getBodyPosition(wid, bodyID)
+	local bodyRotation = W.getBodyRotation(wid, bodyID)
+	local cellW, cellH = width / cols, height / rows
+	local function cellPoint(column, row)
+		local x = -width * 0.5 + column * cellW
+		local y = height * 0.5 - row * cellH
+		local c, s = math.cos(localRotation), math.sin(localRotation)
+		local pxPos, pyPos = lx + c * x - s * y, ly + s * x + c * y
+		local cb, sb = math.cos(bodyRotation), math.sin(bodyRotation)
+		return bx + cb * pxPos - sb * pyPos, by + sb * pxPos + cb * pyPos
+	end
+	local drawn = 0
+	for row = 0, rows - 1 do
+		for col = 0, cols - 1 do
+			if cells[row * cols + col + 1] == true then
+				drawn = drawn + 1
+				local x1, y1 = cellPoint(col, row)
+				local x2, y2 = cellPoint(col + 1, row)
+				local x3, y3 = cellPoint(col + 1, row + 1)
+				local x4, y4 = cellPoint(col, row + 1)
+				drawWorldPolygon(app, { { x1, y1 }, { x2, y2 }, { x3, y3 }, { x4, y4 } }, fillColor, lineAlpha, lineColor, lineWidth or lines.normal)
+			end
+		end
+	end
+	return drawn > 0
+end
+
 local function drawTriggerShape(app, triggerID, fillColor, fillAlpha, lineColor, lineWidth, active)
+	local shape = app.T.World.getTriggerShape(app.worldID, triggerID)
+	if shape == app.T.Shape.Type.Grid then
+		return drawGridCells(app, "trigger", triggerID, fillColor or lineColor, (fillAlpha or 0.2) * 0.7, lineColor, lineWidth)
+	end
 	local kind, first, second, third, fourth = triggerWorldShape(app, triggerID)
 	if not kind then return false end
 	if kind == "point" then
@@ -332,6 +380,9 @@ local function drawColliderShape(app, colliderID, lineColor, fillColor, fillAlph
 	if not bodyID or bodyID == 0 then return false end
 	local shape = W.getColliderShape(wid, colliderID)
 	if shape == T.Shape.Type.None then return false end
+	if shape == T.Shape.Type.Grid then
+		return drawGridCells(app, "collider", colliderID, fillColor or lineColor, fillAlpha or 0.16, lineColor, lineWidth)
+	end
 	if shape == T.Shape.Type.Point then
 		local pxPos, pyPos = W.getColliderPoint(wid, colliderID)
 		if not pxPos then return false end
@@ -626,11 +677,11 @@ local function drawHUD(app, v)
 	local pad = space.md
 	local panelX = v.x + space.md
 	local panelY = v.y + space.md
-	local panelW = math.min(px(520), v.w - space.xl)
+	local panelW = math.min(px(580), v.w - space.xl)
 	local pillH = px(24)
 	local smallH = ui.fonts.small:getHeight()
 	local showWarning = app.sessions and #app.sessions > (app.SESSION_WARNING_THRESHOLD or 2)
-	local panelH = pad * 2 + pillH + px(4) + smallH + px(2) + smallH + (showWarning and (smallH + px(3)) or 0)
+	local panelH = pad * 2 + pillH + px(4) + smallH + px(2) + smallH + px(2) + smallH + (showWarning and (smallH + px(3)) or 0)
 	ui:shadow(panelX, panelY, panelW, panelH, radius.lg, "sm")
 	ui:rect(panelX, panelY, panelW, panelH, radius.lg, V.hudSurface, 0.96)
 	ui:strokeRect(panelX, panelY, panelW, panelH, radius.lg, V.hudBorder, tokens.borderWidth)
@@ -654,11 +705,21 @@ local function drawHUD(app, v)
 	ui:print(ui:fitText(row2, "small", panelW - pad * 2, true), contentX, row2Y, V.hudMuted, "small", true)
 	local row3Y = row2Y + smallH + px(2)
 	local toolNames = { move = "Move", rotate = "Rotate", push = "Push", torque = "Torque", scale = "Scale" }
-	local row3 = t("Tool %s  |  World %s  |  Camera (%.2f, %.2f)  |  Zoom %.1f  |  %.2fx", t(toolNames[app.tool] or "Move"), app.session and app.session.name or "-", app.camera.x, app.camera.y, app.camera.zoom, app.timeScale)
+	local row3 = t("Tool %s  |  World %s  |  Camera (%.2f, %.2f)  |  Zoom %.1f", t(toolNames[app.tool] or "Move"), app.session and app.session.name or "-", app.camera.x, app.camera.y, app.camera.zoom)
 	ui:print(ui:fitText(row3, "small", panelW - pad * 2, true), contentX, row3Y, V.hudMuted, "small", true)
+	local row4Y = row3Y + smallH + px(2)
+	local mouseText = t("Mouse --")
+	local msx, msy = app.mouseScreenX, app.mouseScreenY
+	if msx and msy and msx >= v.x and msx <= v.x + v.w and msy >= v.y and msy <= v.y + v.h then
+		local mwx, mwy = Render.screenToWorld(app, msx, msy)
+		mouseText = t("Mouse (%.2f, %.2f)", mwx, mwy)
+	end
+	ui:print(ui:fitText(mouseText, "small", panelW - pad * 2, true), contentX, row4Y, V.hudMuted, "small", true)
+	local extraY = row4Y + smallH
 	if showWarning then
 		local warnText = t("Warning: many worlds are open. Simulation may lag.")
-		ui:print(ui:fitText(warnText, "small", panelW - pad * 2, true), contentX, row3Y + smallH + px(3), theme.warning, "small", true)
+		ui:print(ui:fitText(warnText, "small", panelW - pad * 2, true), contentX, extraY + px(3), theme.warning, "small", true)
+		extraY = extraY + smallH + px(3)
 	end
 	local help = t("LMB select/drag  |  RMB/MMB pan  |  Wheel zoom  |  Space run/pause  |  S step  |  R reset  |  Del delete")
 	local helpPadX = px(8)

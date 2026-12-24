@@ -9,12 +9,15 @@ in-app theme designer, font/font-scale/UI-scale controls per theme and a global
 interface scale, font discovery from `fonts/`, bundled English and Simplified
 Chinese localization, a vector icon set, multi-world sessions, object renaming
 and search, a configurable save directory with slot deletion, debug material
-labels, a Joints preset with joint overlays, five editing tools, hold-to-apply
-forces, a layer/collision-matrix editor, a sandboxed script runtime and editor,
-and Inspector force controls for Dynamic bodies.
+labels, Joints and Grid presets with overlays, five editing tools, hold-to-apply
+forces, editable tool strength/spring/damping fields, a layer/collision-matrix
+editor, a sandboxed script runtime and editor, a dedicated Performance Monitor
+overlay, read-only body summaries for selected colliders/triggers/joints, a HUD
+with mouse world coordinates and Dynamic-only Awake counts, and sleeping-aware
+stay events with a sleep_watch sample script.
 
 > **Recommended distribution:** download
-> [`../dist/TinyLuaPhysics2D-Playground-win64-v0.11.4.zip`](../dist/TinyLuaPhysics2D-Playground-win64-v0.11.4.zip),
+> [`../dist/TinyLuaPhysics2D-Playground-win64-v0.12.0.zip`](../dist/TinyLuaPhysics2D-Playground-win64-v0.12.0.zip),
 > extract it, and run `TinyLuaPhysics2D-Playground.exe`; it bundles the LOVE 11.5
 > runtime and both engine builds, so no LOVE installation is needed. Running
 > `python .tools/dev/tools/package_playground.py` locally generates the extracted
@@ -27,6 +30,16 @@ resolves `../dist/TinyLuaPhysics2D.lua` (standard build) or
 that contains `main.lua`. Rebuild the distributions with
 `python .tools/dev/tools/build.py` and the playground picks them up on the next
 launch (or press the build button in the toolbar).
+
+## v0.12.0 highlights
+
+- **Grid shape**: predefine or inline solid/empty cell grids on colliders and triggers, with rendering, picking, scaling and Grid fields in the Inspector; a new **Grid** preset demonstrates holes and stacked bodies. Mass/inertia sum solid cells; Grid CCD sweeps are skipped.
+- **Sleep events and stay skipping**: `Event.bodyAwake` / `Event.bodySleep` callbacks, default skipping of `collider`/`trigger` stay events while no Dynamic member of a pair is awake, and a per-world `setSleepingStayEvents(true)` opt-in. The new `scripts/sleep_watch.lua` sample shows how to manage sleeping objects manually.
+- **Performance Monitor**: a dedicated overlay with four live line charts (script callbacks, engine physics, total frame time, Lua memory KB) and current/avg/max values, Pause and Clear.
+- **Editable tools**: Push X/Y, Torque and drag/spin spring and damping strengths in the Inspector; Kinematic Move/Rotate dragging writes velocity/angular velocity and pushes Dynamic bodies while Static stays teleport-only.
+- **Inspector body summary**: selecting a collider, trigger or joint shows read-only belonging-body details (combined material summary, mass, angular mass, linear/angular drag, collider/trigger/joint IDs, force, torque, sleep time, awake state).
+- **HUD**: mouse world coordinates, Dynamic-only Awake count, no redundant speed multiplier.
+- **Line corner fix**: 45-degree Line vs box-corner contacts use strict supporting-line separation, per-contact depths and normal hysteresis, eliminating sideways ejection and jitter.
 
 ## v0.11.4 highlights
 
@@ -101,7 +114,7 @@ launch (or press the build button in the toolbar).
 - **Standalone release package.** `python .tools/dev/tools/package_playground.py`
   builds `dist/TinyLuaPhysics2D-Playground-win64/` (fused
   `TinyLuaPhysics2D-Playground.exe` plus LOVE DLLs, README, license) and
-  `dist/TinyLuaPhysics2D-Playground-win64-v0.11.4.zip`. The `.love` archive includes
+  `dist/TinyLuaPhysics2D-Playground-win64-v0.12.0.zip`. The `.love` archive includes
   `engine/standard.lua` and `engine/minified.lua` fallbacks; the source folder
   keeps no separate engine copy.
 
@@ -167,8 +180,10 @@ vector icon set in `icons.lua`.
   time scale,
   engine build switch, Fit view and the language toggle (EN / 中文).
 - **Left panel** — scene presets (`Stack`, `Pyramid`, `Pile`, `Bounce`,
-  `Joints`, `Sensors`, `CCD`), creation buttons, **Script editor**, object search and
-  the body/collider/trigger list with All/Bodies/Colliders/Triggers filters. The
+  `Joints`, `Sensors`, `CCD`, `Grid`, `Performance`), creation buttons, **Script
+  editor** and **Monitor** buttons, object search and the
+  body/collider/trigger/joint list with All/Bodies/Colliders/Triggers/Joints
+  filters. The
   **Worlds** section creates, duplicates, switches, renames, runs/pauses or
   closes sessions; a warning appears when more than two sessions are open or
   running. The **Search objects** field filters the lists by custom or default
@@ -182,7 +197,10 @@ vector icon set in `icons.lua`.
     hybrid layer mask, local transform, and a custom **Name** (up to 48 UTF-8
     characters). A selected Dynamic body also shows a **Forces** section: Force X/Y
     and Torque fields plus hold-to-apply right/left/up/down force and spin buttons
-    (keyboard: arrow keys and `[` / `]`).
+    (keyboard: arrow keys and `[` / `]`). **Tool Strength** fields at the top edit
+    Push X/Y, Torque and drag/spin spring and damping strengths. Selecting a
+    collider, trigger or joint shows a read-only **BODY INFO** summary below.
+    Shape choices include Grid with width, height, rows, cols and cells fields.
   - **World** — solver and timestep tuning (gravity, velocity/position
     iterations, substeps, position correction, penetration slop, restitution
     threshold, fixed timestep, sleeping thresholds, boundary, broadphase mode,
@@ -190,9 +208,10 @@ vector icon set in `icons.lua`.
     **Layers & collision matrix** button.
   - **Debug** — overlay toggles (including **Joints**, which draws joint anchors and
     type markers, and **Materials**, which labels every collider with its material
-    name), performance numbers (FPS, high-resolution physics ms/step,
-    bodies/colliders/triggers/joints/contacts/awake count), event counters and
-    reset.
+    name), a stay-events-while-sleeping toggle, a Monitor shortcut, performance
+    numbers (FPS, high-resolution physics ms/step, Dynamic-only awake count),
+    event counters and reset. The **Monitor** overlay charts script callbacks,
+    engine physics, total frame time and Lua memory KB with current/avg/max.
   - **Theme** — browse loaded themes; edit the theme name/ID; choose a discovered
     font, font scale (0.75–2.0) and theme UI scale (0.75–1.5); rescan `fonts/`;
     set the independent global interface scale; edit all interface and viewport
@@ -208,7 +227,7 @@ vector icon set in `icons.lua`.
 
 | Input | Action |
 | --- | --- |
-| Left mouse | Select/drag a collider or trigger |
+| Left mouse | Select/drag a collider, trigger or joint anchor |
 | Right/middle mouse drag | Pan the camera |
 | Mouse wheel | Zoom |
 | `Space` | Run/pause simulation |
@@ -246,6 +265,7 @@ prismatic slider, and a welded pair resting on the floor.
 | `json.lua`, `theme.lua`, `theme/*.json` | Pure-Lua JSON codec, validated light/dark theme files and theme typography/loading/export |
 | `i18n.lua`, `locale/*.json` | Startup-loaded interface catalogs (English, Simplified Chinese) |
 | `fonts.lua`, `fonts/` | Font discovery from `fonts/` (`.ttf`/`.otf`), bundled Noto Sans SC and OFL license |
+| `performance.lua`, `scripts/sleep_watch.lua` | Performance Monitor overlay and sleep-event sample script |
 | `savedir.lua`, `ui.lua` | Configurable save root with validation/writability/atomic writes; dynamic DPI/theme/global scale metrics |
 | `icons.lua`, `assets/` | Vector icon painters and app icon |
 | `render.lua` | World drawing, picking helpers and debug overlays |
@@ -253,7 +273,7 @@ prismatic slider, and a welded pair resting on the floor.
 
 ## Automated checks
 
-Both builds pass 45 smoke checks and **2057 selftest checks** (including JSON and
+Both builds pass 45 smoke checks and **2195 selftest checks** (including JSON and
 theme round-trips/export, theme typography and live font/font-scale/UI-scale
 application, font discovery and fallback, configurable save directories with
 redirect/CLI-override/corrupt-config fallback, slot and bulk deletion, Bounce

@@ -6,10 +6,12 @@ TinyLuaPhysics2D：查看与编辑实体、拖动刚体、调节求解器与固�
 同时提供更大的默认字号、亮/暗 JSON 主题、应用内主题编辑器与导出、每个主题的
 字体/字号缩放/界面缩放与独立全局界面缩放、从 `fonts/` 自动发现字体、内置英文/
 简体中文本地化、矢量图标、多世界会话、对象重命名与搜索、可配置存档目录与槽位
-删除、调试材质标签、关节（Joints）预设与叠加显示、五种编辑工具、按住持续施力、
-层与碰撞矩阵编辑器、沙盒脚本运行时与编辑器，以及检查器中对动态刚体的施力/旋转控件。
+删除、调试材质标签、Joints 与 Grid 预设及叠加显示、五种编辑工具、按住持续施力、
+可编辑的工具栏力度/弹簧/阻尼强度、层与碰撞矩阵编辑器、沙盒脚本运行时与编辑器、
+独立的性能监测浮层、选中碰撞体/触发器/关节时的只读所属刚体摘要、显示鼠标世界
+坐标和仅统计 Dynamic 的 Awake HUD，以及感知休眠的 stay 事件与 sleep_watch 示例脚本。
 
-> **推荐使用方式：** 下载 [`../dist/TinyLuaPhysics2D-Playground-win64-v0.11.4.zip`](../dist/TinyLuaPhysics2D-Playground-win64-v0.11.4.zip)，
+> **推荐使用方式：** 下载 [`../dist/TinyLuaPhysics2D-Playground-win64-v0.12.0.zip`](../dist/TinyLuaPhysics2D-Playground-win64-v0.12.0.zip)，
 > 解压后运行 `TinyLuaPhysics2D-Playground.exe` 即可；它已内置 LOVE 11.5 运行时与两份引擎构建，
 > 无需安装 LOVE。在本地运行 `python .tools/dev/tools/package_playground.py` 会生成解压好的
 > `../dist/TinyLuaPhysics2D-Playground-win64/` 文件夹（已被 git 忽略）。下方的源码启动方式
@@ -19,6 +21,16 @@ TinyLuaPhysics2D：查看与编辑实体、拖动刚体、调节求解器与固�
 读取仓库里的 `../dist/TinyLuaPhysics2D.lua`（standard 构建）或
 `../dist/TinyLuaPhysics2DMinified.lua`（minified 构建）。重新执行
 `python .tools/dev/tools/build.py` 后，重启游乐场或点击工具栏里的构建切换按钮即可加载最新版本。
+
+## v0.12.0 更新要点
+
+- **Grid 形状**：碰撞体与触发器可使用预定义或内联的实心/空心网格，支持渲染、拾取、缩放以及检查器中的 Grid 字段；新增 **Grid** 预设展示孔洞与堆叠刚体。质量/惯量按实心单元累加，Grid 跳过 CCD 扫掠。
+- **休眠事件与 stay 跳过**：新增 `Event.bodyAwake` / `Event.bodySleep` 回调；默认当一对对象无清醒 Dynamic 成员时跳过 `collider`/`trigger` 的 stay 事件，并可通过 `setSleepingStayEvents(true)` 按世界恢复；新增 `scripts/sleep_watch.lua` 示例演示手动管理休眠对象。
+- **性能监测浮层**：独立全屏浮层，四张实时折线图（脚本回调、引擎物理、帧总耗时、Lua 内存 KB）及当前/平均/最大值，支持暂停和清空。
+- **可编辑工具**：检查器顶部可编辑 Push X/Y、Torque 与拖动/旋转弹簧和阻尼强度；Kinematic 的 Move/Rotate 拖动写入速度/角速度并推动 Dynamic 刚体，Static 保持瞬移。
+- **检查器刚体摘要**：选中碰撞体、触发器或关节时，下方只读显示所属刚体信息（组合材质摘要、质量、角质量、线性/角阻力、碰撞体/触发器/关节 ID、力、力矩、休眠时长、清醒状态）。
+- **HUD**：显示鼠标世界坐标、Awake 仅统计 Dynamic 刚体，移除冗余速度倍率。
+- **Line 角点修复**：45° 线段撞击方块角点时使用严格支撑线分离、逐接触点深度与法线滞后，消除横向弹飞和抖动。
 
 ## v0.11.4 更新要点
 
@@ -74,7 +86,7 @@ TinyLuaPhysics2D：查看与编辑实体、拖动刚体、调节求解器与固�
   以及二次确认删除单个或全部存档；`--save-dir=<路径>` 可单次启动覆盖。
 - **独立发布包**：运行 `python .tools/dev/tools/package_playground.py` 生成
   `dist/TinyLuaPhysics2D-Playground-win64/`（融合 LOVE 11.5 的 `TinyLuaPhysics2D-Playground.exe`、
-  DLL、README 与许可证）以及 `dist/TinyLuaPhysics2D-Playground-win64-v0.11.4.zip`。
+  DLL、README 与许可证）以及 `dist/TinyLuaPhysics2D-Playground-win64-v0.12.0.zip`。
   `.love` 归档内置 `engine/standard.lua` 与 `engine/minified.lua` 回退副本；源码目录不额外放置引擎副本。
 
 ## 环境要求
@@ -195,7 +207,7 @@ danger 等变体，并提供焦点环与非颜色状态提示（开关滑块位�
 
 ## 自动检查
 
-两种构建均通过 45 项 smoke 检查与 **2057 项 selftest 检查**（包含 JSON 与主题往返/导出、
+两种构建均通过 45 项 smoke 检查与 **2195 项 selftest 检查**（包含 JSON 与主题往返/导出、
 主题字体与实时字体/字号/界面缩放应用、字体发现与回退、可配置存档目录及其重定向/命令行
 覆盖/损坏配置回退、槽位与批量删除、Bounce 反弹、全部图标绘制检查、拉丁与中日韩字形
 覆盖、主题实时切换、语言切换与 UTF-8 文本适配、打开存档目录、对象重命名/搜索、名称存档、
