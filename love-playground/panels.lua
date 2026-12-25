@@ -8,6 +8,7 @@ local Layers = require("layers")
 local Fonts = require("fonts")
 local Scripts = require("scripts")
 local Savedir = require("savedir")
+local Profile = require("profile")
 local t = I18n.t
 
 local Panels = {}
@@ -77,6 +78,11 @@ end
 local function section(ui, title, x, y)
 	ui:print(title, x, y, theme.textMuted, "small")
 	return y + ui.fonts.small:getHeight() + UI.px(4)
+end
+
+local function boldHeading(ui, title, x, y)
+	ui:print(title, x, y, theme.text, "subtitle")
+	return y + ui.fonts.subtitle:getHeight() + UI.px(6)
 end
 
 local function addField(ui, id, label, text, x, y, w, labelW, onCommit, opts)
@@ -176,7 +182,7 @@ local function drawTop(app, layout)
 			items = {
 				{ label = short("Move"), callback = function() app:setTool("move") end, opts = moveOpts },
 				{ label = short("Rotate"), callback = function() app:setTool("rotate") end, opts = rotateOpts },
-				{ label = short("Push"), callback = function() app:setTool("push") end, opts = { variant = "segment", active = app.tool == "push", name = "tool_push", icon = "bolt", padX = pad } },
+				{ label = short("Drag", "Drag"), callback = function() app:setTool("push") end, opts = { variant = "segment", active = app.tool == "push", name = "tool_push", icon = "bolt", padX = pad } },
 				{ label = short("Torque"), callback = function() app:setTool("torque") end, opts = { variant = "segment", active = app.tool == "torque", name = "tool_torque", icon = "rotate", padX = pad } },
 				{ label = short("Scale"), callback = function() app:setTool("scale") end, opts = { variant = "segment", active = app.tool == "scale", name = "tool_scale", icon = "cube", padX = pad } },
 			},
@@ -300,8 +306,25 @@ local function drawLeft(app, layout)
 	ui:vline(left.x + left.w - 1, left.y, left.h, theme.border)
 	ui:print("Scene & Objects", left.x + space.lg, left.y + math.floor((Layout.LEFT_HEADER - ui.fonts.title:getHeight()) * 0.5), theme.text, "title")
 	ui:hline(left.x, left.y + Layout.LEFT_HEADER - 1, left.w, theme.border)
-	local clipY = left.y + Layout.LEFT_HEADER
-	local viewH = left.h - Layout.LEFT_HEADER
+	local activeTab = app.leftTab or "worlds"
+	local tabs = {
+		{ "worlds", "Worlds", "left_tab_worlds" },
+		{ "presets", "Presets", "left_tab_presets" },
+		{ "objects", "Objects", "left_tab_objects" },
+	}
+	local tabX = left.x + space.lg
+	local tabGap = UI.px(4)
+	local tabW = math.floor((left.w - space.lg * 2 - tabGap * (#tabs - 1)) / #tabs)
+	local tabY = left.y + Layout.LEFT_HEADER + UI.px(4)
+	local tabH = size.controlSm
+	for i = 1, #tabs do
+		local def = tabs[i]
+		ui:button(def[2], tabX + (i - 1) * (tabW + tabGap), tabY, tabW, tabH, function() app:setLeftTab(def[1]) end, {
+			variant = "tab", active = activeTab == def[1], small = true, name = def[3], padX = 2,
+		})
+	end
+	local clipY = tabY + tabH + UI.px(6)
+	local viewH = left.y + left.h - clipY
 	ui:pushClip(left.x, clipY, left.w, viewH)
 	local x = left.x + space.lg
 	local scrollSpace = size.scrollbar + UI.px(6)
@@ -310,162 +333,159 @@ local function drawLeft(app, layout)
 	local colGap = space.sm
 	local half = math.floor((w - colGap) * 0.5)
 
-	-- Worlds (sessions)
-	y = section(ui, "WORLDS", x, y)
-	local sessions = app.sessions or {}
-	for i = 1, #sessions do
-		local session = sessions[i]
-		local active = i == app.sessionIndex
-		local status = session.running and t("running") or t("paused")
-		local label = string.format("%s  (%s)", session.name, status)
-		ui:button(label, x, y, w, size.controlSm, function() app:switchSession(i) end, {
-			variant = "list", active = active, small = true, name = "session_" .. tostring(i), rawLabel = true,
-		})
-		y = y + size.controlSm + UI.px(2)
-	end
-	y = y + UI.px(2)
-	local gap = UI.px(6)
-	local bw = math.floor((w - gap) * 0.5)
-	ui:button("New world", x, y, bw, size.controlSm, function() app:createSession(app.currentPreset or "Stack") end, { variant = "subtle", small = true, name = "session_new", icon = "plus", iconSize = 12, padX = 6 })
-	ui:button("Duplicate", x + bw + gap, y, bw, size.controlSm, function() app:duplicateSession() end, { variant = "subtle", small = true, name = "session_duplicate", icon = "copy", iconSize = 12, padX = 6 })
-	y = y + size.controlSm + UI.px(4)
-	local halfGap = UI.px(6)
-	local qw = math.floor((w - halfGap) * 0.5)
-	ui:button("Run all", x, y, qw, size.controlSm, function() app:runAllSessions() end, { variant = "secondary", small = true, name = "session_run_all", padX = 6 })
-	ui:button("Pause all", x + qw + halfGap, y, qw, size.controlSm, function() app:pauseAllSessions() end, { variant = "secondary", small = true, name = "session_pause_all", padX = 6 })
-	y = y + size.controlSm + UI.px(4)
-	ui:button("Close world", x, y, w, size.controlSm, function() app:closeSession() end, { variant = "danger", small = true, name = "session_close", padX = 6 })
-	y = y + size.controlSm + UI.px(4)
-	y = addField(ui, "session_name", "World name", app.session and app.session.name or "", x, y, w, UI.px(86), function(text)
-		app:renameSession(nil, text)
-	end)
-	local mountedCount = 0
-	if app.scriptMounts then for _ in pairs(app.scriptMounts) do mountedCount = mountedCount + 1 end end
-	local toolGap = UI.px(6)
-	local toolHalf = math.floor((w - toolGap) * 0.5)
-	ui:button(mountedCount > 0 and t("Script editor (%d)", mountedCount) or "Script editor", x, y, toolHalf, size.controlSm, function() app:openScriptEditor() end, { variant = "secondary", small = true, name = "scripts_open", rawLabel = true, icon = "save", padX = 4 })
-	ui:button("Monitor", x + toolHalf + toolGap, y, w - toolHalf - toolGap, size.controlSm, function() app:openPerformanceMonitor() end, { variant = "secondary", small = true, name = "perf_open", icon = "bolt", padX = 4 })
-	y = y + size.controlSm + UI.px(4)
-	if #sessions > (app.SESSION_WARNING_THRESHOLD or 2) then
-		y = ui:wrapText("Warning: many worlds are open. Running several worlds at once can cause severe lag.", x, y, w, theme.warning, "small") + space.xs
-	end
-	y = y + space.xs
-
-	y = section(ui, "PRESETS", x, y)
-	local customPresets = app.customPresets or {}
-	for i = 1, #app.presetOrder do
-		local name = app.presetOrder[i]
-		local col = (i - 1) % 2
-		local row = math.floor((i - 1) / 2)
-		local bx = x + col * (half + colGap)
-		local by = y + row * (size.controlSm + UI.px(4))
-		local customRecord = customPresets[name]
-		ui:button(customRecord and customRecord.name or name, bx, by, half, size.controlSm, function() app:loadPreset(name) end, {
-			variant = "segment", active = app.currentPreset == name, small = true, name = "preset_" .. name,
-			rawLabel = customRecord ~= nil,
-		})
-	end
-	local presetRows = math.ceil(#app.presetOrder / 2)
-	y = y + presetRows * (size.controlSm + UI.px(4)) - UI.px(4) + UI.px(2)
-	y = addField(ui, "preset_name", "Preset name", app.presetNameInput or "", x, y, w, UI.px(86), function(text) app:setPresetInput("name", text) end)
-	y = addField(ui, "preset_desc", "Preset description", app.presetDescInput or "", x, y, w, UI.px(86), function(text) app:setPresetInput("description", text) end)
-	ui:button("Save preset", x, y, half, size.controlSm, function() app:saveCurrentAsPreset() end, {
-		variant = "secondary", small = true, name = "preset_save", icon = "save", padX = 4,
-	})
-	local canDeletePreset = customPresets[app.currentPreset or ""] ~= nil
-	ui:button("Delete preset", x + half + colGap, y, w - half - colGap, size.controlSm, function() app:deleteCurrentCustomPreset() end, {
-		variant = "danger", small = true, name = "preset_delete", disabled = not canDeletePreset, padX = 4,
-	})
-	y = y + size.controlSm + space.md
-
-	y = section(ui, "CREATE", x, y)
-	local rows = {
-		{ { "Static Body", function() app:createBody("Static") end, "create_static" }, { "Kinematic Body", function() app:createBody("Kinematic") end, "create_kinematic" } },
-		{ { "Dynamic Body", function() app:createBody("Dynamic") end, "create_dynamic" }, { "Collider", function() app:createCollider() end, "create_collider" } },
-		{ { "Trigger", function() app:createTrigger() end, "create_trigger" }, { "Add Collider", function() app:addColliderToSelectedBody() end, "add_collider" } },
-	}
-	local createStep = size.controlSm + UI.px(4)
-	for r = 1, #rows do
-		local row = rows[r]
-		local ry = y + (r - 1) * createStep
-		ui:button(row[1][1], x, ry, half, size.controlSm, row[1][2], { variant = "subtle", small = true, name = row[1][3], padX = 6 })
-		ui:button(row[2][1], x + half + colGap, ry, half, size.controlSm, row[2][2], { variant = "subtle", small = true, name = row[2][3], padX = 6 })
-	end
-	y = y + #rows * createStep
-	ui:button("Add Trigger", x, y, w, size.controlSm, function() app:addTriggerToSelectedBody() end, { variant = "subtle", small = true, name = "add_trigger" })
-	y = y + size.controlSm + space.md
-
-	ui:print("OBJECTS", x, y, theme.textMuted, "small")
-	y = y + ui.fonts.small:getHeight() + UI.px(2)
-	ui:print(t("%d bodies, %d colliders, %d triggers, %d joints", #app.bodyList, #app.colliderList, #app.triggerList, #app.jointList), x, y, theme.textSecondary, "small", true)
-	y = y + ui.fonts.small:getHeight() + space.sm
-	y = ui:field("Search objects", "object_search", app.searchText or "", x, y, w, function(text)
-		app:setSearchText(text)
-		end) + space.xs
-	local filterDefs = { { "all", "All", "filter_all" }, { "body", "Bodies", "filter_body" }, { "collider", "Colliders", "filter_collider" }, { "trigger", "Triggers", "filter_trigger" }, { "joint", "Joints", "filter_joint" } }
-	local filterGap = UI.px(3)
-	for i = 1, #filterDefs do
-		local def = filterDefs[i]
-		local row = i <= 3 and 0 or 1
-		local col = i <= 3 and (i - 1) or (i - 4)
-		local cols = row == 0 and 3 or 2
-		local filterW = math.floor((w - filterGap * (cols - 1)) / cols)
-		ui:button(def[2], x + col * (filterW + filterGap), y + row * (size.controlSm + UI.px(4)), filterW, size.controlSm, function() app:setObjectFilter(def[1]) end, {
-			variant = "segment", active = (app.objectFilter or "all") == def[1], small = true, name = def[3], padX = 2,
-		})
-	end
-	y = y + size.controlSm * 2 + UI.px(4) + space.sm
-
-	local function drawList(title, list, kind, kindLabel, namePrefix)
-		local query = trim(app.searchText or "")
-		local filtered = list
-		if query ~= "" then
-			filtered = {}
-			for i = 1, #list do
-				local id = list[i]
-				if app:objectMatchesSearch(kind, id) then filtered[#filtered + 1] = id end
-			end
-		end
-		local heading = query ~= "" and t("%s (%d/%d)", t(title), #filtered, #list) or t("%s (%d)", t(title), #list)
-		y = section(ui, heading, x, y)
-		if #list == 0 then
-			y = ui:emptyState(t("No %s yet", t(kindLabel)), nil, x, y, w, { compact = true }) + space.sm
-			return
-		end
-		if #filtered == 0 then
-			y = ui:emptyState(t("No matching objects"), nil, x, y, w, { compact = true }) + space.sm
-			return
-		end
-		local rowStep = size.listRow + UI.px(2)
-		local top, bottom = y, y + #filtered * rowStep
-		local clipBottom = clipY + viewH
-		local firstVisible, lastVisible = 1, 0
-		if bottom >= clipY and top <= clipBottom then
-			firstVisible = clamp(math.floor((clipY - top) / rowStep) + 1, 1, #filtered)
-			lastVisible = clamp(math.ceil((clipBottom - top) / rowStep), 1, #filtered)
-		end
-		local drawn = 0
-		for i = firstVisible, lastVisible do
-			local id = filtered[i]
-			local selected = app.selection.kind == kind and app.selection.id == id
-			ui:button(app:objectDisplayName(kind, id), x, top + (i - 1) * rowStep, w, size.listRow, function() app:clickSelect(kind, id) end, {
-				variant = "list", active = selected, small = true, name = namePrefix .. id, rawLabel = true,
+	if activeTab == "worlds" then
+		local sessions = app.sessions or {}
+		for i = 1, #sessions do
+			local session = sessions[i]
+			local active = i == app.sessionIndex
+			local status = session.running and t("running") or t("paused")
+			local label = string.format("%s  (%s)", session.name, status)
+			ui:button(label, x, y, w, size.controlSm, function() app:switchSession(i) end, {
+				variant = "list", active = active, small = true, name = "session_" .. tostring(i), rawLabel = true,
 			})
-			drawn = drawn + 1
+			y = y + size.controlSm + UI.px(2)
 		end
-		if not app.listVirtualStats then app.listVirtualStats = {} end
-		app.listVirtualStats[kind] = { drawn = drawn, total = #filtered }
-		y = bottom + space.sm
+		y = y + UI.px(2)
+		local gap = UI.px(6)
+		local bw = math.floor((w - gap) * 0.5)
+		ui:button("New world", x, y, bw, size.controlSm, function() app:createSession(app.currentPreset or "Stack") end, { variant = "subtle", small = true, name = "session_new", icon = "plus", iconSize = 12, padX = 6 })
+		ui:button("Duplicate", x + bw + gap, y, bw, size.controlSm, function() app:duplicateSession() end, { variant = "subtle", small = true, name = "session_duplicate", icon = "copy", iconSize = 12, padX = 6 })
+		y = y + size.controlSm + UI.px(4)
+		local halfGap = UI.px(6)
+		local qw = math.floor((w - halfGap) * 0.5)
+		ui:button("Run all", x, y, qw, size.controlSm, function() app:runAllSessions() end, { variant = "secondary", small = true, name = "session_run_all", padX = 6 })
+		ui:button("Pause all", x + qw + halfGap, y, qw, size.controlSm, function() app:pauseAllSessions() end, { variant = "secondary", small = true, name = "session_pause_all", padX = 6 })
+		y = y + size.controlSm + UI.px(4)
+		ui:button("Close world", x, y, w, size.controlSm, function() app:closeSession() end, { variant = "danger", small = true, name = "session_close", padX = 6 })
+		y = y + size.controlSm + UI.px(4)
+		y = addField(ui, "session_name", "World name", app.session and app.session.name or "", x, y, w, UI.px(86), function(text)
+			app:renameSession(nil, text)
+		end)
+		if #sessions > (app.SESSION_WARNING_THRESHOLD or 2) then
+			y = ui:wrapText("Warning: many worlds are open. Running several worlds at once can cause severe lag.", x, y, w, theme.warning, "small") + space.xs
+		end
+		y = y + space.md
+	elseif activeTab == "presets" then
+		local customPresets = app.customPresets or {}
+		for i = 1, #app.presetOrder do
+			local name = app.presetOrder[i]
+			local col = (i - 1) % 2
+			local row = math.floor((i - 1) / 2)
+			local bx = x + col * (half + colGap)
+			local by = y + row * (size.controlSm + UI.px(4))
+			local customRecord = customPresets[name]
+			local label = customRecord and customRecord.name or (name == "Performance" and t("Perf Test") or name)
+			ui:button(label, bx, by, half, size.controlSm, function() app:loadPreset(name) end, {
+				variant = "segment", active = app.currentPreset == name, small = true, name = "preset_" .. name,
+				rawLabel = customRecord ~= nil or name == "Performance",
+			})
+		end
+		local presetRows = math.ceil(#app.presetOrder / 2)
+		y = y + presetRows * (size.controlSm + UI.px(4)) - UI.px(4) + UI.px(2)
+		y = addField(ui, "preset_name", "Preset name", app.presetNameInput or "", x, y, w, UI.px(86), function(text) app:setPresetInput("name", text) end)
+		y = addField(ui, "preset_desc", "Preset description", app.presetDescInput or "", x, y, w, UI.px(86), function(text) app:setPresetInput("description", text) end)
+		ui:button("Save preset", x, y, half, size.controlSm, function() app:saveCurrentAsPreset() end, {
+			variant = "secondary", small = true, name = "preset_save", icon = "save", padX = 4,
+		})
+		local canDeletePreset = customPresets[app.currentPreset or ""] ~= nil
+		ui:button("Delete preset", x + half + colGap, y, w - half - colGap, size.controlSm, function() app:deleteCurrentCustomPreset() end, {
+			variant = "danger", small = true, name = "preset_delete", disabled = not canDeletePreset, padX = 4,
+		})
+		y = y + size.controlSm + space.md
+		y = ui:wrapText("Presets are snapshots of the whole scene, registries, layers, scripts, names and userdata. Built-in presets cannot be overwritten or deleted; custom presets are stored in the active save folder.", x, y, w, theme.textMuted, "small") + space.md
+	else
+		y = section(ui, "CREATE", x, y)
+		local rows = {
+			{ { "Static Body", function() app:createBody("Static") end, "create_static" }, { "Kinematic Body", function() app:createBody("Kinematic") end, "create_kinematic" } },
+			{ { "Dynamic Body", function() app:createBody("Dynamic") end, "create_dynamic" }, { "Collider", function() app:createCollider() end, "create_collider" } },
+			{ { "Trigger", function() app:createTrigger() end, "create_trigger" }, { "Add Collider", function() app:addColliderToSelectedBody() end, "add_collider" } },
+		}
+		local createStep = size.controlSm + UI.px(4)
+		for r = 1, #rows do
+			local row = rows[r]
+			local ry = y + (r - 1) * createStep
+			ui:button(row[1][1], x, ry, half, size.controlSm, row[1][2], { variant = "subtle", small = true, name = row[1][3], padX = 6 })
+			ui:button(row[2][1], x + half + colGap, ry, half, size.controlSm, row[2][2], { variant = "subtle", small = true, name = row[2][3], padX = 6 })
+		end
+		y = y + #rows * createStep
+		ui:button("Add Trigger", x, y, w, size.controlSm, function() app:addTriggerToSelectedBody() end, { variant = "subtle", small = true, name = "add_trigger" })
+		y = y + size.controlSm + space.md
+
+		ui:print("OBJECTS", x, y, theme.textMuted, "small")
+		y = y + ui.fonts.small:getHeight() + UI.px(2)
+		ui:print(t("%d bodies, %d colliders, %d triggers, %d joints", #app.bodyList, #app.colliderList, #app.triggerList, #app.jointList), x, y, theme.textSecondary, "small", true)
+		y = y + ui.fonts.small:getHeight() + space.sm
+		y = ui:field("Search objects", "object_search", app.searchText or "", x, y, w, function(text)
+			app:setSearchText(text)
+		end) + space.xs
+		local filterDefs = { { "all", "All", "filter_all" }, { "body", "Bodies", "filter_body" }, { "collider", "Colliders", "filter_collider" }, { "trigger", "Triggers", "filter_trigger" }, { "joint", "Joints", "filter_joint" } }
+		local filterGap = UI.px(3)
+		for i = 1, #filterDefs do
+			local def = filterDefs[i]
+			local row = i <= 3 and 0 or 1
+			local col = i <= 3 and (i - 1) or (i - 4)
+			local cols = row == 0 and 3 or 2
+			local filterW = math.floor((w - filterGap * (cols - 1)) / cols)
+			ui:button(def[2], x + col * (filterW + filterGap), y + row * (size.controlSm + UI.px(4)), filterW, size.controlSm, function() app:setObjectFilter(def[1]) end, {
+				variant = "segment", active = (app.objectFilter or "all") == def[1], small = true, name = def[3], padX = 2,
+			})
+		end
+		y = y + size.controlSm * 2 + UI.px(4) + space.sm
+
+		local function drawList(title, list, kind, kindLabel, namePrefix)
+			local query = trim(app.searchText or "")
+			local filtered = list
+			if query ~= "" then
+				filtered = {}
+				for i = 1, #list do
+					local id = list[i]
+					if app:objectMatchesSearch(kind, id) then filtered[#filtered + 1] = id end
+				end
+			end
+			local heading = query ~= "" and t("%s (%d/%d)", t(title), #filtered, #list) or t("%s (%d)", t(title), #list)
+			y = section(ui, heading, x, y)
+			if #list == 0 then
+				y = ui:emptyState(t("No %s yet", t(kindLabel)), nil, x, y, w, { compact = true }) + space.sm
+				return
+			end
+			if #filtered == 0 then
+				y = ui:emptyState(t("No matching objects"), nil, x, y, w, { compact = true }) + space.sm
+				return
+			end
+			local rowStep = size.listRow + UI.px(2)
+			local top, bottom = y, y + #filtered * rowStep
+			local clipBottom = clipY + viewH
+			local firstVisible, lastVisible = 1, 0
+			if bottom >= clipY and top <= clipBottom then
+				firstVisible = clamp(math.floor((clipY - top) / rowStep) + 1, 1, #filtered)
+				lastVisible = clamp(math.ceil((clipBottom - top) / rowStep), 1, #filtered)
+			end
+			local drawn = 0
+			for i = firstVisible, lastVisible do
+				local id = filtered[i]
+				local selected = app.selection.kind == kind and app.selection.id == id
+				ui:button(app:objectDisplayName(kind, id), x, top + (i - 1) * rowStep, w, size.listRow, function() app:clickSelect(kind, id) end, {
+					variant = "list", active = selected, small = true, name = namePrefix .. id, rawLabel = true,
+				})
+				drawn = drawn + 1
+			end
+			if not app.listVirtualStats then app.listVirtualStats = {} end
+			app.listVirtualStats[kind] = { drawn = drawn, total = #filtered }
+			y = bottom + space.sm
+		end
+		local filter = app.objectFilter or "all"
+		if filter == "all" or filter == "body" then drawList("BODIES", app.bodyList, "body", "bodies", "object_body_") end
+		if filter == "all" or filter == "collider" then drawList("COLLIDERS", app.colliderList, "collider", "colliders", "object_collider_") end
+		if filter == "all" or filter == "trigger" then drawList("TRIGGERS", app.triggerList, "trigger", "triggers", "object_trigger_") end
+		if filter == "all" or filter == "joint" then drawList("JOINTS", app.jointList, "joint", "joints", "object_joint_") end
 	end
-	local filter = app.objectFilter or "all"
-	if filter == "all" or filter == "body" then drawList("BODIES", app.bodyList, "body", "bodies", "object_body_") end
-	if filter == "all" or filter == "collider" then drawList("COLLIDERS", app.colliderList, "collider", "colliders", "object_collider_") end
-	if filter == "all" or filter == "trigger" then drawList("TRIGGERS", app.triggerList, "trigger", "triggers", "object_trigger_") end
-	if filter == "all" or filter == "joint" then drawList("JOINTS", app.jointList, "joint", "joints", "object_joint_") end
 	ui:popClip()
 	local contentBottom = y + app.leftScroll
 	app.leftScrollMax = math.max(0, contentBottom - (left.y + left.h) + UI.px(8))
 	if app.leftScroll > app.leftScrollMax then app.leftScroll = app.leftScrollMax end
+	if app.leftScroll < 0 then app.leftScroll = 0 end
+	app.leftScrollTabs = app.leftScrollTabs or {}
+	app.leftScrollTabs[activeTab] = app.leftScroll
 	drawScrollbar(ui, left.x + left.w - size.scrollbar - UI.px(4), clipY + UI.px(4), size.scrollbar, viewH - UI.px(8), app.leftScroll, app.leftScrollMax, { target = "left", name = "scroll_left", app = app })
 end
 
@@ -586,7 +606,7 @@ end
 local function drawBodySummary(app, bodyID, x, y, w, labelW)
 	local ui, T, W, wid = app.ui, app.T, app.T.World, app.worldID
 	if not bodyID or bodyID == 0 or not W.hasBody(wid, bodyID) then return y end
-	y = section(ui, "BODY INFO", x, y)
+	y = boldHeading(ui, t("BODY INFO"), x, y)
 	local function row(label, value)
 		ui:print(label, x, y, theme.textMuted, "small")
 		ui:print(tostring(value), x + labelW, y, theme.text, "normal", true)
@@ -805,8 +825,9 @@ local function drawJointInspector(app, id, x, y, w, labelW)
 	if body2 and body2 ~= 0 and W.hasBody(wid, body2) and body2 ~= body1 then bodies[#bodies + 1] = body2 end
 	for i = 1, #bodies do
 		local bodyID = bodies[i]
+		y = y + space.sm
 		y = divider(ui, x, y, w)
-		y = section(ui, t("Body #%d  %s", bodyID, bodyTypeLabel(T, W.getBodyType(wid, bodyID))), x, y)
+		y = boldHeading(ui, t("Body #%d  %s", bodyID, bodyTypeLabel(T, W.getBodyType(wid, bodyID))), x, y)
 		y = drawBodyEditor(app, bodyID, x, y, w, labelW, "linked" .. i .. "_", true)
 	end
 	for i = 1, #bodies do
@@ -826,8 +847,8 @@ local function drawInspector(app, layout, x, y, w)
 	end
 	y = section(ui, "TOOL STRENGTH", x, y)
 	local fs = app.forceSettings or {}
-	local bottomLeft = toolField("tool_push_x", "Push X", fs.pushX, "pushX", 0)
-	local bottomRight = toolField("tool_push_y", "Push Y", fs.pushY, "pushY", 1)
+	local bottomLeft = toolField("tool_push_x", "Drag X", fs.pushX, "pushX", 0)
+	local bottomRight = toolField("tool_push_y", "Drag Y", fs.pushY, "pushY", 1)
 	y = math.max(bottomLeft, bottomRight) + UI.px(4)
 	bottomLeft = toolField("tool_torque", "Torque", fs.torque, "torque", 0)
 	bottomRight = toolField("tool_drag_damping", "Drag damping", fs.dragDamping, "dragDamping", 1)
@@ -837,7 +858,8 @@ local function drawInspector(app, layout, x, y, w)
 	y = math.max(bottomLeft, bottomRight) + UI.px(4)
 	bottomLeft = toolField("tool_torque_spring", "Spin spring", fs.torqueSpring, "torqueSpring", 0)
 	y = bottomLeft + UI.px(4)
-	y = y + space.sm
+	ui:button("Reset tool defaults", x, y, w, size.controlSm, function() app:resetToolDefaults() end, { variant = "subtle", small = true, name = "tool_reset" })
+	y = y + size.controlSm + UI.px(4) + space.sm
 	y = divider(ui, x, y, w)
 	if not kind then
 		local emptyBottom = ui:emptyState(
@@ -876,21 +898,21 @@ local function drawInspector(app, layout, x, y, w)
 			y = addField(ui, "body_torque", "Torque", fmt(app.forceSettings.torque), x, y, w, labelW, function(text) app:setForceSetting("torque", text) end)
 			local fgap = UI.px(4)
 			local fw = math.floor((w - fgap * 2) / 3)
-			ui:button("Push right", x, y, fw, size.controlSm, function() app:startForceHold("push", "right") end, { variant = "secondary", small = true, name = "body_push_right", padX = 4 })
-			ui:button("Push left", x + fw + fgap, y, fw, size.controlSm, function() app:startForceHold("push", "left") end, { variant = "secondary", small = true, name = "body_push_left", padX = 4 })
-			ui:button("Push up", x + (fw + fgap) * 2, y, fw, size.controlSm, function() app:startForceHold("push", "up") end, { variant = "secondary", small = true, name = "body_push_up", padX = 4 })
+			ui:button("Drag right", x, y, fw, size.controlSm, function() app:startForceHold("push", "right") end, { variant = "secondary", small = true, name = "body_push_right", padX = 4 })
+			ui:button("Drag left", x + fw + fgap, y, fw, size.controlSm, function() app:startForceHold("push", "left") end, { variant = "secondary", small = true, name = "body_push_left", padX = 4 })
+			ui:button("Drag up", x + (fw + fgap) * 2, y, fw, size.controlSm, function() app:startForceHold("push", "up") end, { variant = "secondary", small = true, name = "body_push_up", padX = 4 })
 			y = y + size.controlSm + UI.px(4)
-			ui:button("Push down", x, y, fw, size.controlSm, function() app:startForceHold("push", "down") end, { variant = "secondary", small = true, name = "body_push_down", padX = 4 })
+			ui:button("Drag down", x, y, fw, size.controlSm, function() app:startForceHold("push", "down") end, { variant = "secondary", small = true, name = "body_push_down", padX = 4 })
 			ui:button("Spin", x + fw + fgap, y, fw, size.controlSm, function() app:startForceHold("torque", "ccw") end, { variant = "secondary", small = true, name = "body_spin", padX = 4 })
 			ui:button("Spin CW", x + (fw + fgap) * 2, y, fw, size.controlSm, function() app:startForceHold("torque", "cw") end, { variant = "secondary", small = true, name = "body_spin_cw", padX = 4 })
 			y = y + size.controlSm + UI.px(4)
-			y = ui:wrapText("Hold a button while simulating, or use the arrow keys and [ ] for force and torque. The Push and Torque tools pull the grabbed body toward the cursor; the Scale tool resizes colliders.", x, y, w, theme.textMuted, "small") + space.md
+			y = ui:wrapText("Hold a Drag button while simulating, or use the arrow keys and [ ] for force and torque. The Drag tool pulls the grabbed body toward the cursor with spring and damping; the Torque tool spins it; the Scale tool resizes colliders.", x, y, w, theme.textMuted, "small") + space.md
 		end
 		y = section(ui, "ACTIONS", x, y)
 		y = addButton(ui, "Add Collider", x, y, w, size.controlSm, function() app:addColliderToSelectedBody() end, { variant = "secondary", small = true, name = "inspector_add_collider" })
 		y = addButton(ui, "Add Trigger", x, y, w, size.controlSm, function() app:addTriggerToSelectedBody() end, { variant = "secondary", small = true, name = "inspector_add_trigger" })
 		ui:button("Delete Body", x, y, w, size.controlSm, function() app:deleteSelection() end, { variant = "danger", small = true, name = "delete_body" })
-		y = y + size.controlSm
+		y = y + size.controlSm + space.sm
 		y = divider(ui, x, y, w)
 		y = drawBodySummary(app, id, x, y, w, labelW)
 		return y
@@ -933,9 +955,11 @@ local function drawInspector(app, layout, x, y, w)
 		ui:button("Delete Collider", x, y, w, size.controlSm, function() app:deleteSelection() end, { variant = "danger", small = true, name = "delete_collider" })
 		y = y + size.controlSm
 		if bodyID and bodyID ~= 0 and W.hasBody(wid, bodyID) then
+			y = y + space.sm
 			y = divider(ui, x, y, w)
-			y = section(ui, t("Body #%d  %s", bodyID, bodyTypeLabel(T, W.getBodyType(wid, bodyID))), x, y)
+			y = boldHeading(ui, t("Body #%d  %s", bodyID, bodyTypeLabel(T, W.getBodyType(wid, bodyID))), x, y)
 			y = drawBodyEditor(app, bodyID, x, y, w, labelW, "linked_", true)
+			y = y + space.sm
 			y = divider(ui, x, y, w)
 			y = drawBodySummary(app, bodyID, x, y, w, labelW)
 		end
@@ -975,9 +999,11 @@ local function drawInspector(app, layout, x, y, w)
 		ui:button("Delete Trigger", x, y, w, size.controlSm, function() app:deleteSelection() end, { variant = "danger", small = true, name = "delete_trigger" })
 		y = y + size.controlSm
 		if bodyID and bodyID ~= 0 and W.hasBody(wid, bodyID) then
+			y = y + space.sm
 			y = divider(ui, x, y, w)
-			y = section(ui, t("Body #%d  %s", bodyID, bodyTypeLabel(T, W.getBodyType(wid, bodyID))), x, y)
+			y = boldHeading(ui, t("Body #%d  %s", bodyID, bodyTypeLabel(T, W.getBodyType(wid, bodyID))), x, y)
 			y = drawBodyEditor(app, bodyID, x, y, w, labelW, "linked_", true)
+			y = y + space.sm
 			y = divider(ui, x, y, w)
 			y = drawBodySummary(app, bodyID, x, y, w, labelW)
 		end
@@ -1010,7 +1036,13 @@ local function drawWorldTab(app, layout, x, y, w)
 	y = drawFieldPair(ui, x, y, w, gap, fieldDef("world_iterations", "Velocity iters", tostring(W.getVelocityIterations(wid)), "iterations"), fieldDef("world_subSteps", "Sub steps", tostring(W.getSubSteps(wid)), "subSteps"))
 	y = drawFieldPair(ui, x, y, w, gap, fieldDef("world_positionIterations", "Position iters", tostring(W.getPositionIterations(wid)), "positionIterations"), fieldDef("world_positionCorrection", "Position corr", fmt(W.getPositionCorrection(wid)), "positionCorrection"))
 	y = drawFieldPair(ui, x, y, w, gap, fieldDef("world_penetrationSlop", "Penetration slop", fmt(W.getPenetrationSlop(wid)), "penetrationSlop"), fieldDef("world_restitutionThreshold", "Restitution thr", fmt(W.getRestitutionThreshold(wid)), "restitutionThreshold"))
-	y = y + sectionGap
+	ui:button("Reset solver defaults", x, y, w, size.controlSm, function() app:resetSolverDefaults() end, { variant = "subtle", small = true, name = "solver_reset" })
+	y = y + size.controlSm + UI.px(4) + sectionGap
+	y = section(ui, "SCRIPTS", x, y)
+	local mountedCount = 0
+	if app.scriptMounts then for _ in pairs(app.scriptMounts) do mountedCount = mountedCount + 1 end end
+	ui:button(mountedCount > 0 and t("Script editor (%d)", mountedCount) or "Script editor", x, y, w, size.controlSm, function() app:openScriptEditor() end, { variant = "secondary", small = true, name = "scripts_open", rawLabel = true, icon = "save", padX = 6 })
+	y = y + size.controlSm + UI.px(6) + sectionGap
 	y = section(ui, "LAYERS", x, y)
 	ui:button("Layers & collision matrix", x, y, w, size.controlSm, function() app:openLayerEditor() end, { variant = "secondary", small = true, name = "layers_open", icon = "world", padX = 6 })
 	y = y + size.controlSm + UI.px(6) + sectionGap
@@ -1082,7 +1114,7 @@ local function drawDebugTab(app, layout, x, y, w)
 		app:setStayEventsWhileSleeping(not app:getStayEventsWhileSleeping())
 	end, { name = "stay_events_sleeping" })
 	y = y + size.toggle + space.sm
-	y = ui:wrapText("By default collider stay and trigger stay callbacks only fire for pairs containing an awake Dynamic body. Enable this to keep emitting them while both bodies sleep. Begin/end events and bodyAwake/bodySleep events are always emitted; scripts can poll sleeping bodies manually in update().", x, y, w, theme.textMuted, "small") + space.md
+	y = ui:wrapText("By default collider stay and trigger stay callbacks only fire for pairs containing an awake Dynamic body. Enable this to keep emitting them while both bodies sleep. This flag is stored in world snapshots with World.setSleepingStayEvents and affects event callbacks only, not physics. Begin/end and bodyAwake/bodySleep events are always emitted; scripts can poll sleeping bodies manually in update().", x, y, w, theme.textMuted, "small") + space.md
 	y = section(ui, "PERFORMANCE", x, y)
 	ui:button("Open performance monitor", x, y, w, size.controlSm, function() app:openPerformanceMonitor() end, { variant = "secondary", small = true, name = "perf_open_debug", icon = "bolt" })
 	y = y + size.controlSm + UI.px(6)
@@ -1105,6 +1137,9 @@ local function drawDebugTab(app, layout, x, y, w)
 	end
 	ui:print(t("Active overlaps: collider %d, trigger %d", countPairs(app.overlaps.collider), countPairs(app.overlaps.trigger)), x, y, theme.textMuted, "small", true)
 	y = y + lineStep + UI.px(4)
+	y = addButton(ui, "Reset debug defaults", x, y, w, size.controlSm, function()
+		app:resetDebugDefaults()
+	end, { variant = "secondary", small = true, name = "debug_reset" })
 	y = addButton(ui, "Reset event counters", x, y, w, size.controlSm, function()
 		for k in pairs(app.eventCounts) do app.eventCounts[k] = 0 end
 		app:addLog("Event counters reset", theme.muted)
@@ -1189,6 +1224,19 @@ local function drawSaveTab(app, layout, x, y, w)
 	local shapeNames = app.predefinedShapeNames or {}
 	y = ui:wrapText(t("Predefined shapes: %s", #shapeNames > 0 and table.concat(shapeNames, ", ") or t("(none)")), x, y, w, theme.textSecondary, "small")
 	y = y + UI.px(2)
+
+	y = section(ui, "PROFILE", x, y)
+	ui:toggle("Profile autosave", x, y, w, app.profileEnabled ~= false, function()
+		app:setProfileEnabled(not app.profileEnabled)
+	end, { name = "profile_enabled" })
+	y = y + size.toggle + UI.px(4)
+	local profileGap = UI.px(4)
+	local profileW = math.floor((w - profileGap * 2) / 3)
+	ui:button("Save", x, y, profileW, size.controlSm, function() app:saveProfile(true) end, { variant = "secondary", small = true, name = "profile_save", padX = 4 })
+	ui:button("Load", x + profileW + profileGap, y, profileW, size.controlSm, function() app:loadProfile() end, { variant = "secondary", small = true, name = "profile_load", padX = 4 })
+	ui:button("Clear", x + (profileW + profileGap) * 2, y, w - (profileW + profileGap) * 2, size.controlSm, function() app:clearProfile() end, { variant = "danger", small = true, name = "profile_clear", padX = 4 })
+	y = y + size.controlSm + UI.px(4)
+	y = ui:wrapText(t("Profile: %s. Saves debug overlays, active tool, worlds, speed, tool strength, theme font and interface selections. Autosaves every 60 seconds and on exit.", Profile.getPath()), x, y, w, theme.textMuted, "small") + space.sm
 
 	y = section(ui, "FILES", x, y)
 	y = ui:wrapText("Each slot writes world settings, entities and material/shape/layer registries into the active save folder. Loading restores the registries and selected world sections.", x, y, w, theme.textMuted, "small")
@@ -1514,7 +1562,7 @@ local function drawScriptEditor(app)
 	elseif ed.status and ed.status ~= "" then
 		ui:print(ui:fitText(ed.status, "small", w, true), x, statusY + ui.fonts.small:getHeight(), theme.textMuted, "small", true)
 	else
-		ui:print(t("Sandbox: call world.* and draw.* only; never modify engine module variables. Ctrl+S save | Ctrl+Z/Y undo/redo | Tab indent | VS Code for larger edits."), x, statusY + ui.fonts.small:getHeight(), theme.textMuted, "small", true)
+		ui:print(t("Sandbox: call world.* and draw.* only; never modify engine module variables. Ctrl+S save | Ctrl+Z/Y undo/redo | Tab indent | Use an external editor such as VS Code for larger scripts."), x, statusY + ui.fonts.small:getHeight(), theme.textMuted, "small", true)
 	end
 end
 

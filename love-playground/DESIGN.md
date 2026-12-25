@@ -371,7 +371,7 @@ text in secondary colour. Empty logs show a one-line explanation.
 | `fonts.lua`, `fonts/` | Font discovery from `.ttf`/`.otf`, bundled Noto Sans SC font + OFL license |
 | `savedir.lua` | Configurable save root, path validation, writability probes, atomic-write fallback, config |
 | `icons.lua`, `assets/` | Vector icons and app icon |
-| `selftest.lua`, `smoke.lua` | Automated LOVE checks; selftest 2314 checks across both engine builds |
+| `selftest.lua`, `smoke.lua` | Automated LOVE checks; selftest 2475 checks across both engine builds |
 
 ## Verification
 
@@ -444,3 +444,13 @@ The engine tracks Dynamic and Kinematic bodies, shaped Static colliders, boundar
 - **Engine allocation changes and CCD.** SpatialHashMap stores cells in nested integer tables with recycled buckets; dirty collider lists swap between two buffers. CCD geometry support covers Point, Line and Grid via support/axis-separation distance clauses. Performance preset now sleeps by default.
 - **Verification.** LOVE smoke 45 / selftest 2314 for standard, minified, packaged and fused builds; engine suite 5544 tests across 18 configurations and 33 files.
 
+## v0.12.2 left tabs, profile, 8-chart monitor and bold headings
+
+- **HUD**: row 3 is only `Camera (x, y)  |  Zoom z`; row 4 is `Mouse (x, y)` or `Mouse --`. Awake counts Dynamic bodies only.
+- **Left panel tabs**: Worlds / Presets / Objects (`left_tab_worlds`, `left_tab_presets`, `left_tab_objects`) own independent scroll offsets (`leftScrollTabs`). The Script editor button lives in the World tab (`scripts_open`); the Performance Monitor button lives in the Debug tab (`perf_open_debug`).
+- **Tool naming**: the Push tool is displayed as **Drag** (Chinese 拖拽) while its internal tool id remains `push`. The Performance preset displays as **Perf Test** (内部键仍为 `Performance`); custom preset names reject built-in ids and every localized display label.
+- **Performance Monitor**: dimmed in-page overlay with 8 charts (script callbacks, engine physics, frame total, FPS, Lua memory MB, memory delta MB/frame, engine allocation MB/frame, GC-reclaimed MB/s), a Min/Avg/Max/All curve selector, a sampling interval field (`perf_sample_ms`, 0 = every frame; >0 = time-based sampling, intermediate frames discarded), a summary strip with engine allocation, and MB units everywhere. Axis labels use `~` as the range separator. GC is observed via `collectgarbage("count")`, never forced.
+- **Profile config**: `profile.json` is a separate file from `playground_settings.json` (save directory / UI scale) and slot files. It stores enabled/engine/language/themeId/font/tool/rightTab/leftTab/objectFilter/debug/toolStrength/timeScale/activeSessionName/activeSessionIndex/sessions/performance. Autosave runs every 60 s and on exit; the Save tab **PROFILE** section has enable/disable, Save, Load and Clear controls. Invalid or corrupt files are rejected safely.
+- **Defaults and typography**: **Reset tool defaults** (Inspector), **Reset solver defaults** (World) and **Reset debug defaults** (Debug) restore `App.TOOL_DEFAULTS`, `App.SOLVER_DEFAULTS` and `App.DEBUG_DEFAULTS`. Title/subtitle/heading and BODY INFO headings use Noto Sans SC Bold via `Fonts.boldFor` / `UI:reloadFonts`; bold headings and dividers separate Tool Strength, the selected object, the linked body and BODY INFO.
+- **Localization and docs**: Script editor toolbar labels (Reload, Unload, Mount, New script, Open scripts folder, Scripts) are catalog entries; hints recommend VS Code or another external editor. Older highlights live in `CHANGELOG.md` / `CHANGELOG_ZhCn.md`; the script editor/API guide is `SCRIPTING.md` / `SCRIPTING_ZhCn.md`.
+- **Verification** — LOVE smoke 45 / selftest 2475 for standard, minified and packaged builds; engine suite 5544 tests across 18 configurations and 33 files.

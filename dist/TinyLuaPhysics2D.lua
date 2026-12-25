@@ -1,4 +1,4 @@
--- TinyLuaPhysics2D v0.12.1
+-- TinyLuaPhysics2D v0.12.2
 -- A tiny 2D physics engine written in pure Lua, licensed under WTFPL.
 -- Original v0.3 by JagYayu; hardening and completion of unfinished modules.
 --
@@ -19,7 +19,7 @@ local physicsInternal = {}
 
 --- Semantic version of the library.
 ---@type string
-TLP2D.version = "0.12.1"
+TLP2D.version = "0.12.2"
 
 --#region Public type definitions
 

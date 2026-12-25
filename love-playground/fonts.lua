@@ -6,6 +6,7 @@ Fonts.list = {}
 Fonts.byFile = {}
 Fonts.warnings = {}
 Fonts.defaultFile = "NotoSansSC-SemiBold.ttf"
+Fonts.boldFile = "NotoSansSC-Bold.ttf"
 local PREFERRED_FONT = Fonts.defaultFile
 
 local function isFontFile(filename)
@@ -64,6 +65,23 @@ end
 function Fonts.resolve(file)
 	if Fonts.has(file) then return file end
 	if Fonts.has(Fonts.defaultFile) then return Fonts.defaultFile end
+	return nil
+end
+
+-- Returns a companion bold face for the selected font when one is bundled.
+-- Custom fonts without a Bold sibling keep using the selected file so themes
+-- can ship any font they like.
+function Fonts.boldFor(file)
+	if type(file) ~= "string" then return nil end
+	local candidates = {}
+	local semi = file:gsub("SemiBold", "Bold")
+	if semi ~= file then candidates[#candidates + 1] = semi end
+	local regular = file:gsub("Regular", "Bold")
+	if regular ~= file then candidates[#candidates + 1] = regular end
+	candidates[#candidates + 1] = Fonts.boldFile
+	for _, candidate in ipairs(candidates) do
+		if Fonts.has(candidate) then return candidate end
+	end
 	return nil
 end
 

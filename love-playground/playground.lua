@@ -14,11 +14,23 @@ local Scripts = require("scripts")
 local Platform = require("platform")
 local Performance = require("performance")
 local PresetStore = require("presetstore")
+local Profile = require("profile")
 
 local App = {}
 App.__index = App
 App.SESSION_WARNING_THRESHOLD = 2
 App.MAX_OBJECT_NAME = 48
+App.DEBUG_DEFAULTS = {
+	grid = true, aabb = false, contacts = true, normals = false,
+	featureIDs = false, triggers = true, joints = true, sleep = true, ccd = false, velocities = false, materials = false,
+}
+App.TOOL_DEFAULTS = { pushX = 12, pushY = 12, torque = 4, dragSpring = 45, dragDamping = 9, torqueSpring = 60, torqueDamping = 8 }
+App.SOLVER_DEFAULTS = {
+	gravityX = 0, gravityY = -9.81, velocityIterations = 8, subSteps = 1,
+	positionIterations = 4, positionCorrection = 0.8, penetrationSlop = 0.005, restitutionThreshold = 0.5,
+	fixedStep = 1 / 60, maxSubSteps = 8, sleepingEnabled = true,
+	sleepLinearThreshold = 0.05, sleepAngularThreshold = 0.05, sleepTimeThreshold = 0.5,
+}
 
 local function clamp(v, lo, hi)
 	if v < lo then return lo end
@@ -140,14 +152,12 @@ function App.new(options)
 	local self = setmetatable({}, App)
 	self.engineName = options.engine or "standard"
 	if self.engineName ~= "minified" then self.engineName = "standard" end
-	self.T = Engine.load(self.engineName)
-	self.debug = {
-		grid = true, aabb = false, contacts = true, normals = false,
-		featureIDs = false, triggers = true, joints = true, sleep = true, ccd = false, velocities = false, materials = false,
-	}
+	self.debug = copyPlainData(App.DEBUG_DEFAULTS)
 	self.tool = "move"
 	self.rightTab = "inspector"
-	self.forceSettings = { pushX = 12, pushY = 12, torque = 4, dragSpring = 45, dragDamping = 9, torqueSpring = 60, torqueDamping = 8 }
+	self.leftTab = "worlds"
+	self.leftScrollTabs = { worlds = 0, presets = 0, objects = 0 }
+	self.forceSettings = copyPlainData(App.TOOL_DEFAULTS)
 	self.mouseScreenX = nil
 	self.mouseScreenY = nil
 	self.forceHold = nil
@@ -167,18 +177,44 @@ function App.new(options)
 	self.drag = nil
 	self.pan = nil
 
-	-- Bundled themes and locale catalogs load once at startup.
+	-- Storage, profile, bundled themes and locale catalogs load once at startup.
 	Savedir.init({ args = options.args })
+	self.profileWarnings = {}
+	self.profileLoaded = nil
+	self.profileEnabled = true
+	self.profileDisabled = options.disableProfile == true
+	if not self.profileDisabled then
+		local profileData, profileErr = Profile.read()
+		if profileErr then self.profileWarnings[#self.profileWarnings + 1] = tostring(profileErr) end
+		if profileData then
+			self.profileLoaded = profileData
+			self.profileEnabled = profileData.enabled ~= false
+		end
+	end
+	local useProfile = not self.profileDisabled and self.profileEnabled and self.profileLoaded ~= nil
+	if not options.engineExplicit and useProfile and (self.profileLoaded.engine == "standard" or self.profileLoaded.engine == "minified") then
+		self.engineName = self.profileLoaded.engine
+	end
+	self.T = Engine.load(self.engineName)
 	local _, layerWarnings = Layers.load(Savedir.getRoot())
 	self.layerWarnings = layerWarnings or {}
 	self.layerEditorOpen = false
 	self.layerInput = ""
 	I18n.loadAll()
+	if useProfile and self.profileLoaded.language and I18n.setLanguage(self.profileLoaded.language) then
+		self.language = self.profileLoaded.language
+	end
 	Theme.loadAll()
 	UI.setGlobalScale(Savedir.getUIScale())
-	Theme.apply(Theme.activeId or "light")
+	local themeID = Theme.activeId or "light"
+	if useProfile and self.profileLoaded.themeId and Theme.get(self.profileLoaded.themeId) then themeID = self.profileLoaded.themeId end
+	Theme.apply(themeID)
 	local activeTheme = Theme.get()
 	self.themeDraft = activeTheme and Theme.copyData(activeTheme) or nil
+	if useProfile and self.profileLoaded.font and Fonts.has(self.profileLoaded.font) and self.themeDraft and self.themeDraft.typography then
+		self.themeDraft.typography.font = self.profileLoaded.font
+		UI.applyTheme(self.themeDraft)
+	end
 	self.ui = UI.new()
 	self.ui:reloadFonts()
 	self.ui:beginFrame()
@@ -207,6 +243,10 @@ function App.new(options)
 		self:addLog(I18n.t("Warning: %s", tostring(warning)), UI.theme.yellow)
 	end
 	Performance.new(self)
+	if useProfile then self:applyProfileState(self.profileLoaded) end
+	for _, warning in ipairs(self.profileWarnings or {}) do
+		self:addLog(I18n.t("Profile warning: %s", tostring(warning)), UI.theme.yellow)
+	end
 	self:addLog(I18n.t("Playground ready. Space run/pause, S step, R reset, F frame view."), UI.theme.muted)
 	return self
 end
@@ -233,6 +273,8 @@ function App:newSessionState(presetName)
 		spawnCounter = 0,
 		leftScroll = 0, rightScroll = 0, leftScrollMax = 0, rightScrollMax = 0,
 		searchText = "",
+		leftTab = "worlds",
+		leftScrollTabs = { worlds = 0, presets = 0, objects = 0 },
 		camera = { x = cam.x, y = cam.y, zoom = cam.zoom },
 		selection = { kind = nil, id = nil },
 		eventLog = {},
@@ -260,6 +302,9 @@ function App:storeActiveSession()
 	s.lastPhysicsMs = self.lastPhysicsMs or 0
 	s.spawnCounter = self.spawnCounter or 0
 	s.leftScroll = self.leftScroll or 0
+	s.leftTab = self.leftTab or "worlds"
+	s.leftScrollTabs = self.leftScrollTabs or { worlds = 0, presets = 0, objects = 0 }
+	s.leftScrollTabs[s.leftTab] = s.leftScroll
 	s.rightScroll = self.rightScroll or 0
 	s.leftScrollMax = self.leftScrollMax or 0
 	s.rightScrollMax = self.rightScrollMax or 0
@@ -298,6 +343,10 @@ function App:activateSession(index)
 	self.lastPhysicsMs = s.lastPhysicsMs or 0
 	self.spawnCounter = s.spawnCounter or 0
 	self.leftScroll = s.leftScroll or 0
+	self.leftTab = s.leftTab or "worlds"
+	self.leftScrollTabs = s.leftScrollTabs or { worlds = 0, presets = 0, objects = 0 }
+	if self.leftScrollTabs[self.leftTab] == nil then self.leftScrollTabs[self.leftTab] = self.leftScroll end
+	self.leftScroll = self.leftScrollTabs[self.leftTab] or 0
 	self.rightScroll = s.rightScroll or 0
 	self.leftScrollMax = s.leftScrollMax or 0
 	self.rightScrollMax = s.rightScrollMax or 0
@@ -646,6 +695,7 @@ function App:loadPreset(name)
 	self.spawnCounter = 0
 	self.leftScroll, self.rightScroll = 0, 0
 	self.leftScrollMax, self.rightScrollMax = 0, 0
+	self.leftScrollTabs = { worlds = 0, presets = 0, objects = 0 }
 	self.searchText = ""
 	self:applySettings(preset.settings or {})
 	preset.build(self)
@@ -657,7 +707,8 @@ function App:loadPreset(name)
 	self:refreshLists()
 	self:refreshStats()
 	self:storeActiveSession()
-	self:addLog(I18n.t("Loaded preset '%s': %s", I18n.t(preset.name), I18n.t(preset.description)), UI.theme.accent)
+	local displayName = preset.name == "Performance" and "Perf Test" or preset.name
+	self:addLog(I18n.t("Loaded preset '%s': %s", I18n.t(displayName), I18n.t(preset.description)), UI.theme.accent)
 end
 
 function App:setEngine(name)
@@ -858,16 +909,20 @@ end
 
 function App:setObjectFilter(filter)
 	if filter ~= "all" and filter ~= "body" and filter ~= "collider" and filter ~= "trigger" and filter ~= "joint" then filter = "all" end
+	self:setLeftTab("objects")
 	self.objectFilter = filter
 	self.leftScroll = filter ~= "all" and 1000000000 or 0
+	if self.leftScrollTabs then self.leftScrollTabs.objects = self.leftScroll end
 	self:refreshLists()
 end
 
 function App:setSearchText(text)
+	self:setLeftTab("objects")
 	self.searchText = trim(text or "")
 	-- Bring the filtered object lists into view: the sidebar clamps this to its
 	-- new maximum scroll while drawing narrowed lists.
 	self.leftScroll = self.searchText ~= "" and 1000000000 or 0
+	if self.leftScrollTabs then self.leftScrollTabs.objects = self.leftScroll end
 	if self.ui then self.ui:beginFrame() end
 end
 
@@ -997,12 +1052,14 @@ function App:update(dt)
 				self:applyKinematicDrag(session, w, dt)
 			end
 			self:dispatchScriptUpdate(session, dt * session.timeScale)
+			local beforeKB = collectgarbage("count")
 			local t0 = self:now()
 			local steps = W.tick(w, dt * session.timeScale) or 0
 			local elapsed = (self:now() - t0) * 1000
+			local afterKB = collectgarbage("count")
 			session.lastPhysicsMs = elapsed
 			session.stats.lastSteps = steps
-			if self.performance then self.performance:addEngine(elapsed) end
+			if self.performance then self.performance:addEngine(elapsed, math.max(0, afterKB - beforeKB)) end
 		end
 	end
 	if self.session then self.lastPhysicsMs = self.session.lastPhysicsMs or self.lastPhysicsMs end
@@ -1014,6 +1071,13 @@ function App:update(dt)
 	elseif self.session then
 		self.stats.physicsMs = self.session.lastPhysicsMs or self.stats.physicsMs
 		self.stats.lastSteps = self.session.stats.lastSteps or self.stats.lastSteps
+	end
+	if self.profileEnabled and not self.profileDisabled and dt > 0 then
+		self.profileTimer = (self.profileTimer or 0) + dt
+		if self.profileTimer >= Profile.AUTOSAVE_INTERVAL then
+			self.profileTimer = 0
+			self:saveProfile(false)
+		end
 	end
 end
 
@@ -1061,11 +1125,13 @@ function App:stepOnce()
 	self:applyActiveForces(self.session, w, dt)
 	self:applyKinematicDrag(self.session, w, dt)
 	self:dispatchScriptUpdate(self.session, dt)
+	local beforeKB = collectgarbage("count")
 	local t0 = self:now()
 	local ok, err = pcall(W.step, w, dt)
 	local elapsed = (self:now() - t0) * 1000
+	local afterKB = collectgarbage("count")
 	self.lastPhysicsMs = elapsed
-	if self.performance then self.performance:addEngine(elapsed) end
+	if self.performance then self.performance:addEngine(elapsed, math.max(0, afterKB - beforeKB)) end
 	if not ok then
 		self:addLog("Step failed: " .. tostring(err), UI.theme.red)
 		return 0
@@ -1179,6 +1245,17 @@ function App:clickSelect(kind, id)
 	end
 end
 
+function App:setLeftTab(tab)
+	if tab ~= "worlds" and tab ~= "presets" and tab ~= "objects" then return false end
+	if self.ui and self.ui.activeField then self.ui:commitField() end
+	self.leftScrollTabs = self.leftScrollTabs or { worlds = 0, presets = 0, objects = 0 }
+	self.leftScrollTabs[self.leftTab or "worlds"] = self.leftScroll or 0
+	self.leftTab = tab
+	self.leftScroll = self.leftScrollTabs[tab] or 0
+	self.leftScrollMax = 0
+	return true
+end
+
 function App:setScrollValue(target, value)
 	value = value or 0
 	if target == "left" then
@@ -1235,6 +1312,234 @@ function App:setForceSetting(field, text)
 	end
 	self.forceSettings[field] = value
 	return true
+end
+
+function App:applyProfileState(data)
+	local clean = Profile.sanitize(data)
+	if not clean then return false end
+	local entries = clean.sessions or {}
+	if #entries > 1 then
+		for i = 2, #entries do
+			local entry = entries[i]
+			local preset = entry.preset or "Stack"
+			if not self.presets[preset] and not (self.customPresets and self.customPresets[preset]) then preset = "Stack" end
+			self:createSession(preset, entry.name, true)
+		end
+	end
+	if #entries > 0 then
+		local count = math.min(#entries, #self.sessions)
+		for i = 1, count do
+			local entry = entries[i]
+			self:activateSession(i)
+			if i == 1 and entry.preset then
+				local validPreset = self.presets[entry.preset] or (self.customPresets and self.customPresets[entry.preset])
+				if validPreset and self.currentPreset ~= entry.preset then self:loadPreset(entry.preset) end
+			end
+			local s = self.sessions[i]
+			if s then
+				s.name = entry.name or s.name
+				s.running = entry.running ~= false
+				s.timeScale = entry.timeScale or 1
+				self:storeActiveSession()
+			end
+		end
+		local target = clean.activeSessionIndex or 1
+		if clean.activeSessionName then
+			for i = 1, #self.sessions do
+				if self.sessions[i].name == clean.activeSessionName then target = i; break end
+			end
+		end
+		target = math.max(1, math.min(#self.sessions, math.floor(target)))
+		self:activateSession(target)
+	end
+	self.selection.kind, self.selection.id = nil, nil
+	for key, defaultValue in pairs(App.DEBUG_DEFAULTS) do
+		if type(clean.debug[key]) == "boolean" then self.debug[key] = clean.debug[key] else self.debug[key] = defaultValue end
+	end
+	for key, defaultValue in pairs(App.TOOL_DEFAULTS) do
+		local value = clean.toolStrength[key]
+		self.forceSettings[key] = (type(value) == "number" and value >= 0) and value or defaultValue
+	end
+	if clean.tool then self.tool = clean.tool end
+	if clean.rightTab then self.rightTab = clean.rightTab end
+	if clean.leftTab then self.leftTab = clean.leftTab end
+	self.leftScrollTabs = { worlds = 0, presets = 0, objects = 0 }
+	self.leftScroll, self.rightScroll = 0, 0
+	self.objectFilter = clean.objectFilter or "all"
+	self.searchText = ""
+	if self.performance then
+		local perf = clean.performance or {}
+		self.performance:setSampleMs(tonumber(perf.sampleMs) or 0)
+		self.performance:setStatMode(perf.statMode or "all")
+		self.performance.paused = perf.paused == true
+	end
+	if clean.timeScale and self.session then self.session.timeScale = clean.timeScale; self.timeScale = clean.timeScale end
+	if self.ui then self.ui:beginFrame() end
+	return true
+end
+
+function App:collectProfile()
+	local sessions = {}
+	for i, s in ipairs(self.sessions or {}) do
+		sessions[i] = { name = s.name, preset = s.currentPreset, running = s.running, timeScale = s.timeScale }
+	end
+	local perf = self.performance
+	return {
+		version = Profile.VERSION,
+		enabled = self.profileEnabled ~= false,
+		engine = self.engineName,
+		language = I18n.code(),
+		themeId = Theme.activeId or "light",
+		font = UI.fontFile,
+		tool = self.tool,
+		rightTab = self.rightTab,
+		leftTab = self.leftTab,
+		objectFilter = self.objectFilter,
+		debug = copyPlainData(self.debug),
+		toolStrength = copyPlainData(self.forceSettings),
+		timeScale = self.timeScale,
+		activeSessionName = self.session and self.session.name or nil,
+		activeSessionIndex = self.sessionIndex,
+		sessions = sessions,
+		performance = perf and { sampleMs = perf.sampleMs, statMode = perf.statMode, paused = perf.paused } or nil,
+	}
+end
+
+function App:saveProfile(manual)
+	if not manual and (not self.profileEnabled or self.profileDisabled) then return false end
+	self:storeActiveSession()
+	local ok, err = Profile.save(self:collectProfile())
+	if not ok then
+		self:addLog(I18n.t("Profile save failed: %s", tostring(err)), UI.theme.red)
+		return false, err
+	end
+	self.profileWarningShown = nil
+	self.lastProfileSave = self:now()
+	if manual then self:addLog(I18n.t("Profile saved to %s", Profile.getPath()), UI.theme.muted) end
+	return true
+end
+
+function App:loadProfile()
+	local data, err = Profile.read()
+	if not data then
+		self:addLog(I18n.t("Profile load failed: %s", tostring(err or "file not found")), UI.theme.red)
+		return false, err
+	end
+	if data.language and I18n.setLanguage(data.language) then self.language = data.language end
+	if data.themeId and Theme.get(data.themeId) then
+		Theme.apply(data.themeId)
+		local active = Theme.get()
+		self.themeDraft = active and Theme.copyData(active) or nil
+		if data.font and Fonts.has(data.font) and self.themeDraft and self.themeDraft.typography then
+			self.themeDraft.typography.font = data.font
+			UI.applyTheme(self.themeDraft)
+		end
+		self.ui:reloadFonts()
+	end
+	if data.engine and data.engine ~= self.engineName then
+		if #self.sessions > 1 then
+			self:addLog(I18n.t("Close extra worlds before switching engine from the profile."), UI.theme.yellow)
+		else
+			self.profileLoaded = data
+			self:setEngine(data.engine)
+		end
+	end
+	self:applyProfileState(data)
+	self.profileLoaded = data
+	self.profileEnabled = data.enabled ~= false
+	self:addLog(I18n.t("Profile loaded from %s", Profile.getPath()), UI.theme.accent)
+	return true
+end
+
+function App:clearProfile()
+	local ok, err = Profile.clear()
+	if not ok then self:addLog(I18n.t("Profile clear failed: %s", tostring(err)), UI.theme.red); return false end
+	self.profileLoaded = nil
+	for key, defaultValue in pairs(App.DEBUG_DEFAULTS) do self.debug[key] = defaultValue end
+	for key, defaultValue in pairs(App.TOOL_DEFAULTS) do self.forceSettings[key] = defaultValue end
+	self.tool = "move"
+	self.rightTab = "inspector"
+	self:setLeftTab("worlds")
+	self.objectFilter = "all"
+	self.searchText = ""
+	self.timeScale = 1
+	if self.session then self.session.timeScale = 1 end
+	if self.performance then
+		self.performance:setSampleMs(0)
+		self.performance:setStatMode("all")
+		self.performance.paused = false
+	end
+	self.profileTimer = 0
+	self:addLog(I18n.t("Profile cleared"), UI.theme.muted)
+	return true
+end
+
+function App:setProfileEnabled(enabled)
+	self.profileEnabled = enabled == true
+	if self.profileEnabled then self.profileTimer = 0 end
+	self:addLog(self.profileEnabled and I18n.t("Profile autosave enabled") or I18n.t("Profile autosave disabled"), UI.theme.muted)
+	return true
+end
+
+function App:setPerformanceStatMode(mode)
+	if not self.performance then return false end
+	local ok, err = self.performance:setStatMode(mode)
+	if not ok then self:addLog(I18n.t("Invalid statistic mode: %s", tostring(err)), UI.theme.red) end
+	return ok
+end
+
+function App:setPerformanceSampleMs(text)
+	local value = parseNumber(text)
+	if value == nil or value < 0 or value > 60000 then
+		self:addLog(I18n.t("Invalid sampling interval: %s", tostring(text)), UI.theme.red)
+		return false
+	end
+	if self.performance then self.performance:setSampleMs(value) end
+	return true
+end
+
+function App:resetDebugDefaults()
+	for key, value in pairs(App.DEBUG_DEFAULTS) do self.debug[key] = value end
+	local W, w = self.T.World, self.worldID
+	if w and W.exists(w) then pcall(W.setSleepingStayEvents, w, false) end
+	self:addLog(I18n.t("Debug overlay defaults restored"), UI.theme.muted)
+	return true
+end
+
+function App:resetToolDefaults()
+	for key, value in pairs(App.TOOL_DEFAULTS) do self.forceSettings[key] = value end
+	self:addLog(I18n.t("Tool strength defaults restored"), UI.theme.muted)
+	return true
+end
+
+function App:resetSolverDefaults()
+	local W, w = self.T.World, self.worldID
+	if not (w and W.exists(w)) then return false end
+	local d = App.SOLVER_DEFAULTS
+	local ok, err = pcall(function()
+		W.setGravity(w, d.gravityX, d.gravityY)
+		W.setVelocityIterations(w, d.velocityIterations)
+		W.setSubSteps(w, d.subSteps)
+		W.setPositionIterations(w, d.positionIterations)
+		W.setPositionCorrection(w, d.positionCorrection)
+		W.setPenetrationSlop(w, d.penetrationSlop)
+		W.setRestitutionThreshold(w, d.restitutionThreshold)
+		W.setFixedStep(w, d.fixedStep, d.maxSubSteps)
+		W.setSleepingEnabled(w, d.sleepingEnabled)
+		W.setSleepSettings(w, d.sleepLinearThreshold, d.sleepAngularThreshold, d.sleepTimeThreshold)
+	end)
+	if not ok then self:addLog(I18n.t("Reset solver defaults failed: %s", tostring(err)), UI.theme.red); return false end
+	self:syncBoundaryInputs()
+	self:refreshStats()
+	self:storeActiveSession()
+	self:addLog(I18n.t("Solver defaults restored"), UI.theme.muted)
+	return true
+end
+
+function App:shutdown()
+	if self.shutdownDone then return end
+	self.shutdownDone = true
+	if self.profileEnabled and not self.profileDisabled then self:saveProfile(false) end
 end
 
 function App:startForceHold(kind, dir)
@@ -3668,6 +3973,11 @@ function App:saveCurrentAsPreset()
 		builtinNames[id:lower()] = true
 		local translated = I18n.t(id)
 		if translated and translated ~= "" then builtinNames[translated:lower()] = true end
+		for _, language in ipairs(I18n.languages) do
+			local catalog = I18n.strings[language.code]
+			local label = catalog and catalog[id]
+			if type(label) == "string" and label ~= "" then builtinNames[label:lower()] = true end
+		end
 	end
 	if builtinNames[lower] then
 		self:addLog(I18n.t("Preset name matches a built-in preset"), UI.theme.yellow)

@@ -323,23 +323,27 @@ function UI:reloadFonts()
 		warnings[#warnings + 1] = "font not found: " .. tostring(requested) .. "; using default"
 		resolved = Fonts.has(Fonts.defaultFile) and Fonts.defaultFile or nil
 	end
+	local boldResolved = Fonts.boldFor(resolved)
+	local boldKeys = { subtitle = true, title = true, heading = true }
 	for _, fontNameKey in ipairs({ "small", "normal", "subtitle", "title", "heading", "mono" }) do
 		local sizePx = fontPx[fontNameKey]
-		local cacheKey = tostring(resolved or "__love__") .. ":" .. tostring(sizePx)
+		local fileForFace = (boldKeys[fontNameKey] and boldResolved) or resolved
+		local cacheKey = tostring(fileForFace or "__love__") .. ":" .. tostring(sizePx)
 		local font = UI.fontCache[cacheKey]
 		if not font then
 			local ok, loaded = false, nil
-			if resolved then ok, loaded = pcall(love.graphics.newFont, Fonts.path(resolved), sizePx) end
+			if fileForFace then ok, loaded = pcall(love.graphics.newFont, Fonts.path(fileForFace), sizePx) end
 			if ok and loaded then
 				font = loaded
 			else
-				if resolved then warnings[#warnings + 1] = "could not load font '" .. resolved .. "'; falling back" end
+				if fileForFace then warnings[#warnings + 1] = "could not load font '" .. fileForFace .. "'; falling back" end
 				font = love.graphics.newFont(sizePx)
 			end
 			UI.fontCache[cacheKey] = font
 		end
 		self.fonts[fontNameKey] = font
 	end
+	self.boldFontFile = boldResolved
 	self.fontFile = requested
 	self.fontWarnings = warnings
 	UI.fontWarnings = warnings

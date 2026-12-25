@@ -15,6 +15,24 @@ local Scripts = require("scripts")
 local Platform = require("platform")
 local PresetStore = require("presetstore")
 
+local function leftTabForHitName(name)
+	name = tostring(name)
+	if name:match("^session_") or name == "session_name" then return "worlds" end
+	if name:match("^preset_") or name == "preset_name" or name == "preset_desc" then return "presets" end
+	if name:match("^object_") or name:match("^create_") or name:match("^filter_") or name == "object_search" or name == "add_collider" or name == "add_trigger" then return "objects" end
+	return nil
+end
+
+local function switchLeftTabForHit(app, name, yieldFrame)
+	local tab = leftTabForHitName(name)
+	if tab and app.leftTab ~= tab and app.setLeftTab then
+		app:setLeftTab(tab)
+		yieldFrame()
+		return true
+	end
+	return false
+end
+
 local SelfTest = {}
 SelfTest.__index = SelfTest
 
@@ -104,6 +122,7 @@ function SelfTest:run()
 		return nil
 	end
 	local function clickHit(name)
+		switchLeftTabForHit(app, name, yieldFrame)
 		local hit = findHit(name)
 		local savedSearch = nil
 		if not hit and tostring(name):match("^object_%a+_%d+$") then
@@ -978,6 +997,7 @@ function SelfTest:run()
 		self:runV120()
 		self:runV113()
 		self:runV121()
+		self:runV122()
 
 		-- Localization catalogs, live language switch, CJK wrapping and unchanged hit names.
 		clickHit("tab_inspector")
@@ -1030,6 +1050,7 @@ function SelfTest:runV104()
 		return nil
 	end
 	local function clickHit(name)
+		switchLeftTabForHit(app, name, yieldFrame)
 		local hit = findHit(name)
 		local savedSearch = nil
 		if not hit and tostring(name):match("^object_%a+_%d+$") then
@@ -1402,6 +1423,7 @@ function SelfTest:runV11()
 		return nil
 	end
 	local function clickHit(name)
+		switchLeftTabForHit(app, name, yieldFrame)
 		local hit = findHit(name)
 		local savedSearch = nil
 		if not hit and tostring(name):match("^object_%a+_%d+$") then
@@ -1603,6 +1625,7 @@ function SelfTest:runV111()
 		return nil
 	end
 	local function clickHit(name)
+		switchLeftTabForHit(app, name, yieldFrame)
 		local hit = findHit(name)
 		local savedSearch = nil
 		if not hit and tostring(name):match("^object_%a+_%d+$") then
@@ -1994,6 +2017,7 @@ function SelfTest:runV112()
 		return nil
 	end
 	local function clickHit(name)
+		switchLeftTabForHit(app, name, yieldFrame)
 		local hit = findHit(name)
 		local savedSearch = nil
 		if not hit and tostring(name):match("^object_%a+_%d+$") then
@@ -2308,6 +2332,7 @@ function SelfTest:runV113()
 		return nil
 	end
 	local function clickHit(name)
+		switchLeftTabForHit(app, name, yieldFrame)
 		local hit = findHit(name)
 		check(hit ~= nil, "missing UI hit '" .. tostring(name) .. "'")
 		if not hit then return nil end
@@ -2615,6 +2640,7 @@ function SelfTest:runV120()
 		return hit
 	end
 	local function clickHit(name)
+		switchLeftTabForHit(app, name, yieldFrame)
 		local hit = visibleHit(name)
 		if not hit then
 			local isRight = app.rightTab == "inspector" and (tostring(name):match("^body_") or tostring(name):match("^collider_") or tostring(name):match("^trigger_") or tostring(name):match("^joint_") or tostring(name):match("^tool_") or tostring(name):match("^delete_") or tostring(name):match("^linked") or tostring(name):match("^inspector_") or tostring(name):match("^shape_"))
@@ -2687,10 +2713,11 @@ function SelfTest:runV120()
 	local p = app.performance
 	check(p ~= nil and p.open == false, "performance monitor exists")
 	app.leftScroll = 0
+	app.rightTab = "debug"
 	yieldFrame()
-	clickHit("perf_open")
+	clickHit("perf_open_debug")
 	yieldFrame()
-	check(p.open == true, "left Monitor button opens performance monitor")
+	check(p.open == true, "Debug tab button opens performance monitor")
 	check(visibleHit("perf_close") ~= nil and visibleHit("perf_pause") ~= nil and visibleHit("perf_clear") ~= nil, "performance overlay controls exist")
 	for _ = 1, 5 do app:update(1 / 60); app:draw() end
 	check(#p.samples > 0, "performance samples collected")
@@ -2994,6 +3021,7 @@ function SelfTest:runV121()
 		return hit
 	end
 	local function clickHit(name)
+		switchLeftTabForHit(app, name, yieldFrame)
 		local hit = scrollHitIntoView(name)
 		check(hit ~= nil, "missing visible UI hit '" .. tostring(name) .. "'")
 		if not hit then return nil end
@@ -3235,6 +3263,7 @@ function SelfTest:runV121()
 	check(app.customPresets[customId].scripts[1] == "custom_draw", "custom preset stores mounted scripts")
 	check(app.customPresets[customId].userdata.kinds.body["2"] == "return { tag = 'crate' }", "custom preset stores userdata source")
 	check(app.presetOrder[#app.presetOrder] == customId, "custom preset added to preset order")
+	app:setLeftTab("presets")
 	yieldFrame(); yieldFrame()
 	check(findHit("preset_" .. customId) ~= nil, "custom preset button drawn")
 	app:reloadCustomPresets(true)
@@ -3261,6 +3290,7 @@ function SelfTest:runV121()
 	app:setPresetInput("name", "我的场景")
 	check(app:saveCurrentAsPreset() == true, "unicode preset name saves")
 	local unicodeId = app.currentPreset
+	app:setLeftTab("presets")
 	yieldFrame(); yieldFrame()
 	check(findHit("preset_" .. unicodeId) ~= nil and app.customPresets[unicodeId].name == "我的场景", "unicode preset name round-trips")
 	app:deleteCurrentCustomPreset()
@@ -3314,6 +3344,269 @@ function SelfTest:runV121()
 	app.forceSettings.pushX, app.forceSettings.pushY, app.forceSettings.torque = 12, 12, 4
 	app.leftScroll = 0
 	app.rightScroll = 0
+	return true
+end
+
+function SelfTest:runV122()
+	local app = self.app
+	local Profile = require("profile")
+	local Performance = require("performance")
+	local function check(c, m) self:check(c, m) end
+	local function yieldFrame() coroutine.yield("frame") end
+	local function syncWorld()
+		self.T = app.T; self.W = app.T.World; self.worldID = app.worldID
+	end
+	local function findHit(name)
+		for i = #app.ui.hits, 1, -1 do
+			if app.ui.hits[i].name == name then return app.ui.hits[i] end
+		end
+		return nil
+	end
+	local function visibleHit(name)
+		local hit = findHit(name)
+		if not hit then return nil end
+		if hit.clip then
+			local x1 = math.max(hit.x, hit.clip.x)
+			local y1 = math.max(hit.y, hit.clip.y)
+			local x2 = math.min(hit.x + hit.w, hit.clip.x + hit.clip.w)
+			local y2 = math.min(hit.y + hit.h, hit.clip.y + hit.clip.h)
+			if x2 <= x1 + 1 or y2 <= y1 + 1 then return nil end
+		end
+		return hit
+	end
+	local function clickHit(name)
+		switchLeftTabForHit(app, name, yieldFrame)
+		local hit = visibleHit(name)
+		local width, height = love.graphics.getDimensions()
+		local layout = Layout.compute(width, height)
+		for _ = 1, 60 do
+			if hit then break end
+			local raw = findHit(name)
+			if not raw or not raw.clip then break end
+			local delta = 0
+			if raw.y + raw.h > raw.clip.y + raw.clip.h then delta = raw.y + raw.h - (raw.clip.y + raw.clip.h) + 4
+			elseif raw.y < raw.clip.y then delta = raw.y - raw.clip.y - 4 end
+			if delta == 0 then break end
+			if math.abs(raw.clip.x - math.floor(layout.right.x)) <= 2 then
+				app.rightScroll = math.max(0, math.min(app.rightScrollMax or 0, (app.rightScroll or 0) + delta))
+			elseif math.abs(raw.clip.x - math.floor(layout.left.x)) <= 2 then
+				app.leftScroll = math.max(0, math.min(app.leftScrollMax or 0, (app.leftScroll or 0) + delta))
+			else break end
+			yieldFrame()
+			hit = visibleHit(name)
+		end
+		check(hit ~= nil, "missing visible UI hit '" .. tostring(name) .. "'")
+		if not hit then return nil end
+		local x1, y1, x2, y2 = hit.x, hit.y, hit.x + hit.w, hit.y + hit.h
+		if hit.clip then
+			x1 = math.max(x1, hit.clip.x); y1 = math.max(y1, hit.clip.y)
+			x2 = math.min(x2, hit.clip.x + hit.clip.w); y2 = math.min(y2, hit.clip.y + hit.clip.h)
+		end
+		app:mousepressed((x1 + x2) * 0.5, (y1 + y2) * 0.5, 1)
+		yieldFrame()
+		return hit
+	end
+	local function setFieldViaUI(name, value)
+		clickHit(name)
+		app.ui:beginFrame()
+		app.ui.activeField = { id = name, text = tostring(value), opts = nil }
+		app.ui:keypressed("return")
+		yieldFrame()
+	end
+	local function readFile(path)
+		local f = io.open(path, "rb")
+		if not f then return nil end
+		local data = f:read("*a"); f:close(); return data
+	end
+
+	app.performance:close()
+	app:setLanguage("en")
+	app:setLeftTab("worlds")
+	app:loadPreset("Stack")
+	yieldFrame(); syncWorld(); app.running = false
+
+	-- Left panel tabs split worlds, presets and objects.
+	check(app.leftTab == "worlds" and findHit("session_new") ~= nil and findHit("preset_Stack") == nil and findHit("object_search") == nil, "left Worlds tab shows worlds only")
+	app:setLeftTab("presets")
+	yieldFrame()
+	check(app.leftTab == "presets" and findHit("preset_Stack") ~= nil and findHit("preset_save") ~= nil and findHit("session_new") == nil and findHit("create_dynamic") == nil, "left Presets tab shows presets only")
+	check(findHit("preset_Performance") ~= nil, "Perf Test preset button keeps internal Performance key")
+	check(I18n.t("Perf Test") == "Perf Test" and I18n.t("Drag") == "Drag", "new preset/tool labels localized in English")
+	app:setLeftTab("objects")
+	yieldFrame()
+	check(app.leftTab == "objects" and findHit("create_dynamic") ~= nil and findHit("filter_all") ~= nil and findHit("object_search") ~= nil and findHit("session_new") == nil and findHit("preset_Stack") == nil, "left Objects tab shows create/search/lists only")
+	app:setLeftTab("worlds"); yieldFrame()
+	clickHit("left_tab_presets"); yieldFrame()
+	check(app.leftTab == "presets" and findHit("preset_Stack") ~= nil, "left Presets tab button switches by mouse")
+	clickHit("left_tab_objects"); yieldFrame()
+	check(app.leftTab == "objects" and findHit("object_search") ~= nil, "left Objects tab button switches by mouse")
+	clickHit("left_tab_worlds"); yieldFrame()
+	check(app.leftTab == "worlds" and findHit("session_new") ~= nil, "left Worlds tab button switches by mouse")
+	app:setLeftTab("objects"); yieldFrame()
+	app.leftScroll = 120
+	app:setLeftTab("worlds"); yieldFrame()
+	check(app.leftScroll == 0, "worlds tab starts at its own scroll offset")
+	app:setLeftTab("objects"); yieldFrame()
+	check(app.leftScroll == 120, "objects tab restores its own scroll offset")
+	app.leftScroll = 0
+
+	-- HUD: Awake counts only Dynamic bodies; row 3 no longer contains Tool/World.
+	app:sleepAll()
+	yieldFrame()
+	app:refreshStats()
+	check(app.stats.awakeCount == 0, "HUD Awake excludes Static and sleeping Dynamic bodies")
+	app:setLeftTab("objects"); yieldFrame()
+	clickHit("create_dynamic")
+	yieldFrame(); syncWorld()
+	check(app.stats.awakeCount == 1, "HUD Awake counts awake Dynamic bodies")
+	app:loadPreset("Stack"); yieldFrame(); syncWorld(); app.running = false
+	local renderSrc = love.filesystem.read("render.lua") or ""
+	local panelsSrc = love.filesystem.read("panels.lua") or ""
+	check(renderSrc:find("Tool %s  |  World %s", 1, true) == nil and renderSrc:find("Camera (%.2f, %.2f)  |  Zoom %.1f", 1, true) ~= nil, "HUD row 3 keeps only camera and zoom")
+	check(panelsSrc:find('short("Drag"', 1, true) ~= nil and panelsSrc:find('"Push right"', 1, true) == nil and panelsSrc:find('"Drag right"', 1, true) ~= nil, "Push tool is labelled Drag")
+	app.leftTab = "objects"; yieldFrame()
+	check(findHit("perf_open") == nil and findHit("scripts_open") == nil, "left panel no longer has Script editor or Monitor buttons")
+	app.rightTab = "world"; yieldFrame()
+	check(visibleHit("scripts_open") ~= nil, "World tab hosts Script editor button")
+	app.rightTab = "debug"; yieldFrame()
+	check(findHit("perf_open_debug") ~= nil, "Debug tab hosts Open performance monitor")
+
+	-- Localization: script editor labels, reset labels and editor hint.
+	app:setLanguage("zh_cn")
+	yieldFrame()
+	for _, key in ipairs({ "Reload", "Unload", "Mount", "New script", "Open scripts folder", "Scripts", "Reset tool defaults", "Reset debug defaults", "Reset solver defaults", "Profile autosave", "Drag", "Drag X", "Drag Y", "Drag right", "Perf Test", "Worlds", "Presets", "Objects", "Min", "Avg", "Max", "All" }) do
+		check(I18n.t(key) ~= key, "localized key exists in Chinese: " .. key)
+	end
+	check(I18n.t("Engine allocation") ~= "Engine allocation" and I18n.t("Memory delta") ~= "Memory delta", "performance chart labels localized")
+	check(I18n.t("Sandbox: call world.* and draw.* only; never modify engine module variables. Ctrl+S save | Ctrl+Z/Y undo/redo | Tab indent | Use an external editor such as VS Code for larger scripts.") ~= "Sandbox: call world.* and draw.* only; never modify engine module variables. Ctrl+S save | Ctrl+Z/Y undo/redo | Tab indent | Use an external editor such as VS Code for larger scripts.", "Script editor footer recommends external editors in Chinese")
+	app:openScriptEditor("custom_draw"); yieldFrame()
+	check(findHit("script_save") ~= nil and findHit("script_mount") ~= nil and findHit("script_reload") ~= nil and findHit("script_unmount") ~= nil and findHit("script_new") ~= nil and findHit("script_open_folder") ~= nil, "script editor toolbar hit names remain stable")
+	app:keypressed("escape"); yieldFrame()
+	app:setLanguage("en"); yieldFrame()
+
+	-- True bold font is loaded for headings and body headings.
+	check(Fonts.boldFor(UI.fontFile) == Fonts.boldFile, "bold font file is resolved for heading fonts")
+	check(app.ui.boldFontFile == Fonts.boldFile, "UI loads bold heading face file=" .. tostring(UI.fontFile) .. " bold=" .. tostring(app.ui.boldFontFile) .. " expected=" .. tostring(Fonts.boldFile))
+	check(app.ui.fonts.title ~= nil and app.ui.fonts.subtitle ~= nil and app.ui.fonts.heading ~= nil, "bold heading fonts exist")
+	check(panelsSrc:find("BODY INFO", 1, true) ~= nil and panelsSrc:find("boldHeading", 1, true) ~= nil, "BODY INFO uses boldHeading helper")
+
+	-- Reset defaults: debug overlays, tool strength, solver.
+	app.debug.grid = false; app.debug.supportRemoved = nil
+	app.rightTab = "debug"; app.rightScroll = 0; yieldFrame()
+	clickHit("debug_reset")
+	check(app.debug.grid == app.DEBUG_DEFAULTS.grid and app.debug.materials == app.DEBUG_DEFAULTS.materials and app.debug.joints == app.DEBUG_DEFAULTS.joints, "debug overlay defaults restored from Debug tab")
+	app.forceSettings.pushX = 33; app.forceSettings.torque = 9
+	app.rightTab = "inspector"; app.rightScroll = 0; yieldFrame()
+	clickHit("tool_reset")
+	check(app.forceSettings.pushX == app.TOOL_DEFAULTS.pushX and app.forceSettings.torque == app.TOOL_DEFAULTS.torque, "tool strength defaults restored from Inspector")
+	app.rightTab = "world"; app.rightScroll = 0; yieldFrame()
+	local W, w = app.T.World, app.worldID
+	W.setGravity(w, 1, -2); W.setVelocityIterations(w, 2); W.setPositionIterations(w, 1); W.setPositionCorrection(w, 0.2); W.setPenetrationSlop(w, 0.05); W.setRestitutionThreshold(w, 0.1); W.setSubSteps(w, 3)
+	clickHit("solver_reset")
+	yieldFrame()
+	local rgx, rgy = W.getGravity(w)
+	check(math.abs(rgx) < 1e-9 and math.abs(rgy + 9.81) < 1e-9 and W.getVelocityIterations(w) == 8 and W.getSubSteps(w) == 1 and W.getPositionIterations(w) == 4 and math.abs(W.getPositionCorrection(w) - 0.8) < 1e-9 and math.abs(W.getPenetrationSlop(w) - 0.005) < 1e-9 and math.abs(W.getRestitutionThreshold(w) - 0.5) < 1e-9, "solver defaults restored from World tab")
+
+	-- Performance monitor: 8 series, stat modes, sampling interval, MB units, '~' axis range.
+	local p = app.performance
+	p:clear()
+	p:setSampleMs(0); p:setStatMode("all")
+	check(#Performance.SERIES == 8, "performance monitor exposes eight series")
+	local keys = { "script", "engine", "frame", "fps", "memory", "alloc", "engineAlloc", "gcRate" }
+	for i = 1, #keys do check(p:stats(keys[i]) ~= nil, "performance series stats available: " .. keys[i]) end
+	p:setSampleMs(50)
+	p:beginFrame(); p:addEngine(4); p:addScript(2); p:finishFrame(20, 2048, 0.02)
+	check(#p.samples == 0, "time-based sampling drops frames shorter than the interval")
+	p:beginFrame(); p:addEngine(6); p:addScript(3); p:finishFrame(30, 2048, 0.02)
+	p:beginFrame(); p:addEngine(5); p:addScript(1); p:finishFrame(25, 2048, 0.02)
+	check(#p.samples == 1, "time-based sampling emits one sample per interval")
+	check(math.abs(p.samples[1].engine - 15) < 1e-9 and math.abs(p.samples[1].frame - 75) < 1e-9 and p.samples[1].memory == 2, "sampled interval accumulates engine/frame totals and keeps MB memory")
+	p:setSampleMs(0); p:clear()
+	for i = 1, 6 do p:beginFrame(); p:addEngine(i); p:finishFrame(i * 2, 1024 * (1 + i % 2), 1 / 60) end
+	check(#p.samples == 6, "zero sampling interval records every frame")
+	local bucketSet, bucketCount = p:buckets("frame", 3)
+	local bmin, bavg, bmax = bucketSet.min, bucketSet.avg, bucketSet.max
+	check(bucketCount >= 1 and #bmin == bucketCount and #bavg == bucketCount and #bmax == bucketCount, "buckets return min/avg/max series")
+	p:setStatMode("avg"); check(p.statMode == "avg", "stat mode switches to avg")
+	p:setStatMode("all"); check(p.statMode == "all", "stat mode switches to all")
+	local perfSrc = love.filesystem.read("performance.lua") or ""
+	check(perfSrc:find(" ~ ", 1, true) ~= nil and perfSrc:find(" .. %.4f", 1, true) == nil, "chart axis ranges use ~ instead of ..")
+	app.rightTab = "debug"; app.rightScroll = 0; yieldFrame()
+	clickHit("perf_open_debug"); yieldFrame()
+	check(visibleHit("perf_stat_min") ~= nil and visibleHit("perf_stat_avg") ~= nil and visibleHit("perf_stat_max") ~= nil and visibleHit("perf_stat_all") ~= nil and visibleHit("perf_sample_ms") ~= nil, "performance overlay has stat mode and sampling controls")
+	clickHit("perf_stat_avg")
+	check(p.statMode == "avg", "stat mode button works inside overlay")
+	p:close(); yieldFrame()
+
+	-- Separate profile configuration: manual save/load/clear, toggle, autosave, shutdown.
+	local root = Savedir.getRoot()
+	local profilePath = Savedir.join(root, "profile-v122-selftest.json")
+	os.remove(profilePath)
+	Profile.setPath(profilePath)
+	local savedDisabled, savedEnabled = app.profileDisabled, app.profileEnabled
+	app.profileDisabled = false
+	app.profileEnabled = true
+	check(app:saveProfile(true) == true and Savedir.exists(profilePath) == true, "manual profile save writes profile.json path")
+	check(Profile.FILE == "profile.json" and type(Savedir.getConfigFile) == "function" and Profile.getPath() ~= Savedir.getConfigFile(), "profile file is independent from playground_settings.json")
+	check(Savedir.exists(Savedir.join(root, "playground_slot_1.world")) == false, "profile save does not create a snapshot slot")
+	app.debug.grid = false; app.debug.materials = true; app.tool = "push"; app.forceSettings.pushX = 19; app.forceSettings.torque = 7
+	app.rightTab = "world"; app.leftTab = "objects"; app.objectFilter = "body"; app.timeScale = 2; app.session.timeScale = 2
+	app.performance:setSampleMs(100); app.performance:setStatMode("max")
+	app:storeActiveSession()
+	check(app:saveProfile(true) == true, "profile saves modified UI state")
+	app.debug.grid = true; app.debug.materials = false; app.tool = "move"; app.forceSettings.pushX = 12; app.forceSettings.torque = 4
+	app.rightTab = "inspector"; app.leftTab = "worlds"; app.objectFilter = "all"; app.timeScale = 1; app.session.timeScale = 1
+	app.performance:setSampleMs(0); app.performance:setStatMode("all")
+	app:storeActiveSession()
+	check(app:loadProfile() == true, "profile loads from disk")
+	yieldFrame()
+	check(app.debug.grid == false and app.debug.materials == true and app.tool == "push" and app.forceSettings.pushX == 19 and app.forceSettings.torque == 7, "profile restores debug overlays, tool and tool strength")
+	check(app.rightTab == "world" and app.leftTab == "objects" and app.objectFilter == "body" and app.timeScale == 2 and app.session.timeScale == 2, "profile restores tabs, filter and time scale")
+	check(app.performance.sampleMs == 100 and app.performance.statMode == "max", "profile restores performance monitor settings")
+	app:storeActiveSession(); app:refreshLists()
+	app.rightTab = "save"; app.rightScroll = 0; yieldFrame()
+	check(visibleHit("profile_enabled") ~= nil and visibleHit("profile_save") ~= nil and visibleHit("profile_load") ~= nil and visibleHit("profile_clear") ~= nil, "Save tab exposes profile controls")
+	check(app:collectProfile().version == 1, "profile includes schema version")
+	app:setProfileEnabled(false)
+	check(app:collectProfile().enabled == false, "profile enable/disable toggle reflected in collected data")
+	app:setProfileEnabled(true)
+	app.profileTimer = Profile.AUTOSAVE_INTERVAL - 0.01
+	app:update(0.05)
+	check(app.profileTimer == 0 and Savedir.exists(profilePath) == true, "profile autosave runs after 60 seconds")
+	app.debug.grid = true; app.forceSettings.pushX = 12; app.tool = "move"; app.rightTab = "inspector"; app.leftTab = "worlds"; app.objectFilter = "all"; app.timeScale = 1; app.session.timeScale = 1
+	app.performance:setSampleMs(0); app.performance:setStatMode("all")
+	app:storeActiveSession()
+	app.rightTab = "save"; app.rightScroll = 0; yieldFrame()
+	clickHit("profile_load"); yieldFrame()
+	check(app.debug.grid == false and app.forceSettings.pushX == 19 and app.leftTab == "objects", "profile Load button restores saved state")
+	clickHit("profile_clear"); yieldFrame()
+	check(Savedir.exists(profilePath) == false, "profile Clear button deletes profile file")
+	check(app.debug.grid == app.DEBUG_DEFAULTS.grid and app.forceSettings.pushX == app.TOOL_DEFAULTS.pushX and app.tool == "move" and app.leftTab == "worlds", "profile clear resets profile-managed UI state")
+	-- A profile written by saveProfile survives a fresh read and sanitizes invalid fields.
+	app.debug.grid = false; app:saveProfile(true)
+	local data = Profile.read()
+	check(data ~= nil and data.debug.grid == false and data.version == 1, "profile re-reads saved state")
+	data.debug.grid = "bad"; data.timeScale = -5; data.tool = "invalid"; data.sessions = { { name = "Alpha", preset = "Stack", running = false, timeScale = 2 } }
+	local clean = Profile.sanitize(data)
+	check(clean and clean.debug.grid == Profile.defaultData().debug.grid and clean.timeScale == Profile.defaultData().timeScale and clean.tool == Profile.defaultData().tool and clean.sessions[1].preset == "Stack" and clean.sessions[1].running == false, "profile sanitizes invalid fields and preserves valid sessions")
+	Savedir.remove(root, "profile-v122-selftest.json")
+	Profile.setPath(nil)
+	app.profileDisabled = savedDisabled
+	app.profileEnabled = savedEnabled
+	app.profileTimer = 0
+	app.shutdownDone = nil
+
+	-- Inspector: linked body remains editable and BODY INFO present below selected collider.
+	app:setLanguage("en"); yieldFrame()
+	app:loadPreset("Stack"); yieldFrame(); syncWorld(); app.running = false
+	app:setLeftTab("objects"); yieldFrame()
+	clickHit("object_collider_1"); yieldFrame()
+	app.rightTab = "inspector"; app.rightScroll = 0; yieldFrame()
+	check(findHit("linked_body_x") ~= nil, "selected collider shows editable linked body")
+	app.rightScroll = app.rightScrollMax or 0; yieldFrame()
+	check(findHit("linked_body_x") ~= nil, "linked body editor remains present in Inspector")
+	app.leftScroll = 0; app.rightScroll = 0
+	check(app.leftTab == "objects" and app.currentPreset == "Stack", "v0.12.2 selftest leaves clean preset state")
 	return true
 end
 

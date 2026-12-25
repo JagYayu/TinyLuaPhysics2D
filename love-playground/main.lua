@@ -4,7 +4,7 @@ local runner = nil
 local options = { smoke = false, selftest = false, engine = "standard" }
 
 local function parseArguments(arguments)
-	local parsed = { smoke = false, selftest = false, engine = "standard" }
+	local parsed = { smoke = false, selftest = false, engine = "standard", engineExplicit = false }
 	for _, value in ipairs(arguments or {}) do
 		if value == "--smoke" then
 			parsed.smoke = true
@@ -12,8 +12,10 @@ local function parseArguments(arguments)
 			parsed.selftest = true
 		elseif value == "--minified" or value == "--engine=minified" then
 			parsed.engine = "minified"
+			parsed.engineExplicit = true
 		elseif value == "--standard" or value == "--engine=standard" then
 			parsed.engine = "standard"
+			parsed.engineExplicit = true
 		end
 	end
 	return parsed
@@ -65,7 +67,7 @@ function love.load(arguments)
 	end
 	guarded("startup", function()
 		local App = require("playground")
-		game = App.new({ engine = options.engine, args = arguments })
+		game = App.new({ engine = options.engine, engineExplicit = options.engineExplicit, args = arguments, disableProfile = options.selftest })
 		if options.selftest then
 			local SelfTest = require("selftest")
 			runner = SelfTest.new(game, options.engine)
@@ -112,4 +114,11 @@ end
 
 function love.focus(focused)
 	if game and not runner and game.focus then game:focus(focused) end
+end
+
+function love.quit()
+	if game and not runner and game.shutdown then
+		guarded("shutdown", function() game:shutdown() end)
+	end
+	return false
 end

@@ -6,6 +6,30 @@ All notable versions of TinyLuaPhysics2D. The library is a single pure-Lua file 
 
 Maintenance: TinyLuaPhysics was originally created and maintained by JagYayu (v0.3). Since v0.4.0, TinyLuaPhysics2D has been directed and maintained by JagYayu, with AI assisting in implementation, testing, documentation, and benchmarking.
 
+## 0.12.2
+
+### Added
+
+- **Profile config.** `profile.json` in the active save directory stores debug overlays, current tool, right/left tabs, sessions with running state, time scale, tool strength, theme, font, language and Performance Monitor settings (sampling interval, stat mode, paused). It validates every field, auto-saves every 60 seconds and on exit, and can be manually saved, loaded, cleared or enabled/disabled from the Save tab.
+- **Reset-to-defaults buttons** for Debug overlays, Inspector tool strength and World solver settings.
+- **Playground documentation split.** Release highlights moved to `love-playground/CHANGELOG.md` / `CHANGELOG_ZhCn.md`; the complete script editor, sandbox, `world.*`, `draw.*` and callback reference is in `love-playground/SCRIPTING.md` / `SCRIPTING_ZhCn.md`.
+
+### Changed
+
+- **HUD and left panel.** HUD row 3 shows only camera/zoom (redundant Tool and World segments removed); the left panel is split into Worlds, Presets and Objects tabs with independent scroll offsets. The Push tool is labelled Drag and the Performance preset displays as Perf Test.
+- **Performance Monitor.** Dimmed in-page overlay with eight charts (script callbacks, engine physics, frame total, FPS, Lua memory MB, per-frame memory delta, engine allocation MB/frame, GC-reclaimed MB/s), Min/Avg/Max/All curve modes, configurable sampling interval (0 = every frame; >0 = time-based sampling, intermediate frames discarded), MB units and `~` axis ranges.
+- **Typography and Inspector.** Noto Sans SC Bold is used for title/subtitle/heading text; clearer dividers and bold headings separate the selected object, its linked body and BODY INFO.
+- **Localization.** All script-editor controls (Reload, Unload, Mount, New script, Open scripts folder, Scripts) are localized in English and Simplified Chinese; the editor hint recommends VS Code or another external editor.
+
+### Fixed
+
+- Debug stay-events hint now states that the setting is stored in world snapshots and affects event callbacks only, not physics.
+- The Performance preset display name no longer collides with custom preset naming (both "Performance" and "Perf Test" are reserved).
+
+### Tests
+
+- LOVE smoke 45 and selftest **2475** pass on standard and minified builds (and packaged/fused builds). Engine suite unchanged: **5544 tests** across 18 runtime/build configurations and 33 files.
+
 ## 0.12.1
 
 ### Added
