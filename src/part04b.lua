@@ -104,10 +104,48 @@ do
 	local function jointPrepare(worldData)
 		local stepIndex = worldData.stepIndex
 		local jointsData = worldData.jointsData
-		local jointIDs = worldData.jointIDs
 		local bodyCaches = worldData.bodyCaches
-		for j = 1, #jointIDs do
-			local joint = jointsData[jointIDs[j]]
+		local activeJoints = worldData.activeJointRecords
+		if not activeJoints then
+			activeJoints = {}
+			worldData.activeJointRecords = activeJoints
+		end
+		local seen = worldData.activeJointStamp
+		if not seen then
+			seen = {}
+			worldData.activeJointStamp = seen
+		end
+		local activeCount = 0
+		local function addJointID(jointID)
+			if seen[jointID] ~= stepIndex then
+				seen[jointID] = stepIndex
+				local jointRecord = jointsData[jointID]
+				if jointRecord then
+					activeCount = activeCount + 1
+					activeJoints[activeCount] = jointRecord
+				end
+			end
+		end
+		local awakeIDs = worldData.awakeDynamicBodyIDs or {}
+		for i = 1, #awakeIDs do
+			local cache = bodyCaches[awakeIDs[i]]
+			local ids = cache and cache.jointIDs
+			if ids then
+				for k = 1, #ids do
+					addJointID(ids[k])
+				end
+			end
+		end
+		local motorIDs = worldData.motorJointIDs or {}
+		for k = 1, #motorIDs do
+			addJointID(motorIDs[k])
+		end
+		for i = #activeJoints, activeCount + 1, -1 do
+			activeJoints[i] = nil
+		end
+		local solveJointCount = 0
+		for j = 1, activeCount do
+			local joint = activeJoints[j]
 			if joint then
 				local bodyID1, bodyID2 = joint.bodyID1, joint.bodyID2
 				local invMass1, invAngular1, invMass2, invAngular2, bodyData1, bodyData2 = jointInvMasses(worldData, bodyID1, bodyID2)
@@ -124,6 +162,7 @@ do
 					joint.lastSolvedStep = -1
 				end
 				if joint.solve then
+					solveJointCount = solveJointCount + 1
 					if joint.lastSolvedStep ~= stepIndex - 1 then
 						resetJointImpulses(joint)
 					end
@@ -240,13 +279,14 @@ do
 				end
 			end
 		end
+		worldData.solveJointCount = solveJointCount
 	end
 
 	local function jointWarmStart(worldData)
 		local jointsData = worldData.jointsData
-		local jointIDs = worldData.jointIDs
-		for j = 1, #jointIDs do
-			local joint = jointsData[jointIDs[j]]
+		local activeJoints = worldData.activeJointRecords or {}
+		for j = 1, #activeJoints do
+			local joint = activeJoints[j]
 			if joint and joint.solve then
 				local body1, body2 = joint.data1, joint.data2
 				local invMass1, invMass2 = joint.invMass1, joint.invMass2
@@ -489,9 +529,9 @@ do
 			deltaTime = worldData.fixedStep or (1 / 60)
 		end
 		local jointsData = worldData.jointsData
-		local jointIDs = worldData.jointIDs
-		for j = 1, #jointIDs do
-			local joint = jointsData[jointIDs[j]]
+		local activeJoints = worldData.activeJointRecords or {}
+		for j = 1, #activeJoints do
+			local joint = activeJoints[j]
 			if joint and joint.solve then
 				local jointType = joint.type
 				if jointType == JOINT_TYPE_REVOLUTE then
@@ -594,9 +634,9 @@ do
 	local function jointSolvePosition(worldData)
 		local beta = worldData.positionCorrection or 0.8
 		local jointsData = worldData.jointsData
-		local jointIDs = worldData.jointIDs
-		for j = 1, #jointIDs do
-			local joint = jointsData[jointIDs[j]]
+		local activeJoints = worldData.activeJointRecords or {}
+		for j = 1, #activeJoints do
+			local joint = activeJoints[j]
 			if joint and joint.solve then
 				local body1, body2 = joint.data1, joint.data2
 				local invMass1, invMass2 = joint.invMass1, joint.invMass2
@@ -778,6 +818,28 @@ do
 		end
 	end
 
+	local function updateMotorList(worldData, joint)
+		local list = worldData.motorJointIDs
+		local set = worldData.motorJointSet
+		if not list then
+			list = {}
+			worldData.motorJointIDs = list
+		end
+		if not set then
+			set = {}
+			worldData.motorJointSet = set
+		end
+		if joint.motorEnabled then
+			if not set[joint.id] then
+				set[joint.id] = true
+				list[#list + 1] = joint.id
+			end
+		elseif set[joint.id] then
+			set[joint.id] = nil
+			TLP2D.Utils.listFastRemoveFirst(list, joint.id)
+		end
+	end
+
 	local function installJoint(worldData, jointID, params)
 		local joint = {
 			id = jointID,
@@ -841,6 +903,7 @@ do
 			local ids = bodyCaches[params.bodyID2].jointIDs
 			ids[#ids + 1] = jointID
 		end
+		updateMotorList(worldData, joint)
 		return joint
 	end
 
@@ -857,6 +920,10 @@ do
 		end
 		if joint.bodyID2 ~= 0 and bodyCaches[joint.bodyID2] and bodyCaches[joint.bodyID2].jointIDs then
 			TLP2D.Utils.listFastRemoveFirst(bodyCaches[joint.bodyID2].jointIDs, jointID)
+		end
+		if worldData.motorJointSet and worldData.motorJointSet[jointID] then
+			worldData.motorJointSet[jointID] = nil
+			TLP2D.Utils.listFastRemoveFirst(worldData.motorJointIDs, jointID)
 		end
 		jointsData[jointID] = nil
 		TLP2D.Utils.listFastRemoveFirst(worldData.jointIDs, jointID)
@@ -1278,6 +1345,7 @@ do
 	jointInternal.validateSerializedParams = validateSerializedParams
 	jointInternal.install = installJoint
 	jointInternal.remove = removeJoint
+	jointInternal.updateMotorList = updateMotorList
 	jointInternal.exportRecord = exportRecord
 	jointInternal.wakeConnected = jointWakeConnected
 	jointInternal.jointWorldAnchor = jointWorldAnchor

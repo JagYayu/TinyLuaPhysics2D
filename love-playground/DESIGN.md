@@ -480,3 +480,11 @@ The engine tracks Dynamic and Kinematic bodies, shaped Static colliders, boundar
 - Visible rectangle colliders use a direct scratch-buffer path (`drawWorldRectangle`); polygons reuse `Render.polygonScratch`; contact points are drawn from a reusable snapshot buffer via `World.getContactsInto(worldID, app.contactScratch)`.
 - Playground event logging formats strings only when a session is not quiet; script dispatch returns before timing checks when no scripts are mounted; `App:refreshLists` caches body types for the awake counter and invalidates that cache after deserialize/restore.
 - Verification: engine suite 5976 tests / 37 files / 18 configurations; LOVE smoke 45 / selftest 2745 on standard, minified, packaged `.love` and fused exe.
+
+
+## v1.0.2 active-cache engine optimization
+
+- **No UI changes.** Tabs, tools, profile, presets and selftests stay identical. The visible effect is in the Performance Monitor and Perf Test preset: asleep bodies, their contacts and their joints are retained in the scene but skipped by per-step physics work.
+- **What changes in the engine:** awake dynamic, moving kinematic and pending-force lists; per-collider contact adjacency; active/solve contact and joint record lists; event begin/end hooks; CCD broadphase candidate queries; solver early exits; and local AVL-style rebalancing in DynAABBTree.
+- **Measured effect (Lupa LuaJIT 2.1, 60 Hz):** The tracked benchmark (10,000 sleepers plus a 10,000-collider static field) steps in about 0.005 ms; the v1.0.1 all-sleeping baseline was about 3.36 ms. With 10,000 sleepers, adding 20/100/300 awake boxes costs about 0.14/0.85/1.87 ms per step in that run (baseline 4.97/8.82/10.82 ms). The Perf Test preset shows the same reduction once its dynamics sleep or while only a few collide.
+- **Verification:** LOVE smoke 45 / selftest 2745 on standard and minified builds, packaged and fused; engine suite 6192 tests across 18 configurations and 38 files.

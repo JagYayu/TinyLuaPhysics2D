@@ -63,15 +63,15 @@ def main():
         f"Generated: {datetime.datetime.now().astimezone().isoformat(timespec='seconds')}",
         f"CPU: {args.cpu}",
         '',
-        'Command: `python .tools/dev/tools/benchmark.py' + ''.join(f' --runtime {r}' for r in runtimes) + '`',
+        'Command: `python tools/benchmark.py' + ''.join(f' --runtime {r}' for r in runtimes) + '`',
         '',
         'Times are Lua `os.clock()` CPU time inside each runtime process: Lua 5.1–5.5 and LuaJIT 2.0/2.1 are embedded through Lupa 2.8, and Luau runs in the `luau-web` WASM runtime inside Node.js. They are only comparable within one runtime on one machine. Peak drift/tilt are measured in a second deterministic run so metric collection does not pollute the timed run. Use these tables to compare solver iteration counts, body counts, broadphase modes and runtimes, not as absolute hardware scores. Results depend on the host CPU (default label `Intel Core i5-10400F`) and the bundled runtime versions.',
         '',
     ]
     for runtime_name in runtimes:
-        print(f'running {runtime_name} ...', flush=True)
+        print(f'running {runtime_name} ...', file=sys.stderr, flush=True)
         if runtime_name == 'luau':
-            report = run_luau(REPO_ROOT / 'dist' / 'TinyLuaPhysics2D.lua', DEV_ROOT / 'tools' / 'benchmark.lua')
+            report = run_luau(REPO_ROOT / 'dist' / 'TinyLuaPhysics2D.lua', HERE / 'benchmark.lua')
             sections.append(str(report))
             continue
         if not hasattr(lupa, runtime_name) or not hasattr(getattr(lupa, runtime_name), 'LuaRuntime'):

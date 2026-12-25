@@ -118,6 +118,101 @@ local function countAwake(w, boxes)
 	return awake
 end
 
+
+local function attachCacheBox(w, body, width, height)
+	local collider = World.createCollider(w)
+	World.setColliderShapeRectangle(w, collider, width, height)
+	World.setColliderMaterial(w, collider, 'BenchCCD')
+	World.setColliderBody(w, collider, body, 0, 0, 0)
+	return collider
+end
+
+local function addStaticField(w, count)
+	local field = createBody(w, 'static', 0, -50, false)
+	for i = 1, count do
+		local f = World.createCollider(w)
+		World.setColliderShapeRectangle(w, f, 0.4, 0.4)
+		World.setColliderMaterial(w, f, 'BenchCCD')
+		World.setColliderBody(w, f, field, ((i - 1) % 200) * 0.5 - 50, math.floor((i - 1) / 200) * 0.5, 0)
+	end
+end
+
+local function buildSleeperWorld(nSleep, nStatics)
+	local w = World.create()
+	World.setFixedStep(w, nil)
+	World.setSubSteps(w, 1)
+	World.setGravity(w, 0, 0)
+	World.setVelocityIterations(w, 8)
+	World.setPositionIterations(w, 4)
+	World.setSleepingEnabled(w, true)
+	local floor = createBody(w, 'static', 0, -1, false)
+	attachCacheBox(w, floor, 20000, 2)
+	if nStatics and nStatics > 0 then addStaticField(w, nStatics) end
+	local sleepers = {}
+	for i = 1, nSleep do
+		local b = createBody(w, 'dynamic', ((i - 1) % 100) * 0.6 - 30, math.floor((i - 1) / 100) * 0.6 + 0.24, false)
+		attachCacheBox(w, b, 0.5, 0.5)
+		sleepers[i] = b
+	end
+	for _ = 1, 3 do World.step(w, DT) end
+	for i = 1, #sleepers do World.sleepBody(w, sleepers[i]) end
+	for _ = 1, 5 do World.step(w, DT) end
+	return w, sleepers
+end
+
+local function addAwakeBoxes(w, awake, count)
+	for i = 1, count do
+		local idx = #awake + i
+		local b = createBody(w, 'dynamic', 40 + (idx - 1) * 1.2, 0.3, false)
+		attachCacheBox(w, b, 0.5, 0.5)
+		World.setBodyVelocity(w, b, 1, 0)
+		awake[#awake + 1] = b
+	end
+end
+
+local function activeCacheRow(label, w, sleepers, awake, steps, sleepingCount)
+	for i = 1, #sleepers do
+		if World.isBodyAwake(w, sleepers[i]) then World.sleepBody(w, sleepers[i]) end
+	end
+	collectGarbage()
+	local started = os.clock()
+	for _ = 1, steps do World.step(w, DT) end
+	local elapsed = os.clock() - started
+	local sleepersAwake = 0
+	for i = 1, #sleepers do
+		if World.isBodyAwake(w, sleepers[i]) then sleepersAwake = sleepersAwake + 1 end
+	end
+	local finite = sleepersAwake == 0
+	for i = 1, #awake do
+		local x, y = World.getBodyPosition(w, awake[i])
+		if not (isFinite(x) and isFinite(y)) then finite = false end
+	end
+	local total = 0
+	for _ in World.iterateBodyIDs(w) do total = total + 1 end
+	return {
+		label = label, total = total, sleeping = sleepingCount, awake = #awake,
+		sleepersAwake = sleepersAwake, msPerStep = ms(elapsed) / steps, finite = finite,
+	}
+end
+
+local function runActiveCacheSuite()
+	local rows = {}
+	local w1, s1 = buildSleeperWorld(1000, 0)
+	rows[#rows + 1] = activeCacheRow('all sleeping 1k', w1, s1, {}, 300, 1000)
+	World.destroy(w1)
+	local w, sleepers = buildSleeperWorld(10000, 10000)
+	rows[#rows + 1] = activeCacheRow('all sleeping 10k + 10k static', w, sleepers, {}, 200, 10000)
+	local awake = {}
+	addAwakeBoxes(w, awake, 20)
+	rows[#rows + 1] = activeCacheRow('10k sleeping + 20 awake', w, sleepers, awake, 120, 10000)
+	addAwakeBoxes(w, awake, 80)
+	rows[#rows + 1] = activeCacheRow('10k sleeping + 100 awake', w, sleepers, awake, 120, 10000)
+	addAwakeBoxes(w, awake, 200)
+	rows[#rows + 1] = activeCacheRow('10k sleeping + 300 awake', w, sleepers, awake, 60, 10000)
+	World.destroy(w)
+	return rows
+end
+
 local function runStackStability(boxCount, iterations)
 	local w, boxes = buildStack(boxCount, iterations, true)
 	local started = os.clock()
@@ -637,5 +732,15 @@ add(string.format('| %d | %d | %d | %d | %s | %s | %s | %s | %d | %s |',
 	fmt(jointResult.maxSpeed, 3), fmt(jointResult.maxPen, 5), jointResult.contacts,
 	jointResult.finite and 'yes' or 'NO'))
 add('')
+local activeCacheRows = runActiveCacheSuite()
+add('Active caches — v1.0.2 incremental awake/contact/joint caches. Boxes use a frictionless, zero-drag material in zero gravity. The floor is a static 20000x2 rectangle; sleeper rows are manually put to sleep with World.sleepBody. The 10k-sleeper scenarios include a 10,000-collider static field that never touches anything. Awake boxes move at 1 unit/s far from the sleepers. Scenario columns show requested awake dynamics and how many supposed sleepers woke up (must stay 0). Sleep per step should stay flat as the sleeper count grows; cost should grow with awake bodies, not with total bodies. World.step at 60 Hz, 8 velocity / 4 position iterations.')
+add('')
+add('| Scenario | Total bodies | Sleeping | Awake | Awake sleepers | ms/step | Finite |')
+add('|---|---:|---:|---:|---:|---:|:---:|')
+for i = 1, #activeCacheRows do
+	local r = activeCacheRows[i]
+	add(string.format('| %s | %d | %d | %d | %d | %s | %s |',
+		r.label, r.total, r.sleeping, r.awake, r.sleepersAwake, fmt(r.msPerStep, 4), r.finite and 'yes' or 'NO'))
+end
+add('')
 return table.concat(report, '\n')
-

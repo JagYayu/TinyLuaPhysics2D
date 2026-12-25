@@ -1,4 +1,4 @@
--- TinyLuaPhysics2D v1.0.1
+-- TinyLuaPhysics2D v1.0.2
 -- A tiny 2D physics engine written in pure Lua, licensed under WTFPL.
 -- Original v0.3 by JagYayu; hardening and completion of unfinished modules.
 --
@@ -19,7 +19,7 @@ local physicsInternal = {}
 
 --- Semantic version of the library.
 ---@type string
-TLP2D.version = "1.0.1"
+TLP2D.version = "1.0.2"
 
 --#region Public type definitions
 
@@ -1245,6 +1245,90 @@ local function TLP2D_DynAABBTree_findBestSibling(tree, leafID)
 	end
 end
 
+local function dynBalancePath(tree, nodeID)
+	local nodes = tree._nodes
+	local iA = nodeID
+	while iA do
+		local A = nodes[iA]
+		local iB, iC = A.left, A.right
+		if not iB or not iC then
+			iA = A.parent
+		else
+			local B, C = nodes[iB], nodes[iC]
+			local balance = C.height - B.height
+			local nextID = A.parent
+			if balance > 1 then
+				local iF = A.parent
+				nextID = iF
+				local iG = C.left
+				local iH = C.right
+				local G, H = nodes[iG], nodes[iH]
+				C.parent = iF
+				C.left = iA
+				A.parent = iC
+				A.right = iG
+				if iG then
+					G.parent = iA
+				end
+				if iF then
+					local F = nodes[iF]
+					if F.left == iA then
+						F.left = iC
+					else
+						F.right = iC
+					end
+				else
+					tree._root = iC
+				end
+				A.minX = B.minX < G.minX and B.minX or G.minX
+				A.minY = B.minY < G.minY and B.minY or G.minY
+				A.maxX = B.maxX > G.maxX and B.maxX or G.maxX
+				A.maxY = B.maxY > G.maxY and B.maxY or G.maxY
+				A.height = (B.height > G.height and B.height or G.height) + 1
+				C.minX = A.minX < H.minX and A.minX or H.minX
+				C.minY = A.minY < H.minY and A.minY or H.minY
+				C.maxX = A.maxX > H.maxX and A.maxX or H.maxX
+				C.maxY = A.maxY > H.maxY and A.maxY or H.maxY
+				C.height = (A.height > H.height and A.height or H.height) + 1
+			elseif balance < -1 then
+				local iF = A.parent
+				nextID = iF
+				local iG = B.left
+				local iH = B.right
+				local G, H = nodes[iG], nodes[iH]
+				B.parent = iF
+				B.right = iA
+				A.parent = iB
+				A.left = iH
+				if iH then
+					H.parent = iA
+				end
+				if iF then
+					local F = nodes[iF]
+					if F.left == iA then
+						F.left = iB
+					else
+						F.right = iB
+					end
+				else
+					tree._root = iB
+				end
+				A.minX = H.minX < C.minX and H.minX or C.minX
+				A.minY = H.minY < C.minY and H.minY or C.minY
+				A.maxX = H.maxX > C.maxX and H.maxX or C.maxX
+				A.maxY = H.maxY > C.maxY and H.maxY or C.maxY
+				A.height = (H.height > C.height and H.height or C.height) + 1
+				B.minX = G.minX < A.minX and G.minX or A.minX
+				B.minY = G.minY < A.minY and G.minY or A.minY
+				B.maxX = G.maxX > A.maxX and G.maxX or A.maxX
+				B.maxY = G.maxY > A.maxY and G.maxY or A.maxY
+				B.height = (G.height > A.height and G.height or A.height) + 1
+			end
+			iA = nextID
+		end
+	end
+end
+
 local function TLP2D_DynAABBTree_insertLeaf(tree, elementID, element)
 	local nodes = tree._nodes
 	local leafID, leaf = TLP2D_DynAABBTree_allocateNode(tree)
@@ -1285,6 +1369,7 @@ local function TLP2D_DynAABBTree_insertLeaf(tree, elementID, element)
 	else
 		tree._root = newParentID
 	end
+	dynBalancePath(tree, newParentID)
 end
 
 local function TLP2D_DynAABBTree_removeLeaf(tree, element)
@@ -5721,6 +5806,7 @@ do
 			dirtyQueued = false,
 			broadphaseActive = false,
 			broadphaseStaticHits = {},
+			contactList = {},
 		}
 	end
 
@@ -6247,7 +6333,13 @@ do
 	--- point from the pre-solve relative velocity, and restitution is applied only
 	--- when a contact is new or re-activated after separation.
 	local function prepareContacts(worldData)
-		local contacts = worldData.contacts
+		local contacts = worldData.activeContactRecords or worldData.contacts
+		local solveContacts = worldData.solveContactRecords
+		if not solveContacts then
+			solveContacts = {}
+			worldData.solveContactRecords = solveContacts
+		end
+		local writeCount = 0
 		local stepIndex = worldData.stepIndex
 		local restitutionThreshold = worldData.restitutionThreshold
 		for c = 1, #contacts do
@@ -6261,6 +6353,8 @@ do
 					or (bodyData2[BODY_DATA_TYPE] == TLP2D_Body_Type_Dynamic and cache2.awake)
 				contact.solve = solve
 				if solve then
+					writeCount = writeCount + 1
+					solveContacts[writeCount] = contact
 					local isNewContact = contact.lastSolvedStep ~= stepIndex - 1
 					if isNewContact then
 						for i = 1, contact.pointCount do
@@ -6354,10 +6448,13 @@ do
 				end
 			end
 		end
+		for i = #solveContacts, writeCount + 1, -1 do
+			solveContacts[i] = nil
+		end
 	end
 
 	local function warmStartContacts(worldData)
-		local contacts = worldData.contacts
+		local contacts = worldData.solveContactRecords or worldData.contacts
 		for c = 1, #contacts do
 			local contact = contacts[c]
 			if contact.solve then
@@ -6400,10 +6497,14 @@ do
 	end
 
 	local function solveVelocityIterations(worldData)
-		local contacts = worldData.contacts
+		local contacts = worldData.solveContactRecords or worldData.contacts
 		local solverIterations = worldData.iterations
 		local boundaryBodyIDs = worldData.boundaryBodyIDs
 		local boundaryBodyCount = boundaryBodyIDs and #boundaryBodyIDs or 0
+		local solveJointCount = worldData.solveJointCount or 0
+		if #contacts == 0 and boundaryBodyCount == 0 and solveJointCount == 0 then
+			return
+		end
 		for _ = 1, solverIterations do
 			for c = 1, #contacts do
 				local contact = contacts[c]
@@ -6517,7 +6618,7 @@ do
 					end
 				end
 			end
-			if physicsInternal.jointsSolveVelocity then
+			if solveJointCount > 0 and physicsInternal.jointsSolveVelocity then
 				physicsInternal.jointsSolveVelocity(worldData)
 			end
 			for b = 1, boundaryBodyCount do
@@ -6553,10 +6654,14 @@ do
 	end
 
 	local function solvePositionIterations(worldData)
-		local contacts = worldData.contacts
+		local contacts = worldData.solveContactRecords or worldData.contacts
 		local positionIterations = worldData.positionIterations
 		local correction = worldData.positionCorrection
 		local slop = worldData.penetrationSlop
+		local solveJointCount = worldData.solveJointCount or 0
+		if #contacts == 0 and solveJointCount == 0 then
+			return
+		end
 		for _ = 1, positionIterations do
 			for c = 1, #contacts do
 				local contact = contacts[c]
@@ -6643,7 +6748,7 @@ do
 					end
 				end
 			end
-			if physicsInternal.jointsSolvePosition then
+			if solveJointCount > 0 and physicsInternal.jointsSolvePosition then
 				physicsInternal.jointsSolvePosition(worldData)
 			end
 		end
@@ -6793,10 +6898,48 @@ do
 	local function jointPrepare(worldData)
 		local stepIndex = worldData.stepIndex
 		local jointsData = worldData.jointsData
-		local jointIDs = worldData.jointIDs
 		local bodyCaches = worldData.bodyCaches
-		for j = 1, #jointIDs do
-			local joint = jointsData[jointIDs[j]]
+		local activeJoints = worldData.activeJointRecords
+		if not activeJoints then
+			activeJoints = {}
+			worldData.activeJointRecords = activeJoints
+		end
+		local seen = worldData.activeJointStamp
+		if not seen then
+			seen = {}
+			worldData.activeJointStamp = seen
+		end
+		local activeCount = 0
+		local function addJointID(jointID)
+			if seen[jointID] ~= stepIndex then
+				seen[jointID] = stepIndex
+				local jointRecord = jointsData[jointID]
+				if jointRecord then
+					activeCount = activeCount + 1
+					activeJoints[activeCount] = jointRecord
+				end
+			end
+		end
+		local awakeIDs = worldData.awakeDynamicBodyIDs or {}
+		for i = 1, #awakeIDs do
+			local cache = bodyCaches[awakeIDs[i]]
+			local ids = cache and cache.jointIDs
+			if ids then
+				for k = 1, #ids do
+					addJointID(ids[k])
+				end
+			end
+		end
+		local motorIDs = worldData.motorJointIDs or {}
+		for k = 1, #motorIDs do
+			addJointID(motorIDs[k])
+		end
+		for i = #activeJoints, activeCount + 1, -1 do
+			activeJoints[i] = nil
+		end
+		local solveJointCount = 0
+		for j = 1, activeCount do
+			local joint = activeJoints[j]
 			if joint then
 				local bodyID1, bodyID2 = joint.bodyID1, joint.bodyID2
 				local invMass1, invAngular1, invMass2, invAngular2, bodyData1, bodyData2 =
@@ -6814,6 +6957,7 @@ do
 					joint.lastSolvedStep = -1
 				end
 				if joint.solve then
+					solveJointCount = solveJointCount + 1
 					if joint.lastSolvedStep ~= stepIndex - 1 then
 						resetJointImpulses(joint)
 					end
@@ -6934,13 +7078,14 @@ do
 				end
 			end
 		end
+		worldData.solveJointCount = solveJointCount
 	end
 
 	local function jointWarmStart(worldData)
 		local jointsData = worldData.jointsData
-		local jointIDs = worldData.jointIDs
-		for j = 1, #jointIDs do
-			local joint = jointsData[jointIDs[j]]
+		local activeJoints = worldData.activeJointRecords or {}
+		for j = 1, #activeJoints do
+			local joint = activeJoints[j]
 			if joint and joint.solve then
 				local body1, body2 = joint.data1, joint.data2
 				local invMass1, invMass2 = joint.invMass1, joint.invMass2
@@ -7301,9 +7446,9 @@ do
 			deltaTime = worldData.fixedStep or (1 / 60)
 		end
 		local jointsData = worldData.jointsData
-		local jointIDs = worldData.jointIDs
-		for j = 1, #jointIDs do
-			local joint = jointsData[jointIDs[j]]
+		local activeJoints = worldData.activeJointRecords or {}
+		for j = 1, #activeJoints do
+			local joint = activeJoints[j]
 			if joint and joint.solve then
 				local jointType = joint.type
 				if jointType == JOINT_TYPE_REVOLUTE then
@@ -7410,9 +7555,9 @@ do
 	local function jointSolvePosition(worldData)
 		local beta = worldData.positionCorrection or 0.8
 		local jointsData = worldData.jointsData
-		local jointIDs = worldData.jointIDs
-		for j = 1, #jointIDs do
-			local joint = jointsData[jointIDs[j]]
+		local activeJoints = worldData.activeJointRecords or {}
+		for j = 1, #activeJoints do
+			local joint = activeJoints[j]
 			if joint and joint.solve then
 				local body1, body2 = joint.data1, joint.data2
 				local invMass1, invMass2 = joint.invMass1, joint.invMass2
@@ -7609,6 +7754,28 @@ do
 		end
 	end
 
+	local function updateMotorList(worldData, joint)
+		local list = worldData.motorJointIDs
+		local set = worldData.motorJointSet
+		if not list then
+			list = {}
+			worldData.motorJointIDs = list
+		end
+		if not set then
+			set = {}
+			worldData.motorJointSet = set
+		end
+		if joint.motorEnabled then
+			if not set[joint.id] then
+				set[joint.id] = true
+				list[#list + 1] = joint.id
+			end
+		elseif set[joint.id] then
+			set[joint.id] = nil
+			TLP2D.Utils.listFastRemoveFirst(list, joint.id)
+		end
+	end
+
 	local function installJoint(worldData, jointID, params)
 		local joint = {
 			id = jointID,
@@ -7672,6 +7839,7 @@ do
 			local ids = bodyCaches[params.bodyID2].jointIDs
 			ids[#ids + 1] = jointID
 		end
+		updateMotorList(worldData, joint)
 		return joint
 	end
 
@@ -7688,6 +7856,10 @@ do
 		end
 		if joint.bodyID2 ~= 0 and bodyCaches[joint.bodyID2] and bodyCaches[joint.bodyID2].jointIDs then
 			TLP2D.Utils.listFastRemoveFirst(bodyCaches[joint.bodyID2].jointIDs, jointID)
+		end
+		if worldData.motorJointSet and worldData.motorJointSet[jointID] then
+			worldData.motorJointSet[jointID] = nil
+			TLP2D.Utils.listFastRemoveFirst(worldData.motorJointIDs, jointID)
 		end
 		jointsData[jointID] = nil
 		TLP2D.Utils.listFastRemoveFirst(worldData.jointIDs, jointID)
@@ -8173,6 +8345,7 @@ do
 	jointInternal.validateSerializedParams = validateSerializedParams
 	jointInternal.install = installJoint
 	jointInternal.remove = removeJoint
+	jointInternal.updateMotorList = updateMotorList
 	jointInternal.exportRecord = exportRecord
 	jointInternal.wakeConnected = jointWakeConnected
 	jointInternal.jointWorldAnchor = jointWorldAnchor
@@ -8780,16 +8953,92 @@ do
 		clearList(list)
 	end
 
+	local function colliderCallbacksEnabled()
+		return callbackEnabled(Event.colliderBegin)
+			or callbackEnabled(Event.collider)
+			or callbackEnabled(Event.colliderEnd)
+	end
+
+	local function removeColliderPairRecord(state, record)
+		local pairsCache, pairsList = state.colliderPairsCache, state.colliderPairsList
+		local inner = pairsCache[record.id1]
+		if inner and inner[record.id2] == record then
+			inner[record.id2] = nil
+		end
+		local pos = record.pairsIndex
+		if pos and pairsList[pos] == record then
+			local last = pairsList[#pairsList]
+			pairsList[pos] = last
+			pairsList[#pairsList] = nil
+			if last ~= record then
+				last.pairsIndex = pos
+			end
+		else
+			for i = #pairsList, 1, -1 do
+				if pairsList[i] == record then
+					local last = pairsList[#pairsList]
+					pairsList[i] = last
+					pairsList[#pairsList] = nil
+					if last ~= record then
+						last.pairsIndex = i
+					end
+					break
+				end
+			end
+		end
+		record.pairsIndex = nil
+	end
+
+	local function queueColliderEndRecord(state, record)
+		if callbackEnabled(Event.colliderEnd) then
+			state.colliderEnd[#state.colliderEnd + 1] = record
+		end
+	end
+
+	local function eventColliderContactRemoved(worldData, contact)
+		local state = worldData.event
+		if not state then
+			return
+		end
+		local id1, id2 = contact.colliderID1, contact.colliderID2
+		if id1 > id2 then
+			id1, id2 = id2, id1
+		end
+		local inner = state.colliderPairsCache[id1]
+		local record = inner and inner[id2]
+		if record then
+			removeColliderPairRecord(state, record)
+			queueColliderEndRecord(state, record)
+		end
+	end
+
+	local function eventColliderReset(worldData)
+		local state = worldData.event
+		if not state then
+			return
+		end
+		local pairsList = state.colliderPairsList
+		for i = 1, #pairsList do
+			local record = pairsList[i]
+			record.pairsIndex = nil
+			queueColliderEndRecord(state, record)
+		end
+		state.colliderPairsCache = {}
+		state.colliderPairsList = {}
+	end
+
 	local function detectColliderEvents(worldData, state, stepIndex)
-		local beginList, stayList, endList = state.colliderBegin, state.colliderStay, state.colliderEnd
+		local beginList, stayList = state.colliderBegin, state.colliderStay
 		clearList(beginList)
 		clearList(stayList)
-		clearList(endList)
 		local pairsCache, pairsList = state.colliderPairsCache, state.colliderPairsList
-		local contacts = worldData.contacts
+		local contacts = worldData.activeContactRecords
+		if worldData.sleepingStayEvents or not contacts then
+			contacts = worldData.contacts
+		end
 		for i = 1, #contacts do
 			local contact = contacts[i]
-			if contact.active then
+			if contact and contact.active then
 				local id1, id2 = contact.colliderID1, contact.colliderID2
 				local bodyID1, bodyID2 = contact.bodyID1, contact.bodyID2
 				if id1 > id2 then
@@ -8811,7 +9060,9 @@ do
 						seenStep = stepIndex,
 					}
 					inner[id2] = record
-					pairsList[#pairsList + 1] = record
+					local count = #pairsList + 1
+					pairsList[count] = record
+					record.pairsIndex = count
 					beginList[#beginList + 1] = record
 				elseif record.seenStep ~= stepIndex then
 					record.seenStep = stepIndex
@@ -8823,21 +9074,9 @@ do
 				end
 			end
 		end
-		for i = #pairsList, 1, -1 do
-			local record = pairsList[i]
-			if record.seenStep ~= stepIndex then
-				endList[#endList + 1] = record
-				local inner = pairsCache[record.id1]
-				if inner then
-					inner[record.id2] = nil
-				end
-				pairsList[i] = pairsList[#pairsList]
-				pairsList[#pairsList] = nil
-			end
-		end
 		sortList(beginList, compareCollider)
 		sortList(stayList, compareCollider)
-		sortList(endList, compareCollider)
+		sortList(state.colliderEnd, compareCollider)
 	end
 
 	local function shapesOverlap(triggerShape, triggerShapeData, triggerCache, colliderData, colliderCache)
@@ -9080,6 +9319,7 @@ do
 			dispatchColliderList(worldData, state, state.colliderBegin, "colliderBegin")
 			dispatchColliderList(worldData, state, state.colliderStay, "collider")
 			dispatchColliderList(worldData, state, state.colliderEnd, "colliderEnd")
+			clearList(state.colliderEnd)
 		elseif state.colliderPairsList[1] ~= nil then
 			resetColliderState(state)
 		end
@@ -9101,6 +9341,8 @@ do
 
 	physicsInternal.eventNewState = newState
 	physicsInternal.eventStep = step
+	physicsInternal.eventColliderContactRemoved = eventColliderContactRemoved
+	physicsInternal.eventColliderReset = eventColliderReset
 end
 --#endregion
 
@@ -9165,6 +9407,178 @@ function worldInternal.queueBodySleepEvent(worldData, bodyID, awake)
 	end
 end
 
+function worldInternal.clearRecordList(list)
+	if not list then
+		return
+	end
+	for i = #list, 1, -1 do
+		list[i] = nil
+	end
+end
+
+function worldInternal.addAwakeBody(worldData, bodyID)
+	local list = worldData.awakeDynamicBodyIDs
+	local index = worldData.awakeDynamicIndex
+	if not list then
+		list = {}
+		worldData.awakeDynamicBodyIDs = list
+	end
+	if not index then
+		index = {}
+		worldData.awakeDynamicIndex = index
+	end
+	if not index[bodyID] then
+		local count = #list + 1
+		list[count] = bodyID
+		index[bodyID] = count
+	end
+end
+
+function worldInternal.removeAwakeBody(worldData, bodyID)
+	local index = worldData.awakeDynamicIndex
+	local pos = index and index[bodyID]
+	if not pos then
+		return
+	end
+	local list = worldData.awakeDynamicBodyIDs
+	local last = list[#list]
+	list[pos] = last
+	list[#list] = nil
+	index[bodyID] = nil
+	if last ~= bodyID then
+		index[last] = pos
+	end
+end
+
+function worldInternal.addMovingKinematic(worldData, bodyID)
+	local list = worldData.movingKinematicBodyIDs
+	local index = worldData.movingKinematicIndex
+	if not list then
+		list = {}
+		worldData.movingKinematicBodyIDs = list
+	end
+	if not index then
+		index = {}
+		worldData.movingKinematicIndex = index
+	end
+	if not index[bodyID] then
+		local count = #list + 1
+		list[count] = bodyID
+		index[bodyID] = count
+	end
+end
+
+function worldInternal.removeMovingKinematic(worldData, bodyID)
+	local index = worldData.movingKinematicIndex
+	local pos = index and index[bodyID]
+	if not pos then
+		return
+	end
+	local list = worldData.movingKinematicBodyIDs
+	local last = list[#list]
+	list[pos] = last
+	list[#list] = nil
+	index[bodyID] = nil
+	if last ~= bodyID then
+		index[last] = pos
+	end
+end
+
+function worldInternal.updateKinematicMotion(worldData, bodyID)
+	local bodyData = worldData.bodiesData[bodyID]
+	if not bodyData or bodyData[BODY_DATA_TYPE] ~= TLP2D_Body_Type_Kinematic then
+		return
+	end
+	if
+		bodyData[BODY_DATA_LINEAR_VELOCITY_X] ~= 0
+		or bodyData[BODY_DATA_LINEAR_VELOCITY_Y] ~= 0
+		or bodyData[BODY_DATA_ANGULAR_VELOCITY] ~= 0
+	then
+		worldInternal.addMovingKinematic(worldData, bodyID)
+	else
+		worldInternal.removeMovingKinematic(worldData, bodyID)
+	end
+end
+
+function worldInternal.markPendingForce(worldData, bodyID)
+	local set = worldData.pendingForceSet
+	local list = worldData.pendingForceBodyIDs
+	if not set then
+		set = {}
+		worldData.pendingForceSet = set
+	end
+	if not list then
+		list = {}
+		worldData.pendingForceBodyIDs = list
+	end
+	if not set[bodyID] then
+		set[bodyID] = true
+		list[#list + 1] = bodyID
+	end
+end
+
+function worldInternal.removePendingForce(worldData, bodyID)
+	local set = worldData.pendingForceSet
+	if not set or not set[bodyID] then
+		return
+	end
+	set[bodyID] = nil
+	local list = worldData.pendingForceBodyIDs
+	for i = #list, 1, -1 do
+		if list[i] == bodyID then
+			list[i] = list[#list]
+			list[#list] = nil
+			break
+		end
+	end
+end
+
+function worldInternal.markSleepingBodyContacts(worldData, bodyID)
+	local bodyCache = worldData.bodyCaches[bodyID]
+	if not bodyCache then
+		return
+	end
+	local colliderIDs = bodyCache.colliderIDs
+	local colliderCaches = worldData.colliderCaches
+	for i = 1, #colliderIDs do
+		local colliderCache = colliderCaches[colliderIDs[i]]
+		local contacts = colliderCache and colliderCache.contactList
+		if contacts then
+			for k = 1, #contacts do
+				local contact = contacts[k]
+				if contact.active then
+					local bodyData1, bodyData2 = contact.bodyData1, contact.bodyData2
+					local cache1, cache2 = contact.cache1, contact.cache2
+					local awake1 = bodyData1 and bodyData1[BODY_DATA_TYPE] == TLP2D_Body_Type_Dynamic and cache1.awake
+					local awake2 = bodyData2 and bodyData2[BODY_DATA_TYPE] == TLP2D_Body_Type_Dynamic and cache2.awake
+					if not awake1 and not awake2 then
+						contact.solve = false
+					end
+				end
+			end
+		end
+	end
+	local jointIDs = bodyCache.jointIDs
+	local jointsData = worldData.jointsData
+	if jointsData and jointIDs then
+		for i = 1, #jointIDs do
+			local joint = jointsData[jointIDs[i]]
+			if joint then
+				local bodyData1 = joint.bodyID1 ~= 0 and worldData.bodiesData[joint.bodyID1] or nil
+				local bodyData2 = joint.bodyID2 ~= 0 and worldData.bodiesData[joint.bodyID2] or nil
+				local cache1 = joint.bodyID1 ~= 0 and worldData.bodyCaches[joint.bodyID1] or nil
+				local cache2 = joint.bodyID2 ~= 0 and worldData.bodyCaches[joint.bodyID2] or nil
+				local awake1 = bodyData1 and bodyData1[BODY_DATA_TYPE] == TLP2D_Body_Type_Dynamic and cache1.awake
+				local awake2 = bodyData2 and bodyData2[BODY_DATA_TYPE] == TLP2D_Body_Type_Dynamic and cache2.awake
+				if not awake1 and not awake2 then
+					joint.solve = false
+					joint.lastSolvedStep = -1
+				end
+			end
+		end
+	end
+end
+
 function worldInternal.wakeBodyCache(bodyCache)
 	bodyCache.awake = true
 	bodyCache.sleepTime = 0
@@ -9181,9 +9595,11 @@ function worldInternal.wakeBodyByID(worldData, bodyID)
 	if bodyCache.awake ~= true then
 		bodyCache.awake = true
 		bodyCache.sleepTime = 0
+		worldInternal.addAwakeBody(worldData, bodyID)
 		worldInternal.queueBodySleepEvent(worldData, bodyID, true)
 	else
 		bodyCache.sleepTime = 0
+		worldInternal.addAwakeBody(worldData, bodyID)
 	end
 	return true
 end
@@ -9199,10 +9615,13 @@ function worldInternal.sleepBodyByID(worldData, bodyID, zeroVelocity)
 	if bodyCache.awake == true then
 		bodyCache.awake = false
 		bodyCache.sleepTime = 0
+		worldInternal.removeAwakeBody(worldData, bodyID)
 		worldInternal.queueBodySleepEvent(worldData, bodyID, false)
 	else
+		worldInternal.removeAwakeBody(worldData, bodyID)
 		bodyCache.sleepTime = 0
 	end
+	worldInternal.markSleepingBodyContacts(worldData, bodyID)
 	if zeroVelocity then
 		bodyData[BODY_DATA_LINEAR_VELOCITY_X] = 0
 		bodyData[BODY_DATA_LINEAR_VELOCITY_Y] = 0
@@ -9428,8 +9847,32 @@ function worldInternal.markBodyGeometryDirty(bodyCache)
 end
 
 function worldInternal.resetContacts(worldData)
+	if physicsInternal.eventColliderReset then
+		physicsInternal.eventColliderReset(worldData)
+	end
+	local contacts = worldData.contacts
+	if contacts then
+		local colliderCaches = worldData.colliderCaches
+		for i = 1, #contacts do
+			local contact = contacts[i]
+			contact.active = false
+			contact.contactIndex = nil
+			contact.colliderIndex1 = nil
+			contact.colliderIndex2 = nil
+			local cache1 = colliderCaches[contact.colliderID1]
+			local cache2 = colliderCaches[contact.colliderID2]
+			if cache1 then
+				cache1.contactList = {}
+			end
+			if cache2 then
+				cache2.contactList = {}
+			end
+		end
+	end
 	worldData.contacts = {}
 	worldData.contactCache = {}
+	worldInternal.clearRecordList(worldData.activeContactRecords)
+	worldInternal.clearRecordList(worldData.solveContactRecords)
 end
 
 --- Collect dynamic body IDs whose colliders overlap an AABB in the current
@@ -9607,17 +10050,23 @@ end
 
 function worldInternal.clearPendingForces(worldData)
 	local bodyCaches = worldData.bodyCaches
-	local dynamicBodyIDs = worldData.dynamicBodyIDs
-	if not dynamicBodyIDs then
+	local pendingForceBodyIDs = worldData.pendingForceBodyIDs
+	local pendingForceSet = worldData.pendingForceSet
+	if not pendingForceBodyIDs then
 		return
 	end
-	for i = 1, #dynamicBodyIDs do
-		local cache = bodyCaches[dynamicBodyIDs[i]]
+	for i = 1, #pendingForceBodyIDs do
+		local bodyID = pendingForceBodyIDs[i]
+		local cache = bodyCaches[bodyID]
 		if cache then
 			cache.forceX = 0
 			cache.forceY = 0
 			cache.torque = 0
 		end
+		if pendingForceSet then
+			pendingForceSet[bodyID] = nil
+		end
+		pendingForceBodyIDs[i] = nil
 	end
 end
 
@@ -9832,6 +10281,9 @@ function worldInternal.createBody(worldID, bodyType)
 	local bodyData, bodyCache = physicsInternal.createBody(bodyID, bodyType, worldData)
 	worldData.bodiesData[bodyID] = bodyData
 	worldData.bodyCaches[bodyID] = bodyCache
+	if bodyType == TLP2D_Body_Type_Dynamic then
+		worldInternal.addAwakeBody(worldData, bodyID)
+	end
 	worldData.serializableBodiesSet[bodyID] = true
 	worldData.serializableBodyIDs[#worldData.serializableBodyIDs + 1] = bodyID
 	return bodyID
@@ -10196,6 +10648,12 @@ function TLP2D.World.create(options)
 		bodyIDs = {},
 		dynamicBodyIDs = {},
 		kinematicBodyIDs = {},
+		awakeDynamicBodyIDs = {},
+		awakeDynamicIndex = {},
+		movingKinematicBodyIDs = {},
+		movingKinematicIndex = {},
+		pendingForceBodyIDs = {},
+		pendingForceSet = {},
 		colliderLatestID = 0,
 		collidersData = {},
 		colliderCaches = {},
@@ -10207,6 +10665,13 @@ function TLP2D.World.create(options)
 		dirtyColliderIDsSpare = {},
 		activeColliderIDs = {},
 		boundaryBodyIDs = {},
+		activeContactRecords = {},
+		solveContactRecords = {},
+		activeJointRecords = {},
+		activeJointStamp = {},
+		solveJointCount = 0,
+		motorJointIDs = {},
+		motorJointSet = {},
 		materialValidationDirty = true,
 		materialsRevision = nil,
 		triggerLatestID = 0,
@@ -10295,6 +10760,20 @@ function TLP2D.World.clearBodies(worldID)
 	worldData.dirtyColliderIDsSpare = {}
 	worldData.activeColliderIDs = {}
 	worldData.boundaryBodyIDs = {}
+	worldData.awakeDynamicBodyIDs = {}
+	worldData.awakeDynamicIndex = {}
+	worldData.movingKinematicBodyIDs = {}
+	worldData.movingKinematicIndex = {}
+	worldData.pendingForceBodyIDs = {}
+	worldData.pendingForceSet = {}
+	worldData.activeContactRecords = {}
+	worldData.solveContactRecords = {}
+	worldData.activeContactStampCounter = 0
+	worldData.activeJointRecords = {}
+	worldData.activeJointStamp = {}
+	worldData.solveJointCount = 0
+	worldData.motorJointIDs = {}
+	worldData.motorJointSet = {}
 	worldData.materialValidationDirty = true
 	worldData.triggersData = {}
 	worldData.triggerCaches = {}
@@ -10429,6 +10908,9 @@ function TLP2D.World.destroyBody(worldID, bodyID)
 			worldInternal.removeTrigger(worldData, triggerIDs[i])
 		end
 	end
+	worldInternal.removeAwakeBody(worldData, bodyID)
+	worldInternal.removeMovingKinematic(worldData, bodyID)
+	worldInternal.removePendingForce(worldData, bodyID)
 	worldData.bodiesData[bodyID] = nil
 	worldData.bodyCaches[bodyID] = nil
 	TLP2D.Utils.listFastRemoveFirst(worldData.bodyIDs, bodyID)
@@ -10607,6 +11089,7 @@ function TLP2D.World.setBodyVelocity(worldID, bodyID, vx, vy)
 		if vx ~= 0 or vy ~= 0 then
 			worldInternal.wakeBodySet(worldData, worldInternal.collectBodyWakeIsland(worldData, bodyID))
 		end
+		worldInternal.updateKinematicMotion(worldData, bodyID)
 	end
 end
 
@@ -10627,6 +11110,7 @@ function TLP2D.World.changeBodyVelocity(worldID, bodyID, dvx, dvy)
 		if dvx ~= 0 or dvy ~= 0 then
 			worldInternal.wakeBodySet(worldData, worldInternal.collectBodyWakeIsland(worldData, bodyID))
 		end
+		worldInternal.updateKinematicMotion(worldData, bodyID)
 	end
 end
 
@@ -10652,6 +11136,7 @@ function TLP2D.World.setBodyAngularVelocity(worldID, bodyID, angularVelocity)
 		if angularVelocity ~= 0 then
 			worldInternal.wakeBodySet(worldData, worldInternal.collectBodyWakeIsland(worldData, bodyID))
 		end
+		worldInternal.updateKinematicMotion(worldData, bodyID)
 	end
 end
 
@@ -10669,6 +11154,7 @@ function TLP2D.World.changeBodyAngularVelocity(worldID, bodyID, deltaAngularVelo
 		if deltaAngularVelocity ~= 0 then
 			worldInternal.wakeBodySet(worldData, worldInternal.collectBodyWakeIsland(worldData, bodyID))
 		end
+		worldInternal.updateKinematicMotion(worldData, bodyID)
 	end
 end
 
@@ -12343,6 +12829,28 @@ function worldInternal.activateContact(worldData, contact)
 		contacts[index] = contact
 		contact.active = true
 		contact.contactIndex = index
+		local cache1 = worldData.colliderCaches[contact.colliderID1]
+		if cache1 then
+			local list = cache1.contactList
+			if not list then
+				list = {}
+				cache1.contactList = list
+			end
+			local count = #list + 1
+			list[count] = contact
+			contact.colliderIndex1 = count
+		end
+		local cache2 = worldData.colliderCaches[contact.colliderID2]
+		if cache2 then
+			local list = cache2.contactList
+			if not list then
+				list = {}
+				cache2.contactList = list
+			end
+			local count = #list + 1
+			list[count] = contact
+			contact.colliderIndex2 = count
+		end
 	end
 end
 
@@ -12372,6 +12880,45 @@ function worldInternal.deactivateContact(worldData, contact)
 				break
 			end
 		end
+	end
+	local cache1 = worldData.colliderCaches[contact.colliderID1]
+	local list1 = cache1 and cache1.contactList
+	if list1 then
+		local pos = contact.colliderIndex1
+		if pos and list1[pos] == contact then
+			local last = list1[#list1]
+			list1[pos] = last
+			list1[#list1] = nil
+			if last and last ~= contact then
+				if last.colliderID1 == contact.colliderID1 then
+					last.colliderIndex1 = pos
+				else
+					last.colliderIndex2 = pos
+				end
+			end
+		end
+	end
+	local cache2 = worldData.colliderCaches[contact.colliderID2]
+	local list2 = cache2 and cache2.contactList
+	if list2 then
+		local pos = contact.colliderIndex2
+		if pos and list2[pos] == contact then
+			local last = list2[#list2]
+			list2[pos] = last
+			list2[#list2] = nil
+			if last and last ~= contact then
+				if last.colliderID1 == contact.colliderID2 then
+					last.colliderIndex1 = pos
+				else
+					last.colliderIndex2 = pos
+				end
+			end
+		end
+	end
+	contact.colliderIndex1 = nil
+	contact.colliderIndex2 = nil
+	if physicsInternal.eventColliderContactRemoved then
+		physicsInternal.eventColliderContactRemoved(worldData, contact)
 	end
 	contact.active = false
 	contact.contactIndex = nil
@@ -12843,7 +13390,7 @@ function worldInternal.broadphase(worldData, stepIndex)
 		end
 	end
 	local activeCount = 0
-	local dynamicBodyIDs = worldData.dynamicBodyIDs
+	local dynamicBodyIDs = worldData.awakeDynamicBodyIDs or worldData.dynamicBodyIDs
 	for i = 1, #dynamicBodyIDs do
 		local bodyCache = bodyCaches[dynamicBodyIDs[i]]
 		if bodyCache and bodyCache.awake then
@@ -12865,7 +13412,7 @@ function worldInternal.broadphase(worldData, stepIndex)
 			end
 		end
 	end
-	local kinematicBodyIDs = worldData.kinematicBodyIDs
+	local kinematicBodyIDs = worldData.movingKinematicBodyIDs or worldData.kinematicBodyIDs
 	for i = 1, #kinematicBodyIDs do
 		local bodyID = kinematicBodyIDs[i]
 		local bodyData = bodiesData[bodyID]
@@ -12900,6 +13447,7 @@ function worldInternal.broadphase(worldData, stepIndex)
 	for i = oldActiveCount, activeCount + 1, -1 do
 		active[i] = nil
 	end
+	worldInternal.clearRecordList(worldData.activeContactRecords)
 	if activeCount == 0 then
 		return
 	end
@@ -13009,20 +13557,46 @@ function worldInternal.broadphase(worldData, stepIndex)
 			end
 		end
 	end
+	local contactStamp = (worldData.activeContactStampCounter or 0) + 1
+	worldData.activeContactStampCounter = contactStamp
+	local activeContacts = worldData.activeContactRecords
+	local contactCount = 0
+	for ai = 1, activeCount do
+		local colliderCache = colliderCaches[active[ai]]
+		local contacts = colliderCache and colliderCache.contactList
+		if contacts then
+			for k = 1, #contacts do
+				local contact = contacts[k]
+				if contact.active and contact.contactActiveStamp ~= contactStamp then
+					contact.contactActiveStamp = contactStamp
+					contactCount = contactCount + 1
+					activeContacts[contactCount] = contact
+				end
+			end
+		end
+	end
 end
 
 function worldInternal.pruneContacts(worldData, stepIndex)
-	local contacts = worldData.contacts
-	local i = #contacts
-	while i >= 1 do
-		local contact = contacts[i]
-		if contact.seenStep ~= stepIndex then
-			local cache1, cache2 = contact.colliderCache1, contact.colliderCache2
-			if cache1.broadphaseActive or cache2.broadphaseActive then
-				worldInternal.deactivateContact(worldData, contact)
+	local active = worldData.activeContactRecords
+	local write = 0
+	for i = 1, #active do
+		local contact = active[i]
+		if contact.active then
+			if contact.seenStep ~= stepIndex then
+				local cache1, cache2 = contact.colliderCache1, contact.colliderCache2
+				if (cache1 and cache1.broadphaseActive) or (cache2 and cache2.broadphaseActive) then
+					worldInternal.deactivateContact(worldData, contact)
+				end
+			end
+			if contact.active then
+				write = write + 1
+				active[write] = contact
 			end
 		end
-		i = i - 1
+	end
+	for i = #active, write + 1, -1 do
+		active[i] = nil
 	end
 end
 
@@ -13067,105 +13641,191 @@ end
 function worldInternal.updateIslandsAndWake(worldData)
 	local bodiesData = worldData.bodiesData
 	local bodyCaches = worldData.bodyCaches
-	local dynamicBodyIDs = worldData.dynamicBodyIDs
-	local contacts = worldData.contacts
-	for i = 1, #dynamicBodyIDs do
-		local bodyID = dynamicBodyIDs[i]
+	local awake = worldData.awakeDynamicBodyIDs
+	if not awake then
+		awake = {}
+		worldData.awakeDynamicBodyIDs = awake
+		worldData.awakeDynamicIndex = {}
+	end
+	local function wakeIslandBody(bodyID)
 		local cache = bodyCaches[bodyID]
-		cache.islandParent = bodyID
+		if not cache then
+			return nil
+		end
+		if not cache.awake then
+			worldInternal.wakeBodyByID(worldData, bodyID)
+			cache.islandParent = bodyID
+			cache.islandRank = 1
+			cache.islandAwake = false
+		end
+		return cache
+	end
+	for i = 1, #awake do
+		local cache = bodyCaches[awake[i]]
+		cache.islandParent = awake[i]
 		cache.islandRank = 1
 		cache.islandAwake = false
 	end
-	for c = 1, #contacts do
-		local contact = contacts[c]
-		local bodyData1, bodyData2 = contact.bodyData1, contact.bodyData2
-		local type1, type2 = bodyData1[BODY_DATA_TYPE], bodyData2[BODY_DATA_TYPE]
-		local cache1, cache2 = contact.cache1, contact.cache2
-		if type1 == TLP2D_Body_Type_Dynamic and type2 == TLP2D_Body_Type_Dynamic then
-			worldInternal.unionIslands(worldData, contact.bodyID1, contact.bodyID2)
-		elseif type1 == TLP2D_Body_Type_Dynamic and type2 == TLP2D_Body_Type_Kinematic then
-			if
-				bodyData2[BODY_DATA_LINEAR_VELOCITY_X] ~= 0
-				or bodyData2[BODY_DATA_LINEAR_VELOCITY_Y] ~= 0
-				or bodyData2[BODY_DATA_ANGULAR_VELOCITY] ~= 0
-			then
-				cache1.sleepBlocked = true
-				worldInternal.wakeBodyByID(worldData, contact.bodyID1)
+	local function processDynamicBody(bodyID)
+		local bodyCache = bodyCaches[bodyID]
+		local colliderIDs = bodyCache.colliderIDs
+		local collidersData = worldData.collidersData
+		for ci = 1, #colliderIDs do
+			local colliderCache = worldData.colliderCaches[colliderIDs[ci]]
+			local contacts = colliderCache and colliderCache.contactList
+			if contacts then
+				for k = 1, #contacts do
+					local contact = contacts[k]
+					if contact.active then
+						local otherID = nil
+						local otherCache = nil
+						local otherData = nil
+						if contact.bodyID1 == bodyID then
+							otherID = contact.bodyID2
+							otherCache = contact.cache2
+							otherData = contact.bodyData2
+						else
+							otherID = contact.bodyID1
+							otherCache = contact.cache1
+							otherData = contact.bodyData1
+						end
+						if otherData then
+							local otherType = otherData[BODY_DATA_TYPE]
+							if otherType == TLP2D_Body_Type_Dynamic then
+								wakeIslandBody(otherID)
+								worldInternal.unionIslands(worldData, bodyID, otherID)
+							elseif otherType == TLP2D_Body_Type_Kinematic then
+								if
+									otherData[BODY_DATA_LINEAR_VELOCITY_X] ~= 0
+									or otherData[BODY_DATA_LINEAR_VELOCITY_Y] ~= 0
+									or otherData[BODY_DATA_ANGULAR_VELOCITY] ~= 0
+								then
+									bodyCache.sleepBlocked = true
+								end
+							end
+						end
+					end
+				end
 			end
-		elseif type2 == TLP2D_Body_Type_Dynamic and type1 == TLP2D_Body_Type_Kinematic then
-			if
-				bodyData1[BODY_DATA_LINEAR_VELOCITY_X] ~= 0
-				or bodyData1[BODY_DATA_LINEAR_VELOCITY_Y] ~= 0
-				or bodyData1[BODY_DATA_ANGULAR_VELOCITY] ~= 0
-			then
-				cache2.sleepBlocked = true
-				worldInternal.wakeBodyByID(worldData, contact.bodyID2)
+		end
+		local jointIDs = bodyCache.jointIDs
+		local jointsData = worldData.jointsData
+		if jointsData and jointIDs then
+			for ji = 1, #jointIDs do
+				local joint = jointsData[jointIDs[ji]]
+				if joint then
+					local otherID = joint.bodyID1 == bodyID and joint.bodyID2 or joint.bodyID1
+					local otherData = otherID ~= 0 and bodiesData[otherID] or nil
+					local otherType = otherData and otherData[BODY_DATA_TYPE] or 0
+					if otherType == TLP2D_Body_Type_Dynamic then
+						local otherCache = wakeIslandBody(otherID)
+						worldInternal.unionIslands(worldData, bodyID, otherID)
+						if joint.motorEnabled and otherCache then
+							bodyCache.sleepBlocked = true
+							otherCache.sleepBlocked = true
+						end
+					elseif joint.motorEnabled then
+						bodyCache.sleepBlocked = true
+					elseif otherType == TLP2D_Body_Type_Kinematic and otherData then
+						if
+							otherData[BODY_DATA_LINEAR_VELOCITY_X] ~= 0
+							or otherData[BODY_DATA_LINEAR_VELOCITY_Y] ~= 0
+							or otherData[BODY_DATA_ANGULAR_VELOCITY] ~= 0
+						then
+							bodyCache.sleepBlocked = true
+						end
+					end
+				end
 			end
 		end
 	end
+	local movingKinematics = worldData.movingKinematicBodyIDs
+	if movingKinematics then
+		for mi = 1, #movingKinematics do
+			local bodyID = movingKinematics[mi]
+			local bodyCache = bodyCaches[bodyID]
+			local colliderIDs = bodyCache.colliderIDs
+			for ci = 1, #colliderIDs do
+				local colliderCache = worldData.colliderCaches[colliderIDs[ci]]
+				local contacts = colliderCache and colliderCache.contactList
+				if contacts then
+					for k = 1, #contacts do
+						local contact = contacts[k]
+						if contact.active then
+							local otherType = contact.bodyData2 and contact.bodyData2[BODY_DATA_TYPE] or 0
+							local otherID, otherCache = contact.bodyID2, contact.cache2
+							if contact.bodyID2 == bodyID then
+								otherType = contact.bodyData1 and contact.bodyData1[BODY_DATA_TYPE] or 0
+								otherID, otherCache = contact.bodyID1, contact.cache1
+							end
+							if otherType == TLP2D_Body_Type_Dynamic and otherCache then
+								otherCache.sleepBlocked = true
+								wakeIslandBody(otherID)
+							end
+						end
+					end
+				end
+			end
+			local jointIDs = bodyCache.jointIDs
+			local jointsData = worldData.jointsData
+			if jointsData and jointIDs then
+				for ji = 1, #jointIDs do
+					local joint = jointsData[jointIDs[ji]]
+					if joint then
+						for endIndex = 1, 2 do
+							local otherID = endIndex == 1 and joint.bodyID1 or joint.bodyID2
+							if otherID ~= 0 and otherID ~= bodyID then
+								local otherData = bodiesData[otherID]
+								if otherData and otherData[BODY_DATA_TYPE] == TLP2D_Body_Type_Dynamic then
+									local otherCache = wakeIslandBody(otherID)
+									if otherCache then
+										otherCache.sleepBlocked = true
+									end
+								end
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+	local motorJointIDs = worldData.motorJointIDs
 	local jointsData = worldData.jointsData
-	local jointIDs = worldData.jointIDs
-	for j = 1, #jointIDs do
-		local joint = jointsData and jointsData[jointIDs[j]]
-		if joint then
-			local bodyID1, bodyID2 = joint.bodyID1, joint.bodyID2
-			local jd1 = bodyID1 ~= 0 and bodiesData[bodyID1] or nil
-			local jd2 = bodyID2 ~= 0 and bodiesData[bodyID2] or nil
-			local jc1 = bodyID1 ~= 0 and bodyCaches[bodyID1] or nil
-			local jc2 = bodyID2 ~= 0 and bodyCaches[bodyID2] or nil
-			local jt1 = jd1 and jd1[BODY_DATA_TYPE] or 0
-			local jt2 = jd2 and jd2[BODY_DATA_TYPE] or 0
-			local dyn1 = jt1 == TLP2D_Body_Type_Dynamic
-			local dyn2 = jt2 == TLP2D_Body_Type_Dynamic
-			if dyn1 and dyn2 then
-				worldInternal.unionIslands(worldData, bodyID1, bodyID2)
-				if joint.motorEnabled and jc1 and jc2 then
-					jc1.sleepBlocked, jc2.sleepBlocked = true, true
-					worldInternal.wakeBodyByID(worldData, bodyID1)
-					worldInternal.wakeBodyByID(worldData, bodyID2)
+	if motorJointIDs and jointsData then
+		for ji = 1, #motorJointIDs do
+			local joint = jointsData[motorJointIDs[ji]]
+			if joint and joint.motorEnabled then
+				local bodyID1, bodyID2 = joint.bodyID1, joint.bodyID2
+				local b1 = bodyID1 ~= 0 and bodiesData[bodyID1] or nil
+				local b2 = bodyID2 ~= 0 and bodiesData[bodyID2] or nil
+				local dyn1 = b1 and b1[BODY_DATA_TYPE] == TLP2D_Body_Type_Dynamic
+				local dyn2 = b2 and b2[BODY_DATA_TYPE] == TLP2D_Body_Type_Dynamic
+				if dyn1 then
+					local c1 = wakeIslandBody(bodyID1)
+					if c1 then
+						c1.sleepBlocked = true
+					end
 				end
-			elseif dyn1 then
-				local movingKinematic = false
-				if jt2 == TLP2D_Body_Type_Kinematic and jd2 then
-					movingKinematic = jd2[BODY_DATA_LINEAR_VELOCITY_X] ~= 0
-						or jd2[BODY_DATA_LINEAR_VELOCITY_Y] ~= 0
-						or jd2[BODY_DATA_ANGULAR_VELOCITY] ~= 0
+				if dyn2 then
+					local c2 = wakeIslandBody(bodyID2)
+					if c2 then
+						c2.sleepBlocked = true
+					end
 				end
-				if jc1 and (joint.motorEnabled or movingKinematic) then
-					jc1.sleepBlocked = true
-					worldInternal.wakeBodyByID(worldData, bodyID1)
-				end
-			elseif dyn2 then
-				local movingKinematic = false
-				if jt1 == TLP2D_Body_Type_Kinematic and jd1 then
-					movingKinematic = jd1[BODY_DATA_LINEAR_VELOCITY_X] ~= 0
-						or jd1[BODY_DATA_LINEAR_VELOCITY_Y] ~= 0
-						or jd1[BODY_DATA_ANGULAR_VELOCITY] ~= 0
-				end
-				if jc2 and (joint.motorEnabled or movingKinematic) then
-					jc2.sleepBlocked = true
-					worldInternal.wakeBodyByID(worldData, bodyID2)
+				if dyn1 and dyn2 then
+					worldInternal.unionIslands(worldData, bodyID1, bodyID2)
 				end
 			end
 		end
 	end
-	for i = 1, #dynamicBodyIDs do
-		local bodyID = dynamicBodyIDs[i]
-		local cache = bodyCaches[bodyID]
-		if cache.awake then
-			local root = worldInternal.findIslandRoot(worldData, bodyID)
-			bodyCaches[root].islandAwake = true
-		end
+	local i = 1
+	while i <= #awake do
+		processDynamicBody(awake[i])
+		i = i + 1
 	end
-	for i = 1, #dynamicBodyIDs do
-		local bodyID = dynamicBodyIDs[i]
-		local cache = bodyCaches[bodyID]
-		if not cache.awake then
-			local root = worldInternal.findIslandRoot(worldData, bodyID)
-			if bodyCaches[root].islandAwake then
-				worldInternal.wakeBodyByID(worldData, bodyID)
-			end
-		end
+	for i = 1, #awake do
+		local root = worldInternal.findIslandRoot(worldData, awake[i])
+		bodyCaches[root].islandAwake = true
 	end
 end
 
@@ -13175,57 +13835,52 @@ function worldInternal.updateSleep(worldData, deltaTime)
 	end
 	local bodiesData = worldData.bodiesData
 	local bodyCaches = worldData.bodyCaches
-	local dynamicBodyIDs = worldData.dynamicBodyIDs
+	local awake = worldData.awakeDynamicBodyIDs
+	if not awake then
+		return
+	end
 	local linearThreshold = worldData.sleepLinearThreshold
 	local linearThresholdSq = linearThreshold * linearThreshold
 	local angularThreshold = worldData.sleepAngularThreshold
 	local timeThreshold = worldData.sleepTimeThreshold
-	for i = 1, #dynamicBodyIDs do
-		local cache = bodyCaches[dynamicBodyIDs[i]]
+	for i = 1, #awake do
+		local cache = bodyCaches[awake[i]]
 		cache.islandCanSleep = true
 		cache.islandMinSleep = math_huge
-	end
-	for i = 1, #dynamicBodyIDs do
-		local bodyID = dynamicBodyIDs[i]
-		local bodyData = bodiesData[bodyID]
-		local cache = bodyCaches[bodyID]
-		if cache.awake then
-			local velocityX = bodyData[BODY_DATA_LINEAR_VELOCITY_X]
-			local velocityY = bodyData[BODY_DATA_LINEAR_VELOCITY_Y]
-			local angularVelocity = bodyData[BODY_DATA_ANGULAR_VELOCITY]
-			local lowMotion = velocityX * velocityX + velocityY * velocityY <= linearThresholdSq
-				and math_abs(angularVelocity) <= angularThreshold
-			if lowMotion then
-				cache.sleepTime = cache.sleepTime + deltaTime
-			else
-				cache.sleepTime = 0
-			end
+		local bodyData = bodiesData[awake[i]]
+		local velocityX = bodyData[BODY_DATA_LINEAR_VELOCITY_X]
+		local velocityY = bodyData[BODY_DATA_LINEAR_VELOCITY_Y]
+		local angularVelocity = bodyData[BODY_DATA_ANGULAR_VELOCITY]
+		local lowMotion = velocityX * velocityX + velocityY * velocityY <= linearThresholdSq
+			and math_abs(angularVelocity) <= angularThreshold
+		if lowMotion then
+			cache.sleepTime = cache.sleepTime + deltaTime
+		else
+			cache.sleepTime = 0
 		end
 	end
-	for i = 1, #dynamicBodyIDs do
-		local bodyID = dynamicBodyIDs[i]
+	for i = 1, #awake do
+		local bodyID = awake[i]
 		local cache = bodyCaches[bodyID]
-		if cache.awake then
-			local root = worldInternal.findIslandRoot(worldData, bodyID)
-			local rootCache = bodyCaches[root]
-			if cache.sleepTime <= 0 or cache.sleepBlocked then
-				rootCache.islandCanSleep = false
-			end
-			if cache.sleepTime < rootCache.islandMinSleep then
-				rootCache.islandMinSleep = cache.sleepTime
-			end
+		local root = worldInternal.findIslandRoot(worldData, bodyID)
+		local rootCache = bodyCaches[root]
+		if cache.sleepTime <= 0 or cache.sleepBlocked then
+			rootCache.islandCanSleep = false
+		end
+		if cache.sleepTime < rootCache.islandMinSleep then
+			rootCache.islandMinSleep = cache.sleepTime
 		end
 	end
-	for i = 1, #dynamicBodyIDs do
-		local bodyID = dynamicBodyIDs[i]
-		local bodyData = bodiesData[bodyID]
+	local i = 1
+	while i <= #awake do
+		local bodyID = awake[i]
 		local cache = bodyCaches[bodyID]
-		if cache.awake then
-			local root = worldInternal.findIslandRoot(worldData, bodyID)
-			local rootCache = bodyCaches[root]
-			if rootCache.islandCanSleep and rootCache.islandMinSleep >= timeThreshold then
-				worldInternal.sleepBodyByID(worldData, bodyID, true)
-			end
+		local root = worldInternal.findIslandRoot(worldData, bodyID)
+		local rootCache = bodyCaches[root]
+		if rootCache.islandCanSleep and rootCache.islandMinSleep >= timeThreshold then
+			worldInternal.sleepBodyByID(worldData, bodyID, true)
+		else
+			i = i + 1
 		end
 	end
 end
@@ -13252,8 +13907,12 @@ end
 	local fraction, bodyRMax, preparedStamp, moverStamp = {}, {}, {}, {}
 	local hitNX, hitNY = {}, {}
 	local stampCounter = 0
+	local candidateStampCounter = 0
 	local scratchDirty = false
 	local scratchMovers = {}
+	local candidateStamp = {}
+	local ccdCandidateList = {}
+	local moverColliderIDs = {}
 	local scratchMaps = {
 		startX,
 		startY,
@@ -13267,7 +13926,22 @@ end
 		moverStamp,
 		hitNX,
 		hitNY,
+		candidateStamp,
 	}
+
+	local function addCCDCandidate(cid, excludeID, cstamp, count, collidersData, colliderCaches)
+		if cid == nil or cid == excludeID or candidateStamp[cid] == cstamp then
+			return count
+		end
+		local cd = collidersData[cid]
+		local cc = colliderCaches[cid]
+		if cd and cc and physicsInternal.colliderIsAttachedShaped(cd, cc) then
+			candidateStamp[cid] = cstamp
+			count = count + 1
+			ccdCandidateList[count] = cid
+		end
+		return count
+	end
 
 	local function colliderRMax(colliderData)
 		local shape = colliderData[COLLIDER_DATA_SHAPE]
@@ -14080,7 +14754,7 @@ end
 		local stamp = stampCounter
 		local moverCount = 0
 		local movers = nil
-		local dynamicBodyIDs = worldData.dynamicBodyIDs
+		local dynamicBodyIDs = worldData.awakeDynamicBodyIDs or worldData.dynamicBodyIDs
 		for i = 1, #dynamicBodyIDs do
 			local bodyID = dynamicBodyIDs[i]
 			local bodyData = bodiesData[bodyID]
@@ -14103,7 +14777,7 @@ end
 				end
 			end
 		end
-		local kinematicBodyIDs = worldData.kinematicBodyIDs
+		local kinematicBodyIDs = worldData.movingKinematicBodyIDs or worldData.kinematicBodyIDs
 		for i = 1, #kinematicBodyIDs do
 			local bodyID = kinematicBodyIDs[i]
 			local bodyData = bodiesData[bodyID]
@@ -14130,6 +14804,20 @@ end
 			return
 		end
 		scratchDirty = true
+		local moverColliderCount = 0
+		for mi = 1, moverCount do
+			local moverCache = bodyCaches[movers[mi]]
+			local ids = moverCache.colliderIDs
+			for ci = 1, #ids do
+				local cid = ids[ci]
+				local cd = collidersData[cid]
+				local cc = colliderCaches[cid]
+				if cd and cc and physicsInternal.colliderIsAttachedShaped(cd, cc) then
+					moverColliderCount = moverColliderCount + 1
+					moverColliderIDs[moverColliderCount] = cid
+				end
+			end
+		end
 		local skin = math_max(1e-4, worldData.penetrationSlop * 0.25)
 		for _ = 1, 4 do
 			local changed = false
@@ -14156,8 +14844,61 @@ end
 							local aMinY = math_min(startY[bodyIDA], aEndY) - rA
 							local aMaxX = math_max(startX[bodyIDA], aEndX) + rA
 							local aMaxY = math_max(startY[bodyIDA], aEndY) + rA
-							for ci = 1, #colliderIDs do
-								local colliderIDB = colliderIDs[ci]
+							candidateStampCounter = candidateStampCounter + 1
+							local cstamp = candidateStampCounter
+							local candidateCount = 0
+							local queryCount = physicsInternal.dynTreeQueryInto(
+								worldData.broadphaseTree,
+								aMinX,
+								aMinY,
+								aMaxX,
+								aMaxY,
+								worldData.queryStack,
+								worldData.queryResults
+							)
+							for q = 1, queryCount do
+								candidateCount = addCCDCandidate(
+									worldData.queryResults[q].customData,
+									colliderIDA,
+									cstamp,
+									candidateCount,
+									collidersData,
+									colliderCaches
+								)
+								worldData.queryResults[q] = nil
+							end
+							queryCount = physicsInternal.spatialHashMapQueryInto(
+								worldData.spatialHashMap,
+								aMinX,
+								aMinY,
+								aMaxX,
+								aMaxY,
+								worldData.spatialQueryScratch,
+								worldData.queryResults
+							)
+							for q = 1, queryCount do
+								candidateCount = addCCDCandidate(
+									worldData.queryResults[q].customData,
+									colliderIDA,
+									cstamp,
+									candidateCount,
+									collidersData,
+									colliderCaches
+								)
+								worldData.queryResults[q] = nil
+							end
+							for q = 1, moverColliderCount do
+								candidateCount = addCCDCandidate(
+									moverColliderIDs[q],
+									colliderIDA,
+									cstamp,
+									candidateCount,
+									collidersData,
+									colliderCaches
+								)
+							end
+							for ci = 1, candidateCount do
+								local colliderIDB = ccdCandidateList[ci]
 								if colliderIDB ~= colliderIDA then
 									local colliderDataB = collidersData[colliderIDB]
 									local colliderCacheB = colliderCaches[colliderIDB]
@@ -14265,25 +15006,25 @@ function worldInternal.physicsStep(worldData, deltaTime)
 	local stepIndex = worldData.stepIndex
 	local bodiesData = worldData.bodiesData
 	local bodyCaches = worldData.bodyCaches
-	local dynamicBodyIDs = worldData.dynamicBodyIDs
-	local kinematicBodyIDs = worldData.kinematicBodyIDs
+	local awakeBodyIDs = worldData.awakeDynamicBodyIDs or worldData.dynamicBodyIDs
+	local kinematicBodyIDs = worldData.movingKinematicBodyIDs or worldData.kinematicBodyIDs
 	local gravityX, gravityY = worldData.gravityX, worldData.gravityY
 	local gravityDeltaX, gravityDeltaY = gravityX * deltaTime, gravityY * deltaTime
-	for i = 1, #dynamicBodyIDs do
-		local bodyID = dynamicBodyIDs[i]
+	for i = 1, #awakeBodyIDs do
+		local bodyID = awakeBodyIDs[i]
 		local bodyData = bodiesData[bodyID]
 		local bodyCache = bodyCaches[bodyID]
-		bodyCache.broadphaseActive = false
-		bodyCache.boundaryMinX = false
-		bodyCache.boundaryMaxX = false
-		bodyCache.boundaryMinY = false
-		bodyCache.boundaryMaxY = false
-		bodyCache.positionCorrectionMagnitude = 0
-		bodyCache.sleepBlocked = false
-		if bodyCache.forceX ~= 0 or bodyCache.forceY ~= 0 or bodyCache.torque ~= 0 then
-			bodyCache.sleepBlocked = true
-		end
 		if bodyCache.awake then
+			bodyCache.broadphaseActive = false
+			bodyCache.boundaryMinX = false
+			bodyCache.boundaryMaxX = false
+			bodyCache.boundaryMinY = false
+			bodyCache.boundaryMaxY = false
+			bodyCache.positionCorrectionMagnitude = 0
+			bodyCache.sleepBlocked = false
+			if bodyCache.forceX ~= 0 or bodyCache.forceY ~= 0 or bodyCache.torque ~= 0 then
+				bodyCache.sleepBlocked = true
+			end
 			if gravityDeltaX ~= 0 then
 				bodyData[BODY_DATA_LINEAR_VELOCITY_X] = bodyData[BODY_DATA_LINEAR_VELOCITY_X] + gravityDeltaX
 			end
@@ -14305,6 +15046,7 @@ function worldInternal.physicsStep(worldData, deltaTime)
 		bodyCache.boundaryMaxY = false
 		physicsInternal.bodyUpdate(bodyData, bodyCache, deltaTime)
 	end
+	worldInternal.syncDirtyColliders(worldData)
 	physicsInternal.ccdStep(worldData, deltaTime)
 	local boundary = worldData.boundary
 	local boundaryBodyIDs = worldData.boundaryBodyIDs
@@ -14315,8 +15057,8 @@ function worldInternal.physicsStep(worldData, deltaTime)
 	local boundaryBodyCount = 0
 	if boundary then
 		local minX, minY, maxX, maxY = boundary[1], boundary[2], boundary[3], boundary[4]
-		for i = 1, #dynamicBodyIDs do
-			local bodyID = dynamicBodyIDs[i]
+		for i = 1, #awakeBodyIDs do
+			local bodyID = awakeBodyIDs[i]
 			local bodyData = bodiesData[bodyID]
 			local bodyCache = bodyCaches[bodyID]
 			if bodyCache.awake and physicsInternal.bodyHasShapedCollider(bodyCache) then
@@ -15250,6 +15992,46 @@ function worldInternal.restoreWorld(worldData, envelope, flags)
 	worldData.dirtyColliderIDsSpare = {}
 	worldData.activeColliderIDs = {}
 	worldData.boundaryBodyIDs = {}
+	worldData.awakeDynamicBodyIDs = {}
+	worldData.awakeDynamicIndex = {}
+	worldData.movingKinematicBodyIDs = {}
+	worldData.movingKinematicIndex = {}
+	worldData.pendingForceBodyIDs = {}
+	worldData.pendingForceSet = {}
+	worldData.activeContactRecords = {}
+	worldData.solveContactRecords = {}
+	worldData.activeContactStampCounter = 0
+	worldData.activeJointRecords = {}
+	worldData.activeJointStamp = {}
+	worldData.solveJointCount = 0
+	worldData.motorJointIDs = {}
+	worldData.motorJointSet = {}
+	for i = 1, #newBodyIDs do
+		local bodyID = newBodyIDs[i]
+		local bodyData = newBodiesData[bodyID]
+		local bodyCache = newBodyCaches[bodyID]
+		local bodyType = bodyData[BODY_DATA_TYPE]
+		if bodyType == TLP2D_Body_Type_Dynamic then
+			if bodyCache.awake == true then
+				worldInternal.addAwakeBody(worldData, bodyID)
+			end
+		elseif bodyType == TLP2D_Body_Type_Kinematic then
+			if
+				bodyData[BODY_DATA_LINEAR_VELOCITY_X] ~= 0
+				or bodyData[BODY_DATA_LINEAR_VELOCITY_Y] ~= 0
+				or bodyData[BODY_DATA_ANGULAR_VELOCITY] ~= 0
+			then
+				worldInternal.addMovingKinematic(worldData, bodyID)
+			end
+		end
+	end
+	for jointID in pairs(newJointsData) do
+		local joint = newJointsData[jointID]
+		if joint.motorEnabled then
+			worldData.motorJointSet[jointID] = true
+			worldData.motorJointIDs[#worldData.motorJointIDs + 1] = jointID
+		end
+	end
 	worldData.materialValidationDirty = true
 	worldData.materialsRevision = nil
 	for i = 1, #newColliderIDs do
@@ -15257,6 +16039,7 @@ function worldInternal.restoreWorld(worldData, envelope, flags)
 		local colliderCache = newColliderCaches[colliderID]
 		if colliderCache then
 			colliderCache.dirtyQueued = false
+			colliderCache.contactList = {}
 		end
 		worldInternal.refreshStaticShapedCollider(worldData, colliderID)
 	end
@@ -15396,6 +16179,7 @@ do
 		cache.forceX = cache.forceX + forceX
 		cache.forceY = cache.forceY + forceY
 		if forceX ~= 0 or forceY ~= 0 then
+			worldInternal.markPendingForce(worldData, bodyID)
 			wakeWithForce(worldData, bodyID, cache)
 		end
 	end
@@ -15409,6 +16193,7 @@ do
 		local cache = worldData.bodyCaches[bodyID]
 		cache.torque = cache.torque + torque
 		if torque ~= 0 then
+			worldInternal.markPendingForce(worldData, bodyID)
 			wakeWithForce(worldData, bodyID, cache)
 		end
 	end
@@ -15430,6 +16215,7 @@ do
 		cache.forceY = cache.forceY + forceY
 		cache.torque = cache.torque + torque
 		if forceX ~= 0 or forceY ~= 0 or torque ~= 0 then
+			worldInternal.markPendingForce(worldData, bodyID)
 			wakeWithForce(worldData, bodyID, cache)
 		end
 	end
@@ -15495,6 +16281,7 @@ do
 		cache.forceX = 0
 		cache.forceY = 0
 		cache.torque = 0
+		worldInternal.removePendingForce(worldData, bodyID)
 	end
 
 	function TLP2D.World.clearForces(worldID)
@@ -15680,6 +16467,7 @@ do
 		local joint, worldData = getJointOrError(worldID, jointID)
 		expectJointType(joint, JOINT_TYPE_REVOLUTE, "revolute")
 		joint.motorEnabled = enabled
+		jointInternal.updateMotorList(worldData, joint)
 		resetJointSolveState(joint)
 		jointInternal.wakeConnected(worldData, joint)
 	end
@@ -15785,6 +16573,7 @@ do
 		local joint, worldData = getJointOrError(worldID, jointID)
 		expectJointType(joint, JOINT_TYPE_PRISMATIC, "prismatic")
 		joint.motorEnabled = enabled
+		jointInternal.updateMotorList(worldData, joint)
 		resetJointSolveState(joint)
 		jointInternal.wakeConnected(worldData, joint)
 	end

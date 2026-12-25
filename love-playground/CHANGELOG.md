@@ -2,6 +2,11 @@
 
 Release highlights for versions before v0.12.2 were moved from [README.md](README.md).
 
+## v1.0.2 highlights
+
+- **Engine active-cache fast path:** sleeping bodies, their contacts and their joints are now skipped by per-step physics work; the Perf Test preset no longer pays for thousands of resting bodies while a few collide. Mixed scenes avoid degenerate DynAABBTree rebuilds, and CCD queries broadphase candidates instead of scanning every collider. No Playground UI or script API changed.
+- **Verification:** engine suite 6192 passed / 0 failed across 18 runtime configurations and 38 test files; LOVE smoke 45 and selftest 2745 on standard and minified builds, packaged .love and fused exe.
+
 ## v1.0.1 highlights
 
 - **Awake-collision performance:** the frame renderer now reuses the layout viewport instead of allocating from every `worldToScreen` call, draws rectangles through a scratch fast path, and reads contact debug snapshots into a reusable table (`World.getContactsInto`). In the 10,240-collider / 240-awake-dynamics benchmark, per-frame draw allocations fell from about 5.5 MB to about 0.13 MB.

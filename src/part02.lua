@@ -268,6 +268,78 @@ local function TLP2D_DynAABBTree_findBestSibling(tree, leafID)
 	end
 end
 
+local function dynBalancePath(tree, nodeID)
+	local nodes = tree._nodes
+	local iA = nodeID
+	while iA do
+		local A = nodes[iA]
+		local iB, iC = A.left, A.right
+		if not iB or not iC then
+			iA = A.parent
+		else
+			local B, C = nodes[iB], nodes[iC]
+			local balance = C.height - B.height
+			local nextID = A.parent
+			if balance > 1 then
+				local iF = A.parent
+				nextID = iF
+				local iG = C.left
+				local iH = C.right
+				local G, H = nodes[iG], nodes[iH]
+				C.parent = iF
+				C.left = iA
+				A.parent = iC
+				A.right = iG
+				if iG then G.parent = iA end
+				if iF then
+					local F = nodes[iF]
+					if F.left == iA then F.left = iC else F.right = iC end
+				else
+					tree._root = iC
+				end
+				A.minX = B.minX < G.minX and B.minX or G.minX
+				A.minY = B.minY < G.minY and B.minY or G.minY
+				A.maxX = B.maxX > G.maxX and B.maxX or G.maxX
+				A.maxY = B.maxY > G.maxY and B.maxY or G.maxY
+				A.height = (B.height > G.height and B.height or G.height) + 1
+				C.minX = A.minX < H.minX and A.minX or H.minX
+				C.minY = A.minY < H.minY and A.minY or H.minY
+				C.maxX = A.maxX > H.maxX and A.maxX or H.maxX
+				C.maxY = A.maxY > H.maxY and A.maxY or H.maxY
+				C.height = (A.height > H.height and A.height or H.height) + 1
+			elseif balance < -1 then
+				local iF = A.parent
+				nextID = iF
+				local iG = B.left
+				local iH = B.right
+				local G, H = nodes[iG], nodes[iH]
+				B.parent = iF
+				B.right = iA
+				A.parent = iB
+				A.left = iH
+				if iH then H.parent = iA end
+				if iF then
+					local F = nodes[iF]
+					if F.left == iA then F.left = iB else F.right = iB end
+				else
+					tree._root = iB
+				end
+				A.minX = H.minX < C.minX and H.minX or C.minX
+				A.minY = H.minY < C.minY and H.minY or C.minY
+				A.maxX = H.maxX > C.maxX and H.maxX or C.maxX
+				A.maxY = H.maxY > C.maxY and H.maxY or C.maxY
+				A.height = (H.height > C.height and H.height or C.height) + 1
+				B.minX = G.minX < A.minX and G.minX or A.minX
+				B.minY = G.minY < A.minY and G.minY or A.minY
+				B.maxX = G.maxX > A.maxX and G.maxX or A.maxX
+				B.maxY = G.maxY > A.maxY and G.maxY or A.maxY
+				B.height = (G.height > A.height and G.height or A.height) + 1
+			end
+			iA = nextID
+		end
+	end
+end
+
 local function TLP2D_DynAABBTree_insertLeaf(tree, elementID, element)
 	local nodes = tree._nodes
 	local leafID, leaf = TLP2D_DynAABBTree_allocateNode(tree)
@@ -308,6 +380,7 @@ local function TLP2D_DynAABBTree_insertLeaf(tree, elementID, element)
 	else
 		tree._root = newParentID
 	end
+	dynBalancePath(tree, newParentID)
 end
 
 local function TLP2D_DynAABBTree_removeLeaf(tree, element)

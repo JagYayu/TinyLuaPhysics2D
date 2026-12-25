@@ -62,6 +62,7 @@ do
 		cache.forceX = cache.forceX + forceX
 		cache.forceY = cache.forceY + forceY
 		if forceX ~= 0 or forceY ~= 0 then
+			worldInternal.markPendingForce(worldData, bodyID)
 			wakeWithForce(worldData, bodyID, cache)
 		end
 	end
@@ -75,6 +76,7 @@ do
 		local cache = worldData.bodyCaches[bodyID]
 		cache.torque = cache.torque + torque
 		if torque ~= 0 then
+			worldInternal.markPendingForce(worldData, bodyID)
 			wakeWithForce(worldData, bodyID, cache)
 		end
 	end
@@ -96,6 +98,7 @@ do
 		cache.forceY = cache.forceY + forceY
 		cache.torque = cache.torque + torque
 		if forceX ~= 0 or forceY ~= 0 or torque ~= 0 then
+			worldInternal.markPendingForce(worldData, bodyID)
 			wakeWithForce(worldData, bodyID, cache)
 		end
 	end
@@ -161,6 +164,7 @@ do
 		cache.forceX = 0
 		cache.forceY = 0
 		cache.torque = 0
+		worldInternal.removePendingForce(worldData, bodyID)
 	end
 
 	function TLP2D.World.clearForces(worldID)
@@ -336,6 +340,7 @@ do
 		local joint, worldData = getJointOrError(worldID, jointID)
 		expectJointType(joint, JOINT_TYPE_REVOLUTE, "revolute")
 		joint.motorEnabled = enabled
+		jointInternal.updateMotorList(worldData, joint)
 		resetJointSolveState(joint)
 		jointInternal.wakeConnected(worldData, joint)
 	end
@@ -431,6 +436,7 @@ do
 		local joint, worldData = getJointOrError(worldID, jointID)
 		expectJointType(joint, JOINT_TYPE_PRISMATIC, "prismatic")
 		joint.motorEnabled = enabled
+		jointInternal.updateMotorList(worldData, joint)
 		resetJointSolveState(joint)
 		jointInternal.wakeConnected(worldData, joint)
 	end

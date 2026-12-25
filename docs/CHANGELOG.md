@@ -1,5 +1,24 @@
 # TinyLuaPhysics2D Changelog
 
+## 1.0.2
+
+### Changed
+
+- **Incremental active-body and contact/joint caches.** The World now maintains awake dynamic bodies, moving kinematic bodies, pending-force bodies, per-collider contact adjacency, and active/solve contact and joint record lists. Sleeping bodies, their contacts and their joints are no longer traversed by integration, CCD, broadphase, islands, solver iterations, event stays or force clearing. Kinematic bodies with zero velocity are skipped, and kinematic motion lists update from the velocity setters. Wake/sleep, create/destroy, island sleep, restore and deserialize keep the lists consistent, while serialization output is unchanged.
+- **Explicit event lifecycle.** Collider begin/end are queued from contact activation/deactivation and event stay callbacks iterate only active contact pairs (or all cached pairs with World.setSleepingStayEvents(worldID, true)). Body awake/sleep events are dispatched from the same queues, so sleeping pairs produce no stay callbacks by default and resume without duplicate begin events.
+- **CCD broadphase candidate queries.** CCD sweep no longer scans every collider in the world for each mover: it queries the spatial hash and DynAABBTree with the swept AABB, deduplicates candidates, and still wakes sleeping or static colliders in the path.
+- **Solver and force early exits.** Velocity/position iterations use the active/solve lists and skip entirely when only sleeping contacts remain; pending forces are cleared only for bodies that have forces.
+
+### Fixed
+
+- **Degenerate DynAABBTree under mixed awake/sleeping workloads.** Inserting leaves in descending order could grow the tree by one level per update until the periodic rebuild ran several times per step. Insertion now performs local AVL-style rotations along the parent chain (dynBalancePath). Mixed-scene height stays stable instead of growing from 11 to 31 over 200 updates, and the new regression test checks balance, placement and queries.
+- **Performance when many bodies sleep but a few collide.** On Lupa LuaJIT 2.1 at 60 Hz, the tracked benchmark (10,000 sleepers plus a 10,000-collider static field) now steps in about 0.005 ms; the v1.0.1 all-sleeping baseline (10,000 sleepers without the field) was about 3.36 ms. With 10,000 sleepers, adding 20 / 100 / 300 awake boxes costs about 0.14 / 0.85 / 1.87 ms per step in that run (baseline 4.97 / 8.82 / 10.82 ms), and sleepers stay asleep. The Playground Perf Test preset uses the same incremental path.
+
+### Tests
+
+- Engine suite **6192 passed / 0 failed** across **18 runtime configurations** (standard and minified builds x Lua 5.1-5.5, LuaJIT 2.0/2.1, Luau WASM, strict WOS sandbox) and **38 test files**; new tests/test_active_cache.lua covers list invariants, kinematic motion, sleeping stay events, explicit end events, pending forces, motor joints, CCD candidates, island quiescence, deserialize rebuild, wake propagation and balanced tree updates.
+- LOVE 11.5 Physics Playground smoke **45** and selftest **2745** checks on standard and minified builds; packaged .love and fused standalone executable re-verified. Benchmarks regenerated in benchmarks/RESULTS.md and docs/BENCHMARKS*.md.
+
 ## 1.0.1
 
 ### Added

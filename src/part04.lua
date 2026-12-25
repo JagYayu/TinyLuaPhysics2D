@@ -252,6 +252,7 @@ do
 			dirtyQueued = false,
 			broadphaseActive = false,
 			broadphaseStaticHits = {},
+			contactList = {},
 		}
 	end
 
@@ -766,7 +767,13 @@ do
 	--- point from the pre-solve relative velocity, and restitution is applied only
 	--- when a contact is new or re-activated after separation.
 	local function prepareContacts(worldData)
-		local contacts = worldData.contacts
+		local contacts = worldData.activeContactRecords or worldData.contacts
+		local solveContacts = worldData.solveContactRecords
+		if not solveContacts then
+			solveContacts = {}
+			worldData.solveContactRecords = solveContacts
+		end
+		local writeCount = 0
 		local stepIndex = worldData.stepIndex
 		local restitutionThreshold = worldData.restitutionThreshold
 		for c = 1, #contacts do
@@ -780,6 +787,8 @@ do
 					or (bodyData2[BODY_DATA_TYPE] == TLP2D_Body_Type_Dynamic and cache2.awake)
 				contact.solve = solve
 				if solve then
+					writeCount = writeCount + 1
+					solveContacts[writeCount] = contact
 					local isNewContact = contact.lastSolvedStep ~= stepIndex - 1
 					if isNewContact then
 						for i = 1, contact.pointCount do
@@ -871,10 +880,13 @@ do
 				end
 			end
 		end
+		for i = #solveContacts, writeCount + 1, -1 do
+			solveContacts[i] = nil
+		end
 	end
 
 	local function warmStartContacts(worldData)
-		local contacts = worldData.contacts
+		local contacts = worldData.solveContactRecords or worldData.contacts
 		for c = 1, #contacts do
 			local contact = contacts[c]
 			if contact.solve then
@@ -913,10 +925,14 @@ do
 	end
 
 	local function solveVelocityIterations(worldData)
-		local contacts = worldData.contacts
+		local contacts = worldData.solveContactRecords or worldData.contacts
 		local solverIterations = worldData.iterations
 		local boundaryBodyIDs = worldData.boundaryBodyIDs
 		local boundaryBodyCount = boundaryBodyIDs and #boundaryBodyIDs or 0
+		local solveJointCount = worldData.solveJointCount or 0
+		if #contacts == 0 and boundaryBodyCount == 0 and solveJointCount == 0 then
+			return
+		end
 		for _ = 1, solverIterations do
 			for c = 1, #contacts do
 				local contact = contacts[c]
@@ -1022,7 +1038,7 @@ do
 					end
 				end
 			end
-			if physicsInternal.jointsSolveVelocity then
+			if solveJointCount > 0 and physicsInternal.jointsSolveVelocity then
 				physicsInternal.jointsSolveVelocity(worldData)
 			end
 			for b = 1, boundaryBodyCount do
@@ -1058,10 +1074,14 @@ do
 	end
 
 	local function solvePositionIterations(worldData)
-		local contacts = worldData.contacts
+		local contacts = worldData.solveContactRecords or worldData.contacts
 		local positionIterations = worldData.positionIterations
 		local correction = worldData.positionCorrection
 		local slop = worldData.penetrationSlop
+		local solveJointCount = worldData.solveJointCount or 0
+		if #contacts == 0 and solveJointCount == 0 then
+			return
+		end
 		for _ = 1, positionIterations do
 			for c = 1, #contacts do
 				local contact = contacts[c]
@@ -1141,7 +1161,7 @@ do
 					end
 				end
 			end
-			if physicsInternal.jointsSolvePosition then
+			if solveJointCount > 0 and physicsInternal.jointsSolvePosition then
 				physicsInternal.jointsSolvePosition(worldData)
 			end
 		end

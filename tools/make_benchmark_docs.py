@@ -19,7 +19,7 @@ blocks = re.split(r"(?m)^### Runtime ", text)[1:]
 if not blocks:
     raise SystemExit("no runtime blocks found in raw benchmark report")
 
-KEYS = ["Stack stability", "Stack throughput", "Crowd", "Broadphase modes", "Serialization", "CCD", "Events", "Layer masks", "Joints"]
+KEYS = ["Stack stability", "Stack throughput", "Crowd", "Broadphase modes", "Serialization", "CCD", "Events", "Layer masks", "Joints", "Active caches"]
 
 data = []
 for block in blocks:
@@ -72,6 +72,7 @@ ZH_DESC = {
     "Joints": "关节 —— 20 个动态刚体（不含地面）由 20 个关节驱动：12 个 Distance 摆（长度 2，重力 -10）、4 个 Revolute 马达轮（速度 2，最大力矩 5）和 4 个 Prismatic 马达滑块（限制 ±2，速度 1，最大力 10），均连接固定世界锚点；禁用休眠；默认求解迭代（8）；每次测量 302 步（含 2 步预热），60 Hz `World.step`。最大摆长误差衡量计时运行中距离关节的位置漂移。",
     "Layer masks": "图层掩码 —— 72 个动态圆（半径 0.4）在 ±15 有边界世界中落到静态地面，重力 -10，禁用休眠，网格大小 2，默认求解迭代（8）；每次测量 302 步（含 2 步预热），60 Hz `World.step`。`integer` 行在未注册字符串图层时使用 layerMask = 1（bit32/bit 或纯 Lua 回退的快速位路径）。`hybrid` 行在注册 33 个图层后运行；所有 Collider 使用纯字符串掩码 `{ \"BenchLayer33\", BenchLayer33 = true }`，因此过滤走混合位 + 字符串集合路径。图层注册是全局的，混合过滤在进程后续时间保持启用。",
 }
+EN_DESC["Active caches"] = "Active caches -- v1.0.2 incremental awake/contact/joint caches. Frictionless zero-drag boxes in zero gravity; floor is a static 20000x2 rectangle; sleeper rows are manually put to sleep with World.sleepBody; the 10k-sleeper scenarios include a 10,000-collider static field that never touches anything; awake boxes move at 1 unit/s far from sleepers. Awake sleepers must remain 0. Sleeping cost stays flat as the sleeper count grows and awake cost grows with awake bodies, not total bodies. World.step at 60 Hz, 8 velocity / 4 position iterations."
 EN_HEADERS = [
     "| Boxes | Solver iters | Steps to sleep | CPU ms | Peak drift | Peak tilt (rad) | Final max depth | Awake at end | Finite |",
     "| Boxes | Solver iters | ms/step | Final drift | Final tilt (rad) | Final max depth | Contacts | Finite |",
@@ -82,7 +83,9 @@ EN_HEADERS = [
     "| Event callbacks | Sensors | ms/step | Collider callbacks | Trigger callbacks | Active contacts | Finite |",
     "| Mask path | ms/step | Active contacts | Final max depth | Finite |",
     "| Distance | Revolute | Prismatic | Total joints | ms/step | Max length error | Max speed | Max contact depth | Contacts | Finite |",
+    "| Scenario | Total bodies | Sleeping | Awake | Awake sleepers | ms/step | Finite |",
 ]
+ZH_DESC["Active caches"] = "活跃缓存 -- v1.0.2 增量清醒/接触/关节缓存。无摩擦、零阻尼箱子，零重力；地面为静态 20000x2 矩形；休眠行通过 World.sleepBody 手动休眠；10k 休眠场景包含 10,000 个互不接触的静态碰撞体；清醒箱子在远离休眠体处以 1 单位/秒移动。原本应休眠的刚体必须保持 0 个清醒。休眠开销随休眠体数量增长保持平稳，清醒开销只随清醒刚体数量增长。60 Hz World.step，8 次速度 / 4 次位置迭代。"
 ZH_HEADERS = [
     "| 箱子数 | 求解迭代 | 休眠所需步数 | CPU 毫秒 | 峰值漂移 | 峰值倾角 (rad) | 最终最大穿透深度 | 结束时清醒数 | 数值有限 |",
     "| 箱子数 | 求解迭代 | 毫秒/步 | 最终漂移 | 最终倾角 (rad) | 最终最大穿透深度 | 接触数 | 数值有限 |",
@@ -93,6 +96,7 @@ ZH_HEADERS = [
     "| 事件回调 | 传感器数 | 毫秒/步 | Collider 回调数 | Trigger 回调数 | 活跃接触数 | 数值有限 |",
     "| 掩码路径 | 毫秒/步 | 活跃接触数 | 最终最大穿透深度 | 数值有限 |",
     "| Distance | Revolute | Prismatic | 关节总数 | 毫秒/步 | 最大长度误差 | 最大速度 | 最大接触深度 | 接触数 | 数值有限 |",
+    "| 场景 | 刚体总数 | 休眠 | 清醒 | 休眠被唤醒数 | 毫秒/步 | 数值有限 |",
 ]
 SEPARATORS = [
     "|---:|---:|---:|---:|---:|---:|---:|---:|:---:|",
@@ -104,6 +108,7 @@ SEPARATORS = [
     "|---|---:|---:|---:|---:|---:|:---:|",
     "|---|---:|---:|---:|:---:|",
     "|---:|---:|---:|---:|---:|---:|---:|---:|---:|:---:|",
+    "|---|---:|---:|---:|---:|---:|:---:|",
 ]
 
 def display_cell(cell, zh):
@@ -259,6 +264,7 @@ Benchmarks were generated on **{generated}** (Windows host, CPU **{cpu}**) by em
 - **Events**: 36 dynamic circles (r = 0.35) falling through four wide static trigger rectangles (18×0.4) onto a floor, sleeping disabled, boundary ±12, grid size 2, 8 solver iterations, 302 steps per measurement (2 warm-up) at 60 Hz `World.step`; compares default no-op callbacks with counting callbacks on all six `TLP2D.Event` hooks. Callback totals cover the 300 timed steps.
 - **Layer masks**: 72 dynamic circles (r = 0.4) settling on a static floor in a bounded ±15 world, sleeping disabled, grid size 2, 8 solver iterations, 302 steps per measurement (2 warm-up) at 60 Hz `World.step`; compares the integer-only fast bit path (`layerMask = 1`, before any string layer exists) with the hybrid path after registering 33 layers where every collider uses the string-only mask `{{ "BenchLayer33", BenchLayer33 = true }}`. The hybrid filter stays active for the rest of the process.
 - **Joints**: 20 dynamic bodies driven by 20 joints — 12 Distance pendulums (length 2, gravity -10, initial horizontal velocity 1), 4 motorized Revolute wheels (speed 2 rad/s, max torque 5) and 4 motorized Prismatic sliders (limits ±2, speed 1, max force 10) attached to fixed world anchors; sleeping disabled, default solver iterations (8), 302 steps per measurement (2 warm-up) at 60 Hz `World.step`. Max pendulum length error measures distance-joint drift over the timed run.
+- **Active caches**: incremental awake/contact/joint caches (v1.0.2). Frictionless zero-drag boxes in zero gravity; static 20000x2 floor; sleeper rows are manually put to sleep; the 10k-sleeper scenarios include a 10,000-collider static field that never touches anything; awake boxes move at 1 unit/s far from sleepers. World.step at 60 Hz with 8/4 solver iterations. Sleeping cost stays flat as sleeper count grows; awake cost scales with awake bodies only; Awake sleepers must stay 0.
 - Raw results were generated by the development benchmark harness; this document preserves the full per-runtime tables. CPU times are rounded/noisy at the 0.01 ms level in these Lua `os.clock` measurements, so focus on orders of magnitude and relative comparisons.
 
 ## Full results
@@ -296,6 +302,7 @@ zh_header = f"""# TinyLuaPhysics2D 基准测试结果
 - **事件**：36 个动态圆（半径 0.35）穿过四个宽静态触发器矩形（18×0.4）落到地面，禁用休眠，边界 ±12，网格大小 2，8 次求解迭代；每次测量 302 步（含 2 步预热），60 Hz `World.step`；对比默认空回调与为全部六个 `TLP2D.Event` 钩子计数。回调总数覆盖 300 个计时步。
 - **图层掩码**：72 个动态圆（半径 0.4）在 ±15 有边界世界中落到静态地面，禁用休眠，网格大小 2，8 次求解迭代；每次测量 302 步（含 2 步预热），60 Hz `World.step`；对比仅整数快速位路径（`layerMask = 1`，未注册任何字符串图层）与注册 33 个图层后的混合路径（所有 Collider 使用纯字符串掩码 `{{ "BenchLayer33", BenchLayer33 = true }}`）。混合过滤在进程后续时间保持启用。
 - **关节**：20 个动态刚体由 20 个关节驱动 —— 12 个 Distance 摆（长度 2，重力 -10，初始水平速度 1）、4 个 Revolute 马达轮（速度 2 rad/s，最大力矩 5）与 4 个 Prismatic 马达滑块（限制 ±2，速度 1，最大力 10），均连接固定世界锚点；禁用休眠，默认求解迭代（8），每次测量 302 步（含 2 步预热），60 Hz `World.step`。最大摆长误差衡量计时运行中距离关节的漂移。
+- **活跃缓存**：v1.0.2 增量清醒/接触/关节缓存。无摩擦、零阻尼箱子，零重力；静态 20000x2 地面；休眠行手动休眠；10k 休眠场景包含 10,000 个互不接触的静态碰撞体；清醒箱子在远离休眠体处以 1 单位/秒移动。60 Hz World.step，8/4 次求解迭代。休眠开销随休眠体数量增长保持平稳；清醒开销仅随清醒刚体数量增长；休眠被唤醒数必须保持 0。
 - 原始结果由开发用基准测试工具生成；本文档保留各运行时的完整表格。这些 Lua `os.clock` 测量的 CPU 时间在 0.01 毫秒数量级上存在取整/波动，请关注数量级与相对比较。
 
 ## 完整结果
