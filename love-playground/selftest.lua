@@ -998,6 +998,7 @@ function SelfTest:run()
 		self:runV113()
 		self:runV121()
 		self:runV122()
+	self:runV130()
 
 		-- Localization catalogs, live language switch, CJK wrapping and unchanged hit names.
 		clickHit("tab_inspector")
@@ -2843,12 +2844,13 @@ function SelfTest:runV120()
 	app:select("body", forceBody)
 	app.rightScroll = 0
 	yieldFrame(); yieldFrame()
-	setFieldViaUI("tool_push_x", "25")
-	check(app.forceSettings.pushX == 25, "tool Push X field edits force strength")
+	setFieldViaUI("body_force_x", "25")
+	check(app.forceSettings.pushX == 25, "body Force X field edits held force strength")
 	app.rightScroll = 0
+	app:setTool("push")
 	yieldFrame(); yieldFrame()
 	setFieldViaUI("tool_drag_spring", "80")
-	check(app.forceSettings.dragSpring == 80, "tool drag spring field edits spring strength")
+	check(app.forceSettings.dragSpring == 80, "Drag tool spring field edits spring strength")
 	app:setForceSetting("pushX", "12"); app:setForceSetting("dragSpring", "45")
 	app.forceSettings.pushX = 25
 	app.running = true
@@ -3463,7 +3465,7 @@ function SelfTest:runV122()
 	local renderSrc = love.filesystem.read("render.lua") or ""
 	local panelsSrc = love.filesystem.read("panels.lua") or ""
 	check(renderSrc:find("Tool %s  |  World %s", 1, true) == nil and renderSrc:find("Camera (%.2f, %.2f)  |  Zoom %.1f", 1, true) ~= nil, "HUD row 3 keeps only camera and zoom")
-	check(panelsSrc:find('short("Drag"', 1, true) ~= nil and panelsSrc:find('"Push right"', 1, true) == nil and panelsSrc:find('"Drag right"', 1, true) ~= nil, "Push tool is labelled Drag")
+	check(panelsSrc:find('short("Drag"', 1, true) ~= nil and panelsSrc:find('"Push right"', 1, true) ~= nil and panelsSrc:find('"Drag right"', 1, true) == nil, "Push tool is labelled Drag and hold buttons are labelled Push")
 	app.leftTab = "objects"; yieldFrame()
 	check(findHit("perf_open") == nil and findHit("scripts_open") == nil, "left panel no longer has Script editor or Monitor buttons")
 	app.rightTab = "world"; yieldFrame()
@@ -3496,6 +3498,7 @@ function SelfTest:runV122()
 	clickHit("debug_reset")
 	check(app.debug.grid == app.DEBUG_DEFAULTS.grid and app.debug.materials == app.DEBUG_DEFAULTS.materials and app.debug.joints == app.DEBUG_DEFAULTS.joints, "debug overlay defaults restored from Debug tab")
 	app.forceSettings.pushX = 33; app.forceSettings.torque = 9
+	app:setTool("push")
 	app.rightTab = "inspector"; app.rightScroll = 0; yieldFrame()
 	clickHit("tool_reset")
 	check(app.forceSettings.pushX == app.TOOL_DEFAULTS.pushX and app.forceSettings.torque == app.TOOL_DEFAULTS.torque, "tool strength defaults restored from Inspector")
@@ -3564,8 +3567,14 @@ function SelfTest:runV122()
 	check(app.rightTab == "world" and app.leftTab == "objects" and app.objectFilter == "body" and app.timeScale == 2 and app.session.timeScale == 2, "profile restores tabs, filter and time scale")
 	check(app.performance.sampleMs == 100 and app.performance.statMode == "max", "profile restores performance monitor settings")
 	app:storeActiveSession(); app:refreshLists()
-	app.rightTab = "save"; app.rightScroll = 0; yieldFrame()
-	check(visibleHit("profile_enabled") ~= nil and visibleHit("profile_save") ~= nil and visibleHit("profile_load") ~= nil and visibleHit("profile_clear") ~= nil, "Save tab exposes profile controls")
+	app.rightTab = "save"
+	local sawProfileControls = false
+	for step = 0, 20 do
+		app.rightScroll = (app.rightScrollMax or 0) * step / 20
+		yieldFrame()
+		if visibleHit("profile_enabled") ~= nil and visibleHit("profile_save") ~= nil and visibleHit("profile_load") ~= nil and visibleHit("profile_clear") ~= nil then sawProfileControls = true; break end
+	end
+	check(sawProfileControls, "Save tab exposes profile controls")
 	check(app:collectProfile().version == 1, "profile includes schema version")
 	app:setProfileEnabled(false)
 	check(app:collectProfile().enabled == false, "profile enable/disable toggle reflected in collected data")
@@ -3607,6 +3616,206 @@ function SelfTest:runV122()
 	check(findHit("linked_body_x") ~= nil, "linked body editor remains present in Inspector")
 	app.leftScroll = 0; app.rightScroll = 0
 	check(app.leftTab == "objects" and app.currentPreset == "Stack", "v0.12.2 selftest leaves clean preset state")
+	return true
+end
+
+function SelfTest:runV130()
+	local app = self.app
+	local UI = require("ui")
+	local I18n = require("i18n")
+	local Profile = require("profile")
+	local function check(c, m) self:check(c, m) end
+	local function yieldFrame() coroutine.yield("frame") end
+	local function syncWorld()
+		self.T = app.T; self.W = app.T.World; self.worldID = app.worldID
+	end
+	local function findHit(name)
+		for i = #app.ui.hits, 1, -1 do
+			if app.ui.hits[i].name == name then return app.ui.hits[i] end
+		end
+		return nil
+	end
+	local function visibleHit(name)
+		local hit = findHit(name)
+		if not hit then return nil end
+		if hit.clip then
+			local x1 = math.max(hit.x, hit.clip.x)
+			local y1 = math.max(hit.y, hit.clip.y)
+			local x2 = math.min(hit.x + hit.w, hit.clip.x + hit.clip.w)
+			local y2 = math.min(hit.y + hit.h, hit.clip.y + hit.clip.h)
+			if x2 <= x1 + 1 or y2 <= y1 + 1 then return nil end
+		end
+		return hit
+	end
+	local function clickHit(name)
+		local hit = visibleHit(name)
+		check(hit ~= nil, "visible UI hit exists: " .. name)
+		if not hit then return end
+		local cx, cy = hit.x + hit.w * 0.5, hit.y + hit.h * 0.5
+		local ok, err = pcall(app.mousepressed, app, cx, cy, 1)
+		check(ok, "click did not error for " .. name .. ": " .. tostring(err))
+		if ok and app.mousepressed then end
+		pcall(app.mousereleased, app, cx, cy, 1)
+		yieldFrame()
+	end
+	local function commitField(name, value)
+		clickHit(name)
+		local field = app.ui.activeField
+		check(field ~= nil and field.id == name, "field became active: " .. name)
+		if not field then return end
+		for _ = 1, #tostring(field.text or "") do app:keypressed("backspace") end
+		app:textinput(value)
+		app:keypressed("return")
+		yieldFrame()
+	end
+
+	-- Native engine build attaches the C++ accelerator DLL when LuaJIT FFI is present.
+	if app.engineName == "native" then
+		local Native = app.T.Native
+		check(type(Native) == "table" and Native.available == true, "native engine attaches accelerator: " .. tostring(Native and Native.error))
+		if Native and Native.available then
+			local depth, nx = Native.collideCircleCircle(0, 0, 2, 3, 0, 2)
+			check(math.abs(depth - 1) < 1e-12 and math.abs(nx - 1) < 1e-12, "native collision kernel works in LOVE")
+			local ng = Native.newGrid(10)
+			ng:insert(1, -5, -5, 5, 5)
+			check(ng:query(0, 0, 1, 1)[1] == 1, "native spatial grid works in LOVE")
+		end
+	elseif app.T.Native == nil then
+		check(true, "standard engine has no native accelerator")
+	end
+	-- Toolbar order, Select tool and shortcut.
+	app:setLanguage("en")
+	app:loadPreset("Stack"); yieldFrame(); syncWorld(); app.running = false; app:storeActiveSession()
+	app.leftTab = "worlds"; app.rightTab = "inspector"; app.rightScroll = 0; yieldFrame()
+	local panelsSrc = love.filesystem.read("panels.lua") or ""
+	local order = {}
+	for _, label in ipairs({ "Move", "Rotate", "Select", "Scale", "Drag", "Torque" }) do
+		local pos = panelsSrc:find('short("' .. label .. '"', 1, true)
+		order[#order + 1] = pos or 0
+	end
+	local ordered = true
+	for i = 2, #order do if order[i] == 0 or order[i] <= order[i - 1] then ordered = false end end
+	check(ordered, "toolbar order is Move, Rotate, Select, Scale, Drag, Torque")
+	for _, hitName in ipairs({ "tool_move", "tool_rotate", "tool_select", "tool_scale", "tool_push", "tool_torque" }) do
+		check(visibleHit(hitName) ~= nil, "toolbar exposes " .. hitName)
+	end
+	clickHit("tool_select")
+	check(app.tool == "select", "Select tool button selects select tool")
+	app:keypressed("v"); yieldFrame(); check(app.tool == "select", "v shortcut selects select tool")
+	app:keypressed("m"); yieldFrame(); check(app.tool == "move", "m shortcut selects move tool")
+	app:keypressed("e"); yieldFrame(); check(app.tool == "rotate", "e shortcut selects rotate tool")
+	app:keypressed("x"); yieldFrame(); check(app.tool == "scale", "x shortcut selects scale tool")
+	app:keypressed("p"); yieldFrame(); check(app.tool == "push", "p shortcut selects drag tool")
+	app:keypressed("h"); yieldFrame(); check(app.tool == "torque", "h shortcut selects torque tool")
+
+	-- Select tool only selects: pressing an object must not begin a drag.
+	app:setTool("select"); app:select("body", 2); app.running = false; app:storeActiveSession(); yieldFrame()
+	local bx, by = app.T.World.getBodyPosition(app.worldID, 2)
+	local sx, sy = require("render").worldToScreen(app, bx, by)
+	app:mousepressed(sx, sy, 1)
+	local selKind, selID = app.selection.kind, app.selection.id
+	local selBody = selKind == "body" and selID or (selKind == "collider" and app.T.World.getColliderBody(app.worldID, selID) or nil)
+	check(selBody == 2, "Select tool click selects the body or its collider")
+	check(app.drag == nil, "Select tool does not start a drag")
+	app:mousereleased(sx, sy, 1); yieldFrame()
+
+	-- Conditional Tool Strength section.
+	app:select("body", 2); app.rightTab = "inspector"; app.rightScroll = 0
+	for _, tool in ipairs({ "move", "rotate", "select", "scale" }) do
+		app:setTool(tool); yieldFrame()
+		check(findHit("tool_drag_spring") == nil and findHit("tool_torque_spring") == nil and findHit("tool_reset") == nil, "Tool Strength hidden for " .. tool)
+	end
+	app:setTool("push"); yieldFrame()
+	check(findHit("tool_drag_spring") ~= nil and findHit("tool_drag_damping") ~= nil, "Drag tool shows spring and damping")
+	check(findHit("tool_torque_spring") == nil and findHit("tool_torque_damping") == nil, "Drag tool hides spin settings")
+	app:setTool("torque"); yieldFrame()
+	check(findHit("tool_torque_spring") ~= nil and findHit("tool_torque_damping") ~= nil, "Torque tool shows spin spring and damping")
+	check(findHit("tool_drag_spring") == nil and findHit("tool_drag_damping") == nil, "Torque tool hides drag settings")
+	app:setTool("push"); yieldFrame()
+	app.forceSettings.pushX = 12
+	app.rightScroll = 0; yieldFrame()
+	commitField("body_force_x", "17")
+	check(app.forceSettings.pushX == 17, "Body Force X field edits held force strength")
+	app.forceSettings.pushX = 12
+	app:setTool("move")
+
+	-- Big headings and dividers in Save/Debug and other right tabs.
+	for _, needle in ipairs({ 'bigSection(ui, "PROFILE"', 'bigSection(ui, "REGISTRIES"', 'bigSection(ui, "SAVE DIRECTORY"', 'bigSection(ui, "OVERLAYS"', 'bigSection(ui, "EVENTS"', 'bigSection(ui, "PERFORMANCE"', 'bigSection(ui, "TOOL STRENGTH"' }) do
+		check(panelsSrc:find(needle, 1, true) ~= nil, "major panel heading uses bigSection: " .. needle)
+	end
+
+	-- Performance Monitor: sample field editable through real input routing and layout is bounded.
+	local p = app.performance
+	local savedSample, savedMode = p.sampleMs, p.statMode
+	p:setSampleMs(0); p:setStatMode("all"); p:clear()
+	app:openPerformanceMonitor(); yieldFrame()
+	local sampleHit = visibleHit("perf_sample_ms")
+	check(sampleHit ~= nil, "performance monitor Sample field is visible")
+	local width, height = love.graphics.getDimensions()
+	if sampleHit then
+		check(sampleHit.x >= 0 and sampleHit.y >= 0 and sampleHit.x + sampleHit.w <= width and sampleHit.y + sampleHit.h <= height, "Sample field stays inside the window")
+	end
+	commitField("perf_sample_ms", "50")
+	check(p.sampleMs == 50, "Sample (ms) field commits typed value through overlay input")
+	commitField("perf_sample_ms", "abc")
+	check(p.sampleMs == 50, "invalid Sample value is rejected")
+	commitField("perf_sample_ms", "0")
+	check(p.sampleMs == 0, "Sample (ms) field can be set back to zero")
+	-- Stable bucket coordinates and independent min/avg/max arrays.
+	p:clear(); p:setSampleMs(0); p.capacity = 12
+	for i = 1, 8 do p:beginFrame(); p:addEngine(i); p:finishFrame(i * 2, 1024, 1 / 60) end
+	local b1, count1, per1 = p:buckets("frame", 3)
+	check(count1 == 2 and per1 == 4 and b1.min ~= b1.avg and b1.avg ~= b1.max and b1.min[1] ~= b1.avg[1], "buckets produce fixed-width independent min/avg/max arrays")
+	check(b1.min[1].min == 2 and b1.avg[1].avg == 5 and b1.max[1].max == 8, "aggregated buckets carry distinct min/avg/max values")
+	local xOld = b1.avg[count1].x
+	p:beginFrame(); p:addEngine(9); p:finishFrame(18, 1024, 1 / 60)
+	local b2, count2, per2 = p:buckets("frame", 3)
+	check(per2 == per1 and count2 == 3, "bucket width stays fixed as a new bucket fills")
+	local dx = xOld - b2.avg[2].x
+	check(math.abs(dx - 1 / 11) < 1e-9 and b2.avg[1].x >= 0 and b2.avg[1].x <= 1, "curves scroll smoothly one slot per new sample")
+	for i = 10, 14 do p:beginFrame(); p:addEngine(i); p:finishFrame(i * 3, 1024, 1 / 60) end
+	local b3, count3, per3 = p:buckets("frame", 3)
+	check(count3 == 3 and per3 == 4, "full window buckets keep fixed width when full")
+	check(p.scaleState ~= nil, "chart scale state exists")
+	p.capacity = 240; p:clear(); p:setSampleMs(0)
+	for i = 1, 5 do p:beginFrame(); p:addEngine(2); p:finishFrame(10, 1024, 1 / 60) end
+	local drawOk, drawErr = pcall(p.draw, p)
+	check(drawOk, "performance overlay draws without error: " .. tostring(drawErr))
+	check(p.scaleState.engine ~= nil and p.scaleState.engine.max > 0, "chart auto-scale state is initialized from samples")
+	p:close(); p:setSampleMs(savedSample or 0); p:setStatMode(savedMode or "all"); yieldFrame()
+
+	-- BODY INFO force/torque read the last simulated step instead of post-clear pending values.
+	app:loadPreset("Stack"); yieldFrame(); syncWorld(); app.running = false
+	local W, w = app.T.World, app.worldID
+	W.setGravity(w, 0, 0)
+	app:select("body", 2); app.rightTab = "inspector"; app.rightScroll = 0; app:setTool("push")
+	app:startForceHold("push", "right")
+	local savedFixed, savedMaxSub = W.getFixedStep(w)
+	W.setFixedStep(w, nil)
+	app.running = true; app:storeActiveSession()
+	app:update(1 / 30); yieldFrame()
+	local cached = app.session.lastStepForces and app.session.lastStepForces[2]
+	local liveFx, liveFy = W.getBodyForce(w, 2)
+	app:stopForceHold(); app.running = false; app:storeActiveSession()
+	W.setFixedStep(w, savedFixed or (1 / 60), savedMaxSub)
+	check(cached ~= nil and cached.fx > 0, "Inspector caches last-step force for the selected body")
+	check(liveFx == 0 and liveFy == 0, "pending force is cleared after the step while cached value remains")
+	local panelsNow = love.filesystem.read("panels.lua") or ""
+	check(panelsNow:find('row("Force (last step)"', 1, true) ~= nil and panelsNow:find('row("Torque (last step)"', 1, true) ~= nil, "BODY INFO labels last-step force and torque")
+	app:select("body", 3); yieldFrame()
+	check(app.session.lastStepForces ~= nil and app.session.lastStepForces[2] == nil, "changing selection clears stale force cache")
+
+	-- Profile accepts select tool and new UI labels are localized.
+	local clean = Profile.sanitize({ tool = "select" })
+	check(clean and clean.tool == "select", "profile sanitize accepts select tool")
+	app:setLanguage("zh_cn"); yieldFrame()
+	for _, key in ipairs({ "Select", "Push right", "Push left", "Push up", "Push down", "Force (last step)", "Torque (last step)" }) do
+		check(I18n.t(key) ~= key, "v0.13 Chinese key exists: " .. key)
+	end
+	app:setLanguage("en"); yieldFrame()
+	app:loadPreset("Stack"); yieldFrame(); syncWorld(); app.running = false; app:setTool("move"); app:storeActiveSession()
+	app:select(nil, nil); app.leftTab = "worlds"; app.leftScroll = 0; app.rightTab = "inspector"; app.rightScroll = 0
+	yieldFrame()
 	return true
 end
 

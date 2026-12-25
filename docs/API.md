@@ -2,7 +2,7 @@
 
 **English** | [简体中文](API_ZhCn.md) · [README](../README.md) · [Benchmarks](BENCHMARKS.md) · [Changelog](CHANGELOG.md)
 
-Reference for TinyLuaPhysics2D **0.12.2**. The library is a single pure-Lua file with no external dependencies. Every public module lives on the table returned by `require` (or the global `TLP2D` when the file is loaded directly).
+Reference for TinyLuaPhysics2D **0.13.0**. The library is a single pure-Lua file with no external dependencies. Every public module lives on the table returned by `require` (or the global `TLP2D` when the file is loaded directly).
 
 ## 1. Conventions and types
 
@@ -683,7 +683,9 @@ TriggerObject: the same except material methods: `getID`, `getWorld`, `exists`, 
 - World snapshots store materials by name and do not embed material/shape/layer registries; restore requires those registries to contain the referenced entries first.
 - Serializer.Default encodes finite numbers/booleans/strings/tables only; arbitrary userdata/functions cannot be serialized.
 
-## 17. Migration notes (0.6.x → 0.12.2)
+- 0.13.0 leaves World/Shape/Event APIs and the serialized format unchanged; adds an optional native accelerator (LuaJIT FFI `TLP2D.Native`: spatial grid and collision kernels) and Playground `--engine=native`.
+
+## 17. Migration notes (0.6.x → 0.13.0)
 
 - Bodies no longer carry shapes or materials. Create a collider (`World.createCollider(worldID)`), set its shape/material/layer, and attach it with `World.setColliderBody(worldID, colliderID, bodyID, ...)`. Body factories take only `worldID` and create the body at `(0, 0)`; set pose via `setBodyPosition`/`setBodyRotation`. Old `setBodyShape*`, `getBodyShape*`, `setBodyMaterial`, `getBodyMaterial`, `getBodyData`, `getBodyRadius`, `getBodyVertices`, `getBodyShapeRadiusOrVertices` were removed.
 - `TLP2D.Body.DefaultMaterial` → `TLP2D.Collider.DefaultMaterial`. `Material.reset(true)` removes built-in materials and makes the default material nil (create/register materials before stepping shaped Dynamic colliders).
@@ -703,7 +705,7 @@ TriggerObject: the same except material methods: `getID`, `getWorld`, `exists`, 
 - In 0.10.3, the engine layer-mask fast path falls back to hybrid handling for table masks (fixing a crash when hybrid masks were enabled with only integer layers), and the Physics Playground gained themes, localization, icons, multi-world sessions, object naming/search and debug material labels. The engine API is unchanged. See [CHANGELOG.md](CHANGELOG.md).
 
 - In 0.12.0 the engine adds the **Grid** shape (`Shape.Type.Grid = 6`) with predefined/inline solid-cell grids, collider/trigger setters and getters, OO/script facades and serializer support (snapshot v3 unchanged); sleep events `Event.bodyAwake`/`Event.bodySleep`; per-world `get/setSleepingStayEvents`; read-only body getters (`getBodySleepTime`, `getBodyLinearDrag`, `getBodyAngularDrag`, `getBodyColliderIDs`, `getBodyTriggerIDs`, `getBodyJointIDs`); and restricted island wake propagation for pose/velocity/force/joint/static/kinematic edits. Line-polygon contacts were reworked (strict supporting-line separation, per-contact depths, normal hysteresis) to stop corner/45-degree jitter. The Playground adds Grid editing/preset, Dynamic-only Awake HUD, mouse world coordinates, a Performance Monitor overlay, editable tool strength/damping, Kinematic drag velocity, body summaries in collider/trigger/joint inspectors, and stay-event skipping with a sleep_watch sample script. Engine tests: 5544 across 33 files.
-- In 0.12.2 the engine API and serialized format are unchanged; the playground adds left-panel Worlds/Presets/Objects tabs, an eight-chart Performance Monitor overlay with Min/Avg/Max/All modes and sampling interval, a validated `profile.json` that auto-saves UI/session preferences every 60 s and on exit, reset-to-defaults buttons, bold headings and a clearer Inspector divider. `World.setSleepingStayEvents` is stored in world snapshots and affects callbacks only (not physics). See `love-playground/SCRIPTING.md` for the script editor and API reference.
+- In 0.13.0 the engine API and serialized format are unchanged; the playground adds left-panel Worlds/Presets/Objects tabs, an eight-chart Performance Monitor overlay with Min/Avg/Max/All modes and sampling interval, a validated `profile.json` that auto-saves UI/session preferences every 60 s and on exit, reset-to-defaults buttons, bold headings and a clearer Inspector divider. `World.setSleepingStayEvents` is stored in world snapshots and affects callbacks only (not physics). See `love-playground/SCRIPTING.md` for the script editor and API reference.
 
 ### Current API quick map
 

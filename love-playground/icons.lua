@@ -151,6 +151,12 @@ local function iconClose(size, color)
 	love.graphics.line(size * 0.76, size * 0.24, size * 0.24, size * 0.76)
 end
 
+local function iconSelect(size, color)
+	setColor(color)
+	stroke(size * 0.08)
+	love.graphics.polygon("line", size * 0.24, size * 0.14, size * 0.24, size * 0.78, size * 0.42, size * 0.62, size * 0.55, size * 0.88, size * 0.68, size * 0.82, size * 0.55, size * 0.57, size * 0.76, size * 0.57)
+end
+
 local function iconCopy(size, color)
 	setColor(color)
 	stroke(size * 0.08)
@@ -195,7 +201,7 @@ end
 
 local ICONS = {
 	logo = iconLogo, inbox = iconInbox, play = iconPlay, pause = iconPause, step = iconStep,
-	reset = iconReset, move = iconMove, rotate = iconRotate, fit = iconFit, search = iconSearch,
+	reset = iconReset, move = iconMove, rotate = iconRotate, select = iconSelect, fit = iconFit, search = iconSearch,
 	folder = iconFolder, palette = iconPalette, globe = iconGlobe, warning = iconWarning,
 	plus = iconPlus, close = iconClose, copy = iconCopy, bolt = iconBolt, save = iconSave,
 	check = iconCheck, world = iconWorld, cube = iconCube,

@@ -10,7 +10,10 @@ local function parseArguments(arguments)
 			parsed.smoke = true
 		elseif value == "--selftest" then
 			parsed.selftest = true
-		elseif value == "--minified" or value == "--engine=minified" then
+		elseif value == "--native" or value == "--engine=native" then
+		parsed.engine = "native"
+		parsed.engineExplicit = true
+	elseif value == "--minified" or value == "--engine=minified" then
 			parsed.engine = "minified"
 			parsed.engineExplicit = true
 		elseif value == "--standard" or value == "--engine=standard" then

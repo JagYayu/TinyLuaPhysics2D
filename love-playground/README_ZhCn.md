@@ -11,7 +11,7 @@ TinyLuaPhysics2D：查看与编辑实体、拖动刚体、调节求解器与固�
 独立的性能监测浮层、选中碰撞体/触发器/关节时的只读所属刚体摘要、显示鼠标世界
 坐标和仅统计 Dynamic 的 Awake HUD，以及感知休眠的 stay 事件与 sleep_watch 示例脚本。
 
-> **推荐使用方式：** 下载 [`../dist/TinyLuaPhysics2D-Playground-win64-v0.12.2.zip`](../dist/TinyLuaPhysics2D-Playground-win64-v0.12.2.zip)，
+> **推荐使用方式：** 下载 [`../dist/TinyLuaPhysics2D-Playground-win64.zip`](../dist/TinyLuaPhysics2D-Playground-win64.zip)，
 > 解压后运行 `TinyLuaPhysics2D-Playground.exe` 即可；它已内置 LOVE 11.5 运行时与两份引擎构建，
 > 无需安装 LOVE。在本地运行 `python .tools/dev/tools/package_playground.py` 会生成解压好的
 > `../dist/TinyLuaPhysics2D-Playground-win64/` 文件夹（已被 git 忽略）。下方的源码启动方式
@@ -22,15 +22,10 @@ TinyLuaPhysics2D：查看与编辑实体、拖动刚体、调节求解器与固�
 `../dist/TinyLuaPhysics2DMinified.lua`（minified 构建）。重新执行
 `python .tools/dev/tools/build.py` 后，重启游乐场或点击工具栏里的构建切换按钮即可加载最新版本。
 
-## v0.12.2 更新要点
 
-- **HUD 与左侧标签页**：HUD 第三行仅保留相机与缩放（移除冗余的 Tool/World 段）；左侧面板拆分为世界、预设、对象三个标签页，各自保留滚动位置。Push 工具改名为拖拽，Performance 预设显示为性能测试。
-- **性能监测升级**：页内遮罩浮层新增至 8 张图（脚本回调、引擎物理、帧总耗时、FPS、Lua 内存 MB、每帧内存增量、引擎分配 MB/帧与 GC 回收 MB/s），支持最小/平均/最大/全部统计模式与采样间隔设置（0 表示逐帧，大于 0 时按时间采样并丢弃未采样帧），统一使用 MB 与 `~` 范围分隔符。
-- **配置档案**：存档目录中的 `profile.json` 保存调试叠加、当前工具、右侧/左侧标签页、会话与运行状态、时间倍率、工具强度、主题、字体、语言及性能监测设置；每 60 秒与退出时自动保存，Save 标签页可手动保存、加载、清除或启用/禁用。
-- **重置默认值与检查器细节**：调试叠加、检查器工具强度、世界求解器设置均新增重置默认值按钮；使用真正的 Noto Sans SC Bold 粗体标题，并以清晰分割线区分选中对象、所属刚体与 BODY INFO。
-- **本地化与文档**：脚本编辑器全部控件（重新加载、卸载、挂载、新建脚本、打开脚本文件夹、脚本等）已提供中英文；提示建议使用 VS Code 等外部编辑器。游乐场历史更新日志已移至 CHANGELOG_ZhCn.md，完整脚本编辑器/API 参考见 SCRIPTING_ZhCn.md。
+## 更新记录
 
-## Changelog
+历史版本更新要点见 [CHANGELOG_ZhCn.md](CHANGELOG_ZhCn.md)。
 
 - [TinyLuaPhysics2D 物理游乐场更新日志（English）](CHANGELOG.md) | [简体中文](CHANGELOG_ZhCn.md)
 - Full scripting guide: [SCRIPTING.md](SCRIPTING.md) | [SCRIPTING_ZhCn.md](SCRIPTING_ZhCn.md)
@@ -151,7 +146,7 @@ danger 等变体，并提供焦点环与非颜色状态提示（开关滑块位�
 
 ## 自动检查
 
-两种构建均通过 45 项 smoke 检查与 **2475 项 selftest 检查**（包含 JSON 与主题往返/导出、
+两种构建均通过 45 项 smoke 检查与 **2548 项 selftest 检查**（包含 JSON 与主题往返/导出、
 主题字体与实时字体/字号/界面缩放应用、字体发现与回退、可配置存档目录及其重定向/命令行
 覆盖/损坏配置回退、槽位与批量删除、Bounce 反弹、全部图标绘制检查、拉丁与中日韩字形
 覆盖、主题实时切换、语言切换与 UTF-8 文本适配、打开存档目录、对象重命名/搜索、名称存档、

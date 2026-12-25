@@ -408,7 +408,7 @@ over recomputing values in hot loops.
   `--selftest --engine=standard|minified` (set `APPDATA` to a writable workspace
   directory under the sandbox). The playground reads `dist/` directly, so no
  copy/sync step is needed after building. Keep smoke at 45 checks and selftest
-  at 2475 checks. When adding public World/Body/Collider/Trigger/Joint APIs, expose
+  at 2548 checks. When adding public World/Body/Collider/Trigger/Joint APIs, expose
   OO wrappers and playground controls if applicable.
 - New API changes require updating `.tools/dev/tests/` suites (`test_collider.lua`,
   `test_trigger.lua`, `test_layer.lua`, `test_event.lua`, `test_serialize_v07.lua`,
@@ -582,7 +582,7 @@ over recomputing values in hot loops.
 - Any collider geometry mutation (shape, local position/rotation, rebind) must collect the old AABB, current contact/joint islands and the new AABB, wake the Dynamic bodies in that set, then reset contacts. Trigger mutations never wake colliders. Keep the helper logic on `worldInternal` (no new top-level locals; Lua 5.1 has a ~200-local main-chunk limit).
 - Playground large scenes: never build per-frame full lists of object hit buttons. `panels.lua` `drawList` creates only visible rows and records `app.listVirtualStats`; `render.lua` culls by visible world bounds and records `app.renderStats`. Throttle automatic refresh (`App:refreshLists`/`refreshStats` at most every 0.15 s) and keep `logQuiet` event classes counting without logging.
 - File opening on Windows must load `shell32` with `ffi.load` before calling `ShellExecuteW` and resolve symbols in `Platform.checkWindowsOpener()`; keep the `explorer.exe` fallback. `openDirectory` remains injectable (`opener`, `dryRun`) for tests.
-- Verification gates: LOVE smoke 45 / selftest 2475 both builds and packaged `.love`/fused exe; engine suite 5544 tests across 18 configs and 33 files; globals audit GSET=0; StyLua check; README examples; rockspec lint.
+- Verification gates: LOVE smoke 45 / selftest 2548 both builds and packaged `.love`/fused exe; engine suite 5544 tests across 18 configs and 33 files; globals audit GSET=0; StyLua check; README examples; rockspec lint.
 - Planning: use the planning-with-files skill. Initialize with `powershell.exe -NoProfile -ExecutionPolicy Bypass -File <skill>/scripts/init-session.ps1 "<task>"` (execution policy blocks direct `&` in this environment); validate with `check-complete.ps1 -Validate -PlanFile <abs path>`; keep `.planning/` untracked/local.
 
 
@@ -593,7 +593,7 @@ over recomputing values in hot loops.
 - **Wake propagation.** Before mutating a body pose/rotation/velocity, force/impulse, Static/Kinematic pose or collider geometry, collect the affected sleeping island (old/new AABB overlaps plus contact/joint BFS). An already-awake Dynamic body returns an empty wake set immediately; Static/Kinematic edits wake touching/joint-connected sleepers. Keep helper logic in `worldInternal`/do-blocks (no new top-level locals).
 - **Line-polygon contacts.** `collisionLineWithPolygon` performs a strict supporting-line separation test, computes per-clipped-point depth relative to the selected face, drops boundary-only points, and prefers the prior normal on depth ties. Both manifold builders and hysteresis inputs live on `physicsInternal`; regression tests cover 45-degree corners, reversed collider order and resting/sliding.
 - **Playground.** Keep HUD Awake Dynamic-only, show mouse world coordinates, and remove the redundant speed multiplier. The Performance Monitor is an overlay in `performance.lua` with ring buffers; never force GC. Tool Strength fields feed the same `forceSettings` used by hold forces and Push/Torque drags. Kinematic Move/Rotate dragging writes velocity/angular velocity and clears it on release; Static stays teleport-only. Collider/trigger/joint inspectors append a read-only BODY INFO summary. `scripts/sleep_watch.lua` is the reference sleep-event sample.
-- **Verification gates.** Engine suite 5544 tests across 18 configurations and 33 files; LOVE smoke 45 / selftest 2475 for standard, minified and packaged builds; globals audit GSET=0; StyLua check; README examples; rockspec lint.
+- **Verification gates.** Engine suite 5544 tests across 18 configurations and 33 files; LOVE smoke 45 / selftest 2548 for standard, minified and packaged builds; globals audit GSET=0; StyLua check; README examples; rockspec lint.
 - **Planning.** Use the planning-with-files skill. Initialize with `powershell.exe -NoProfile -ExecutionPolicy Bypass -File <skill>/scripts/init-session.ps1 "<task>"` (execution policy blocks direct `&` in this environment); validate with `check-complete.ps1 -Validate -PlanFile <abs path>`; keep `.planning/` untracked/local.
 
 ### Inspector linkage, userdata and custom presets (v0.12.1)
@@ -604,7 +604,7 @@ over recomputing values in hot loops.
 - **Custom presets.** `presetstore.lua` owns validation/storage under `presets/<id>.json`. `App:applyCustomPreset` must validate the complete snapshot in a fresh engine module before touching the live scene; built-in ids/names are reserved. Saves include world flags 31, registries, layer matrix, names, userdata, scripts, camera, settings and debug.
 - **Performance monitor.** `performance.lua` is an in-page dimmed overlay; metrics use ms/MB, GC memory is `collectgarbage("count")/1024`, GC is never forced. Keep `perf_backdrop/perf_close/perf_pause/perf_clear` hit names stable.
 - **Engine allocation rules.** SpatialHashMap hot paths use nested integer cell tables (no string keys) with recycled buckets; per-step queues reuse two tables instead of allocating new ones. CCD supports Point, Line and Grid with zero-area pair guards.
-- **Verification gates.** Engine suite 5544 tests across 18 configurations and 33 files; LOVE smoke 45 / selftest 2475 for standard, minified and packaged builds; globals audit GSET=0; StyLua check; README examples; rockspec lint.
+- **Verification gates.** Engine suite 5544 tests across 18 configurations and 33 files; LOVE smoke 45 / selftest 2548 for standard, minified and packaged builds; globals audit GSET=0; StyLua check; README examples; rockspec lint.
 
 ### Left tabs, profile, 8-chart monitor and typography (v0.12.2)
 
@@ -615,4 +615,10 @@ over recomputing values in hot loops.
 - **Naming.** Visible label Push is now Drag (Chinese 拖拽); keep internal tool id `push` for saved profiles. Preset Performance keeps key `Performance` but displays `Perf Test`; `saveCurrentAsPreset` rejects built-in ids and every localized label from `I18n.strings`.
 - **Typography.** `Fonts.boldFor(file)` maps SemiBold/Regular to `NotoSansSC-Bold.ttf` for subtitle/title/heading fonts; use `boldHeading` for section headings (BODY INFO, linked body) and keep the divider between the selected object, linked body and summary.
 - **HUD.** Row 3 only `Camera ... | Zoom ...`; row 4 mouse world coordinates (or `Mouse --`); Awake counts Dynamic bodies only.
-- **Verification gates.** Engine suite 5544 tests across 18 configurations and 33 files; LOVE smoke 45 / selftest 2475 for standard, minified and packaged builds; globals audit GSET=0; StyLua check; README examples; rockspec lint.
+- **Verification gates.** Engine suite 5544 tests across 18 configurations and 33 files; LOVE smoke 45 / selftest 2548 for standard, minified and packaged builds; globals audit GSET=0; StyLua check; README examples; rockspec lint.
+
+## Native accelerator (v0.13.0)
+
+- `native/tlp_native.cpp` builds `dist/TinyLuaPhysics2DNative.dll` with `native/build_msvc.bat`; `dist/TinyLuaPhysics2DNative.lua` is the LuaJIT FFI wrapper. Other runtimes must fall back safely.
+- Native tests live in `.tools/dev/tests/test_native.lua`; wrappers keep the Lua engine API and never read missing globals in WOS sandboxes.
+- Standalone ZIP is unversioned `dist/TinyLuaPhysics2D-Playground-win64.zip` and includes every tracked Markdown file unchanged with relative paths.

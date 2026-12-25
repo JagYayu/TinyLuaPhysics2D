@@ -84,7 +84,7 @@ function PresetStore.validate(data, expectedId, builtinNames)
 		return nil, "invalid preset camera"
 	end
 	if type(data.debug) ~= "table" then return nil, "preset debug flags are missing" end
-	if data.engine ~= "standard" and data.engine ~= "minified" then return nil, "invalid preset engine" end
+	if data.engine ~= "standard" and data.engine ~= "minified" and data.engine ~= "native" then return nil, "invalid preset engine" end
 	if type(data.worldFlags) ~= "number" or data.worldFlags < 1 or data.worldFlags > 31 or data.worldFlags ~= math.floor(data.worldFlags) then
 		return nil, "invalid preset world flags"
 	end

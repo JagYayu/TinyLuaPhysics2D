@@ -1,5 +1,11 @@
 # TinyLuaPhysics2D 更新日志
 
+## 0.13.0
+
+- 引擎版本 0.13.0，API 与序列化格式不变；新增 C++17 原生加速库 `dist/TinyLuaPhysics2DNative.dll` 与 LuaJIT FFI 包装 `dist/TinyLuaPhysics2DNative.lua`（空间哈希网格、圆-圆/圆-AABB/凸多边形 SAT/AABB 对内核），Playground 支持 `--engine=native`，其余运行时自动回退。
+- Playground：工具栏与工具强度按工具显示、最后一步力/力矩缓存、稳定的监测分桶与可编辑采样输入、大标题与分割线、发布包携带全部 Markdown 与统一压缩包名。
+- 测试：引擎测试 5598 项（18 配置、34 文件）；LOVE smoke 45 / selftest 2548（native 2550）。
+
 [English](CHANGELOG.md) | **简体中文** · [README](../README_ZhCn.md)
 
 TinyLuaPhysics2D 的重要版本记录。本库是单个纯 Lua 文件，无外部依赖；运行时版本号也可通过 `TLP2D.version` 读取。

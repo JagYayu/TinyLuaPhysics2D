@@ -17,7 +17,7 @@ with mouse world coordinates and Dynamic-only Awake counts, and sleeping-aware
 stay events with a sleep_watch sample script.
 
 > **Recommended distribution:** download
-> [`../dist/TinyLuaPhysics2D-Playground-win64-v0.12.2.zip`](../dist/TinyLuaPhysics2D-Playground-win64-v0.12.2.zip),
+> [`../dist/TinyLuaPhysics2D-Playground-win64.zip`](../dist/TinyLuaPhysics2D-Playground-win64.zip),
 > extract it, and run `TinyLuaPhysics2D-Playground.exe`; it bundles the LOVE 11.5
 > runtime and both engine builds, so no LOVE installation is needed. Running
 > `python .tools/dev/tools/package_playground.py` locally generates the extracted
@@ -31,15 +31,10 @@ that contains `main.lua`. Rebuild the distributions with
 `python .tools/dev/tools/build.py` and the playground picks them up on the next
 launch (or press the build button in the toolbar).
 
-## v0.12.2 highlights
-
-- **HUD cleanup and tabs.** HUD row 3 now shows only camera and zoom (the redundant Tool and World segments are gone); the left panel is split into Worlds, Presets and Objects tabs, each with its own scroll offset. The Push tool is labelled Drag, and the Performance preset displays as Perf Test.
-- **Performance Monitor upgrade.** The dimmed in-page overlay now has eight charts (script callbacks, engine physics, frame total, FPS, Lua memory MB, per-frame memory delta, engine allocation MB/frame and GC reclaimed MB/s), Min/Avg/Max/All stat modes, a configurable sampling interval (0 = every frame; >0 uses time-based sampling and drops intermediate frames), MB units and `~` axis ranges.
-- **Profile config.** `profile.json` in the save directory stores debug overlays, current tool, right/left tabs, sessions and running state, time scale, tool strength, theme, font, language and Performance Monitor settings. It auto-saves every 60 s and on exit; Save tab buttons manually Save, Load, Clear or Enable/Disable it.
-- **Reset defaults and Inspector polish.** Debug overlays, Inspector tool strength and World solver settings each get a reset-to-defaults button. True bold Noto Sans SC Bold headings and clearer dividers separate the selected object from the linked body and BODY INFO.
-- **Localization and docs.** All script-editor controls (including Reload, Unload, Mount, New script, Open scripts folder and Scripts) are localized in English and Chinese; hints recommend VS Code or another external editor. Playground release highlights moved to CHANGELOG.md, and the full script editor/API reference lives in SCRIPTING.md.
 
 ## Changelog
+
+Release highlights for older versions live in [CHANGELOG.md](CHANGELOG.md).
 
 - [TinyLuaPhysics2D Physics Playground Changelog（English）](CHANGELOG.md) | [简体中文](CHANGELOG_ZhCn.md)
 - Full scripting guide: [SCRIPTING.md](SCRIPTING.md) | [SCRIPTING_ZhCn.md](SCRIPTING_ZhCn.md)
@@ -210,7 +205,7 @@ prismatic slider, and a welded pair resting on the floor.
 
 ## Automated checks
 
-Both builds pass 45 smoke checks and **2475 selftest checks** (including JSON and
+Both builds pass 45 smoke checks and **2548 selftest checks** (including JSON and
 theme round-trips/export, theme typography and live font/font-scale/UI-scale
 application, font discovery and fallback, configurable save directories with
 redirect/CLI-override/corrupt-config fallback, slot and bulk deletion, Bounce

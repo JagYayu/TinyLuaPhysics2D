@@ -52,6 +52,7 @@ function Performance.new(app)
 	self.sampleMs = 0
 	self.statMode = "all"
 	self.buttons = {}
+	self.scaleState = {}
 	app.performance = self
 	return self
 end
@@ -189,9 +190,14 @@ function Performance:buckets(key, count)
 	count = math.max(1, count or 60)
 	local out = { min = {}, avg = {}, max = {} }
 	local n = #self.samples
-	if n == 0 then return out, 0 end
-	local per = math.max(1, math.ceil(n / count))
+	if n == 0 then return out, 0, 0 end
+	-- Fixed bucket width (independent of n): samples scroll left one stable slot
+	-- per emitted sample instead of being re-bucketed every frame (which made
+	-- the whole curve jump/flicker).
+	local per = math.max(1, math.ceil(self.capacity / count))
+	if n < per then per = 1 end
 	local countActual = math.ceil(n / per)
+	local span = math.max(1, self.capacity - 1)
 	for b = 1, countActual do
 		local first = (b - 1) * per + 1
 		local last = math.min(n, first + per - 1)
@@ -203,11 +209,12 @@ function Performance:buckets(key, count)
 			if not mx or v > mx then mx = v end
 		end
 		local avg = sum / (last - first + 1)
-		local x = ((first + last) * 0.5 - 1) / math.max(1, self.capacity - 1)
-		local point = { x = x, min = mn, avg = avg, max = mx }
-		out.min[b], out.avg[b], out.max[b] = point, point, point
+		local x = 1 - (n - (first + last) * 0.5) / span
+		out.min[b] = { x = x, min = mn, avg = avg, max = mx }
+		out.avg[b] = { x = x, min = mn, avg = avg, max = mx }
+		out.max[b] = { x = x, min = mn, avg = avg, max = mx }
 	end
-	return out, countActual
+	return out, countActual, per
 end
 
 function Performance:summary()
@@ -253,19 +260,30 @@ function Performance:clear()
 	self.gcEvents = 0
 	self.peakMemoryMB = 0
 	self.totalTime = 0
+	self.scaleState = {}
 end
 
 function Performance:mousepressed(x, y, button)
 	local ui = self.app.ui
 	local hit = ui:hitAt(x, y)
+	if ui.activeField and hit and not hit.isField then ui:commitField()
+	elseif ui.activeField and not hit then ui:commitField() end
 	if hit then
-		if button == 1 and hit.onClick then hit.onClick() end
+		if button == 1 then
+			if hit.scroll then
+				self.app:beginScrollDrag(hit.scroll, y)
+				return true
+			end
+			if hit.onClick then hit.onClick() end
+		end
 		return true
 	end
 	return true
 end
 
 function Performance:keypressed(key)
+	local ui = self.app.ui
+	if ui and ui.activeField then return ui:keypressed(key) end
 	if key == "escape" then self:close(); return true end
 	if key == "p" then self.paused = not self.paused; return true end
 	return false
@@ -283,6 +301,19 @@ local function statFormat(def, cur, avg, max)
 	end
 end
 
+local function niceCeil(value)
+	if not finiteNumber(value) or value <= 0 then return 1 end
+	local exponent = math.floor(math.log(value, 10))
+	local base = 10 ^ exponent
+	local fraction = value / base
+	local nice
+	if fraction <= 1 then nice = 1
+	elseif fraction <= 2 then nice = 2
+	elseif fraction <= 5 then nice = 5
+	else nice = 10 end
+	return nice * base
+end
+
 local function drawChart(self, ui, theme, tokens, def, cx, cy, cardW, cardH)
 	ui:rect(cx, cy, cardW, cardH, tokens.radius.md, theme.surface)
 	ui:strokeRect(cx, cy, cardW, cardH, tokens.radius.md, theme.border, tokens.borderWidth)
@@ -294,21 +325,44 @@ local function drawChart(self, ui, theme, tokens, def, cx, cy, cardW, cardH)
 	local chartY = cy + UI.px(10) + ui.fonts.subtitle:getHeight() + ui.fonts.small:getHeight() + UI.px(16)
 	local chartW = cardW - UI.px(28)
 	local chartH = cy + cardH - chartY - UI.px(22)
-	if chartH < UI.px(24) then chartH = UI.px(24) end
+	if chartH < UI.px(16) then chartH = UI.px(16) end
 	ui:strokeRect(chartX, chartY, chartW, chartH, tokens.radius.sm, theme.border, UI.px(1))
 	local mode = self.statMode
 	local buckets, bucketCount = self:buckets(def.key, 60)
-	local scaleMax = def.minMax or 0.1
+	local targetMax = def.minMax or 0.1
 	local signedAbs = 0
 	for b = 1, bucketCount do
 		local point = buckets.max[b]
 		if def.signed then
 			signedAbs = math.max(signedAbs, math.abs(point.min), math.abs(point.max))
 		else
-			scaleMax = math.max(scaleMax, point.max)
+			targetMax = math.max(targetMax, point.max)
 		end
 	end
-	if def.signed then scaleMax = math.max(signedAbs, def.minMax or 0.02) end
+	if def.signed then targetMax = math.max(signedAbs, def.minMax or 0.02) end
+	local target = niceCeil(targetMax)
+	-- Stable auto-scale: expand immediately, shrink gradually (hysteresis) so
+	-- the axis and curve do not flicker around transient spikes.
+	local state = self.scaleState[def.key]
+	local now = self.app:now()
+	if not state or not finiteNumber(state.max) or state.max <= 0 then
+		state = { max = target, lastTime = now }
+		self.scaleState[def.key] = state
+	else
+		local dt = now - (state.lastTime or now)
+		if dt < 0 or dt > 0.5 then dt = 0.5 end
+		state.lastTime = now
+		if target >= state.max then
+			state.max = target
+		else
+			local decay = 0.15 * dt
+			if decay > 0.6 then decay = 0.6 end
+			local candidate = state.max + (target - state.max) * decay
+			if candidate - target < target * 0.03 then candidate = target end
+			state.max = candidate
+		end
+	end
+	local scaleMax = state.max
 	local function mapY(value)
 		if def.signed then
 			local norm = math.max(-1, math.min(1, value / scaleMax))
@@ -328,6 +382,8 @@ local function drawChart(self, ui, theme, tokens, def, cx, cy, cardW, cardH)
 		max = theme.warning,
 	}
 	local modes = mode == "all" and { "min", "avg", "max" } or { mode }
+	local oldScissorX, oldScissorY, oldScissorW, oldScissorH = love.graphics.getScissor()
+	love.graphics.setScissor(chartX, chartY, chartW, chartH)
 	if bucketCount > 1 then
 		for _, statName in ipairs(modes) do
 			local lineColor = lineColors[statName] or theme.action
@@ -343,6 +399,7 @@ local function drawChart(self, ui, theme, tokens, def, cx, cy, cardW, cardH)
 			end
 		end
 	end
+	love.graphics.setScissor(oldScissorX, oldScissorY, oldScissorW, oldScissorH)
 	local axisText
 	if def.signed then
 		axisText = string.format("%+.4f ~ %+.4f %s", -scaleMax, scaleMax, def.unit)
@@ -411,17 +468,29 @@ function Performance:draw()
 		})
 		modeBtnX = modeBtnX + modeW + UI.px(4)
 	end
-	local sampleFieldW = UI.px(118)
-	local sampleFieldX = modeBtnX + UI.px(12)
-	ui:field("Sample (ms)", "perf_sample_ms", string.format("%.1f", self.sampleMs), sampleFieldX, ctrlY, sampleFieldW, function(text)
+	local sampleLabelW = UI.px(104)
+	local sampleFieldW = UI.px(96)
+	local sampleW = sampleLabelW + sampleFieldW
+	local sampleX = modeBtnX + UI.px(10)
+	local sampleY = ctrlY + math.floor((tokens.size.controlSm - tokens.size.field) * 0.5)
+	local controlsBottom = ctrlY + tokens.size.controlSm
+	if sampleX + sampleW > contentX + contentW then
+		sampleX = contentX
+		sampleY = ctrlY + tokens.size.controlSm + UI.px(4)
+		controlsBottom = sampleY + tokens.size.field
+	else
+		controlsBottom = math.max(controlsBottom, sampleY + tokens.size.field)
+	end
+	ui:fieldRow("Sample (ms)", "perf_sample_ms", string.format("%.1f", self.sampleMs), sampleX, sampleY, sampleW, sampleLabelW, function(text)
 		if app.setPerformanceSampleMs then app:setPerformanceSampleMs(text) else
 			local value = tonumber((tostring(text):gsub("^%s+", ""):gsub("%s+$", "")))
 			if value then self:setSampleMs(value) end
 		end
 	end)
-	ui:print(t("0 = every frame"), sampleFieldX + sampleFieldW + UI.px(10), ctrlY + math.floor((tokens.size.controlSm - ui.fonts.small:getHeight()) * 0.5), theme.textMuted, "small")
+	local hintY = controlsBottom + UI.px(3)
+	ui:print(t("0 = every frame"), contentX, hintY, theme.textMuted, "small")
 	-- Summary strip.
-	local sumY = ctrlY + tokens.size.controlSm + UI.px(8)
+	local sumY = hintY + ui.fonts.small:getHeight() + UI.px(6)
 	local summary = self:summary()
 	local summaryText = string.format(
 		"%s %.1f   %s %.3f ms   %s %.1f%%   %s %.2f MB   %s %.2f MB   %s %d   %s %.3f MB/s",

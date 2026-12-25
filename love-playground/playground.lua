@@ -151,7 +151,7 @@ function App.new(options)
 	options = options or {}
 	local self = setmetatable({}, App)
 	self.engineName = options.engine or "standard"
-	if self.engineName ~= "minified" then self.engineName = "standard" end
+	if self.engineName ~= "minified" and self.engineName ~= "native" then self.engineName = "standard" end
 	self.debug = copyPlainData(App.DEBUG_DEFAULTS)
 	self.tool = "move"
 	self.rightTab = "inspector"
@@ -192,7 +192,7 @@ function App.new(options)
 		end
 	end
 	local useProfile = not self.profileDisabled and self.profileEnabled and self.profileLoaded ~= nil
-	if not options.engineExplicit and useProfile and (self.profileLoaded.engine == "standard" or self.profileLoaded.engine == "minified") then
+	if not options.engineExplicit and useProfile and (self.profileLoaded.engine == "standard" or self.profileLoaded.engine == "minified" or self.profileLoaded.engine == "native") then
 		self.engineName = self.profileLoaded.engine
 	end
 	self.T = Engine.load(self.engineName)
@@ -369,6 +369,7 @@ function App:activateSession(index)
 	self.objectLayers = s.objectLayers or { collider = {}, trigger = {} }
 	self.scriptMounts = s.scriptMounts or {}
 	self.scriptRuntimes = s.scriptRuntimes or {}
+	s.lastStepForces = {}
 	if s.worldID then self.sessionByWorldID[s.worldID] = s end
 	self.drag, self.pan = nil, nil
 	self:refreshLists()
@@ -712,7 +713,7 @@ function App:loadPreset(name)
 end
 
 function App:setEngine(name)
-	if name ~= "standard" and name ~= "minified" then
+	if name ~= "standard" and name ~= "minified" and name ~= "native" then
 		self:addLog("Unknown engine build '" .. tostring(name) .. "'", UI.theme.red)
 		return false
 	end
@@ -1037,6 +1038,42 @@ function App:now()
 	return os.clock()
 end
 
+function App:inspectedBodyIDs(session)
+	local W = self.T.World
+	local wid = session and session.worldID
+	if not wid or not W.exists(wid) then return {} end
+	local ids, seen = {}, {}
+	local function add(bodyID)
+		if bodyID and bodyID ~= 0 and not seen[bodyID] and W.hasBody(wid, bodyID) then
+			seen[bodyID] = true
+			ids[#ids + 1] = bodyID
+		end
+	end
+	local kind, id = self.selection.kind, self.selection.id
+	if kind == "body" then
+		add(id)
+	elseif kind == "collider" then
+		add(W.getColliderBody(wid, id))
+	elseif kind == "trigger" then
+		add(W.getTriggerBody(wid, id))
+	elseif kind == "joint" then
+		local b1, b2 = W.getJointBodies(wid, id)
+		add(b1); add(b2)
+	end
+	return ids
+end
+
+function App:captureInspectedForces(session, w)
+	if not session or session ~= self.session then return end
+	local W = self.T.World
+	local out = {}
+	for _, bodyID in ipairs(self:inspectedBodyIDs(session)) do
+		local fx, fy = W.getBodyForce(w, bodyID)
+		out[bodyID] = { fx = fx, fy = fy, torque = W.getBodyTorque(w, bodyID) }
+	end
+	session.lastStepForces = out
+end
+
 function App:update(dt)
 	dt = dt or 0
 	if dt < 0 then dt = 0 end
@@ -1052,6 +1089,7 @@ function App:update(dt)
 				self:applyKinematicDrag(session, w, dt)
 			end
 			self:dispatchScriptUpdate(session, dt * session.timeScale)
+			if session == self.session then self:captureInspectedForces(session, w) end
 			local beforeKB = collectgarbage("count")
 			local t0 = self:now()
 			local steps = W.tick(w, dt * session.timeScale) or 0
@@ -1125,6 +1163,7 @@ function App:stepOnce()
 	self:applyActiveForces(self.session, w, dt)
 	self:applyKinematicDrag(self.session, w, dt)
 	self:dispatchScriptUpdate(self.session, dt)
+	self:captureInspectedForces(self.session, w)
 	local beforeKB = collectgarbage("count")
 	local t0 = self:now()
 	local ok, err = pcall(W.step, w, dt)
@@ -1183,6 +1222,7 @@ end
 
 function App:select(kind, id, locate)
 	if self.ui and self.ui.activeField then self.ui:commitField() end
+	if self.session and (self.selection.kind ~= kind or self.selection.id ~= id) then self.session.lastStepForces = {} end
 	self.selection.kind, self.selection.id = kind, id
 	if kind then
 		self.rightTab = "inspector"
@@ -1289,7 +1329,7 @@ function App:beginScrollDrag(scroll, y)
 	}
 end
 
-local VALID_TOOLS = { move = true, rotate = true, push = true, torque = true, scale = true }
+local VALID_TOOLS = { move = true, rotate = true, select = true, scale = true, push = true, torque = true }
 
 function App:setTool(tool)
 	if not VALID_TOOLS[tool] then tool = "move" end
@@ -3050,7 +3090,6 @@ end
 function App:mousepressed(x, y, button)
 	self.mouseScreenX, self.mouseScreenY = x, y
 	if self.performance and self.performance.open then
-		if self.ui.activeField then self.ui:commitField() end
 		return self.performance:mousepressed(x, y, button)
 	end
 	if self.scriptEditorOpen then
@@ -3095,7 +3134,7 @@ function App:mousepressed(x, y, button)
 			if kind == "joint" then return true end
 			local T, W, w = self.T, self.T.World, self.worldID
 			local bodyID = kind == "collider" and W.getColliderBody(w, id) or W.getTriggerBody(w, id)
-			if bodyID then
+			if bodyID and self.tool ~= "select" then
 				local bx, by = W.getBodyPosition(w, bodyID)
 				self.drag = {
 					mode = self.tool, bodyID = bodyID,
@@ -3234,6 +3273,7 @@ function App:keypressed(key)
 	elseif key == "delete" or key == "backspace" then self:deleteSelection(); return true
 	elseif key == "m" then self:setTool("move"); return true
 	elseif key == "e" or key == "t" then self:setTool("rotate"); return true
+	elseif key == "v" then self:setTool("select"); return true
 	elseif key == "p" then self:setTool("push"); return true
 	elseif key == "h" then self:setTool("torque"); return true
 	elseif key == "x" then self:setTool("scale"); return true

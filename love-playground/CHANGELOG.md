@@ -2,6 +2,15 @@
 
 Release highlights for versions before v0.12.2 were moved from [README.md](README.md).
 
+## v0.13.0 highlights
+
+- **Toolbar and Tool Strength**: toolbar order is Move / Rotate / Select / Scale / Drag / Torque; Select only picks objects; Tool Strength shows only Drag spring/damping or Torque spring/damping for the active tool. Reset tool defaults lives inside that section.
+- **Inspector**: Force/Torque rows show the last simulated step (cached before World.tick clears pending forces); major Save/Debug headings use large bold headings and dividers.
+- **Performance Monitor**: fixed-width time buckets with independent Min/Avg/Max curves, editable Sample (ms) field, stable auto-scaling and `~` axis ranges.
+- **Native engine build**: `Engine.load('native')` / `--engine=native` attaches `dist/TinyLuaPhysics2DNative.dll` through LuaJIT FFI (`TLP2D.Native` exposes the C++ spatial grid and collision kernels). Other runtimes fall back safely.
+- **Packaging**: release folder and unversioned `dist/TinyLuaPhysics2D-Playground-win64.zip` include every tracked Markdown document unchanged with relative paths; generated README-Playground files are gone. Verification: LOVE smoke 45 / selftest 2548 (native 2550), engine suite 5598 tests across 18 configurations and 34 files.
+
+
 ## v0.12.2 highlights
 
 - **HUD cleanup and tabs.** HUD row 3 now shows only camera and zoom (the redundant Tool and World segments are gone); the left panel is split into Worlds, Presets and Objects tabs, each with its own scroll offset. The Push tool is labelled Drag, and the Performance preset displays as Perf Test.

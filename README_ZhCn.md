@@ -6,10 +6,10 @@
 
 **轻量、零依赖、纯 Lua 实现的 2D 刚体物理引擎。**
 
-[![Version](https://img.shields.io/badge/version-0.12.2-2563eb.svg)](docs/CHANGELOG_ZhCn.md)
+[![Version](https://img.shields.io/badge/version-0.13.0-2563eb.svg)](docs/CHANGELOG_ZhCn.md)
 [![Lua](https://img.shields.io/badge/Lua-5.1%20%7C%205.2%20%7C%205.3%20%7C%205.4%20%7C%205.5%20%7C%20LuaJIT%20%7C%20Luau-2d79c7.svg)](#兼容性与验证)
 [![License](https://img.shields.io/badge/license-WTFPL-16a34a.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-5544%20passing-22c55e.svg)](#兼容性与验证)
+[![Tests](https://img.shields.io/badge/tests-5598%20passing-22c55e.svg)](#兼容性与验证)
 
 [English](README.md) · **简体中文**
 
@@ -17,19 +17,19 @@
 
 ---
 
-TinyLuaPhysics2D 以单个纯 Lua 文件交付，适合需要紧凑、易于嵌入的物理核心的游戏与模拟项目，也可以直接运行在 Crypt of the NecroDancer（WOS）模组的受限 Lua 沙箱中，并支持 LuaJIT、Lua 5.1–5.5 与 Luau。当前版本：**0.12.2**，基于 [WTFPL](LICENSE) 许可证发布。
+TinyLuaPhysics2D 以单个纯 Lua 文件交付，适合需要紧凑、易于嵌入的物理核心的游戏与模拟项目，也可以直接运行在 Crypt of the NecroDancer（WOS）模组的受限 Lua 沙箱中，并支持 LuaJIT、Lua 5.1–5.5 与 Luau。当前版本：**0.13.0**，基于 [WTFPL](LICENSE) 许可证发布。
 
 ## 先试试游乐场（推荐）
 
 最快体验引擎的方式是 **Windows 独立桌面应用**——它已经内置 LOVE 11.5 运行时，无需另外安装 LOVE：
 
-- [`dist/TinyLuaPhysics2D-Playground-win64-v0.12.2.zip`](dist/TinyLuaPhysics2D-Playground-win64-v0.12.2.zip) — 下载 Windows 独立文件夹压缩包，解压后运行 `TinyLuaPhysics2D-Playground.exe`。
+- [`dist/TinyLuaPhysics2D-Playground-win64.zip`](dist/TinyLuaPhysics2D-Playground-win64.zip) — 下载 Windows 独立文件夹压缩包，解压后运行 `TinyLuaPhysics2D-Playground.exe`。
 - 在本地运行 `python .tools/dev/tools/package_playground.py` 后，解压好的构建位于 `dist/TinyLuaPhysics2D-Playground-win64/`（生成产物，已被 git 忽略）。
 - macOS/Linux 可在仓库中使用 LOVE 11.5 运行 `love love-playground`。
 
 游乐场包含堆叠、关节、传感器、CCD 与 Performance 性能预设（10,000 个静态 + 240 个动态刚体，带视口裁剪和对象列表虚拟化）；Point/Line/Grid 形状编辑与 Grid 预设；HUD 显示鼠标世界坐标且 Awake 仅统计 Dynamic 刚体；可编辑的工具栏力度/弹簧/阻尼强度；带遮罩的 8 张图性能监测浮层（脚本回调、引擎物理、帧总耗时、FPS、Lua 内存、每帧增量、引擎分配与 GC 回收，支持最小/平均/最大/全部模式与采样间隔）；持久化 profile.json 配置档案（调试叠加、工具、标签页、会话、缩放与主题）；左侧世界/预设/对象标签页；碰撞体/触发器/关节检查器下方只读显示所属刚体信息；Kinematic 拖动写入速度（Static 为瞬移）；感知休眠的 stay 事件、bodyAwake/bodySleep 事件与 sleep_watch 示例脚本；Move / Rotate / Push / Torque / Scale 工具；按住持续施加力/力矩；自定义层与碰撞矩阵编辑器；带 `scripts/` 的沙盒脚本编辑器，支持 `update`、`render`、`colliderBegin`、`collider`、`colliderEnd`、`triggerBegin`、`trigger`、`triggerEnd` 回调；关节列表、筛选、视口拾取、检查器编辑、自定义名称与槽位持久化；自动创建缺失目录的存档/脚本文件夹打开按钮；英文/简体中文本地化；支持自定义字体与界面缩放的主题；以及可配置的存档目录（`--save-dir`、重定向、重置、删除存档槽位）。操作和细节见 [love-playground/README_ZhCn.md](love-playground/README_ZhCn.md)。如果要把库嵌入自己的游戏或模组，请使用下方的 Lua 引擎快速开始。
 
-## v0.12.2 更新要点
+## v0.13.0 更新要点
 
 - **HUD 与左侧标签页**：HUD 第三行仅显示相机/缩放；左侧面板拆分为世界、预设、对象三个标签页并各自记住滚动位置；Push 工具改名为拖拽，Performance 预设显示为性能测试。
 - **性能监测**：带遮罩的页内浮层升级为 8 张图（脚本回调、引擎物理、帧总耗时、FPS、Lua 内存 MB、每帧内存增量、引擎分配 MB/帧、GC 回收 MB/s），支持最小/平均/最大/全部曲线与采样间隔（0 为逐帧，大于 0 按时间采样），统一 MB 单位与 `~` 范围分隔符。
@@ -69,8 +69,8 @@ TinyLuaPhysics2D 以单个纯 Lua 文件交付，适合需要紧凑、易于嵌�
 | [`dist/TinyLuaPhysics2D.lua`](dist/TinyLuaPhysics2D.lua) | 标准单文件引擎（UTF-8、LF、无 BOM）。通过 `dofile("dist/TinyLuaPhysics2D.lua")` 加载，或把 `dist/?.lua` 加入 `package.path` 后使用 `require("TinyLuaPhysics2D")`。也可直接作为 `TinyLuaPhysics2D.lua` 放入 NecroDancer/WOS 模组。 |
 | [`dist/TinyLuaPhysics2DMinified.lua`](dist/TinyLuaPhysics2DMinified.lua) | 构建步骤使用 VS Code Lua Minify 插件（`luamin`）生成的压缩版本。 |
 | `dist/TinyLuaPhysics2D-Playground-win64/` | 本地生成的 Windows 独立游乐场（带应用图标的融合 LOVE 11.5 exe、DLL 与 README）；已被 git 忽略，使用 `python .tools/dev/tools/package_playground.py` 构建。 |
-| [`dist/TinyLuaPhysics2D-Playground-win64-v0.12.2.zip`](dist/TinyLuaPhysics2D-Playground-win64-v0.12.2.zip) | Windows 独立游乐场发布压缩包（随 git 跟踪）。 |
-| [`docs/API_ZhCn.md`](docs/API_ZhCn.md) | 0.12.2 完整 API 参考。 |
+| [`dist/TinyLuaPhysics2D-Playground-win64.zip`](dist/TinyLuaPhysics2D-Playground-win64.zip) | Windows 独立游乐场发布压缩包（随 git 跟踪）。 |
+| [`docs/API_ZhCn.md`](docs/API_ZhCn.md) | 0.13.0 完整 API 参考。 |
 | [`docs/BENCHMARKS_ZhCn.md`](docs/BENCHMARKS_ZhCn.md) | 八种运行时的完整基准测试表格。 |
 | [`docs/Banner.png`](docs/Banner.png) | 本 README 使用的项目横幅（与 [`docs/Icon.png`](docs/Icon.png) 一同重绘；原始图标保留为 [`docs/Icon-legacy.png`](docs/Icon-legacy.png)）。 |
 
@@ -260,8 +260,8 @@ TLP2D.World.destroy(world)
 ## 兼容性与验证
 
 - 支持 Lua 5.1、5.2、5.3、5.4、5.5、LuaJIT 2.0/2.1、Luau 以及严格的 WOS/NecroDancer 模组沙箱；环境检测自动完成且在受限沙箱中安全。
-- 通过 **5544 项测试**，覆盖 **33 个测试文件** 与 **18 种运行时配置**（标准版与压缩版分别运行在上述全部九种运行时上，包括通过 `luau-web` WASM 运行时测试的 Luau 和严格 WOS 沙箱），并对两个构建产物执行字节码审计，确保零全局写入、全局读取全部位于沙箱白名单内。
-- LOVE 11.5 Physics Playground 在标准版与压缩版上均通过 **45 项 smoke 检查**与 **2475 项 selftest 检查**，覆盖 JSON/主题往返与导出、主题字体与实时字号/界面缩放、字体发现、可重定向且安全写入的存档目录与单槽位/批量删除、Bounce 预设反弹、矢量图标、内置中日韩字形、英文/简体中文切换、对象重命名/搜索、名称存档、多世界会话并行步进与警告、调试材质标签、带力与旋转控件的 Joints 预设，以及复制会话时保留关节；DPI 感知、经过对比度验证的设计系统记录于 [`love-playground/DESIGN.md`](love-playground/DESIGN.md)。
+- 通过 **5598 项测试**，覆盖 **34 个测试文件** 与 **18 种运行时配置**（标准版与压缩版分别运行在上述全部九种运行时上，包括通过 `luau-web` WASM 运行时测试的 Luau 和严格 WOS 沙箱），并对两个构建产物执行字节码审计，确保零全局写入、全局读取全部位于沙箱白名单内。
+- LOVE 11.5 Physics Playground 在标准版与压缩版上均通过 **45 项 smoke 检查**与 **2548 项 selftest 检查**，覆盖 JSON/主题往返与导出、主题字体与实时字号/界面缩放、字体发现、可重定向且安全写入的存档目录与单槽位/批量删除、Bounce 预设反弹、矢量图标、内置中日韩字形、英文/简体中文切换、对象重命名/搜索、名称存档、多世界会话并行步进与警告、调试材质标签、带力与旋转控件的 Joints 预设，以及复制会话时保留关节；DPI 感知、经过对比度验证的设计系统记录于 [`love-playground/DESIGN.md`](love-playground/DESIGN.md)。
 - 标准版包含完整的 LuaLS 类型标注（sumneko.lua 3.19.4 在 Hint 级别检查下无任何诊断）。
 - 基准测试覆盖八种运行时上的堆叠稳定性/吞吐、群体、宽相模式、序列化、CCD、事件与层掩码；见 [BENCHMARKS_ZhCn.md](docs/BENCHMARKS_ZhCn.md)。
 - 注重性能：缓存变换、质量与组合接触数据，数字接触缓存，暖启动持久流形，感知休眠的宽相查询，惰性分配的 CCD 状态，防御性 getter 与安全终结器。

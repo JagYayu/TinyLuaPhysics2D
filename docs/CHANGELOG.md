@@ -1,5 +1,11 @@
 # TinyLuaPhysics2D Changelog
 
+## 0.13.0
+
+- Engine stays 0.13.0 API/serialization compatible. New C++17 native accelerator `dist/TinyLuaPhysics2DNative.dll` + LuaJIT FFI wrapper `dist/TinyLuaPhysics2DNative.lua` (native spatial grid, circle-circle/circle-AABB/convex SAT/AABB-pair kernels); LOVE Playground gains `--engine=native`, with safe fallback on non-LuaJIT runtimes. World orchestration, solver and callbacks remain Lua in this release.
+- Playground: tool-specific Tool Strength, last-step Force/Torque caching in BODY INFO, stable fixed-width monitor chart buckets with editable Sample (ms), large bold headings/dividers, all Markdown documents shipped unchanged and unversioned standalone ZIP.
+- Tests: engine 5598 across 18 configs / 34 files; LOVE smoke 45 / selftest 2548 (native 2550).
+
 **English** | [简体中文](CHANGELOG_ZhCn.md) · [README](../README.md)
 
 All notable versions of TinyLuaPhysics2D. The library is a single pure-Lua file with no external dependencies; the version is also exposed at runtime as `TLP2D.version`.
