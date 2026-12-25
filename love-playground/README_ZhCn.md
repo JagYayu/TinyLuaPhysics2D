@@ -14,7 +14,7 @@ sleep_watch 示例脚本；另含带 ray_sensors 示例脚本的 Raycast 预设�
 创建、Clone Body 与“预设不改变调试叠加状态”。
 
 > **推荐使用方式：** 下载 [`../dist/TinyLuaPhysics2D-Playground-win64.zip`](../dist/TinyLuaPhysics2D-Playground-win64.zip)，
-> 解压后运行 `TinyLuaPhysics2D-Playground.exe` 即可；它已内置 LOVE 11.5 运行时、引擎构建与原生加速库，
+> 解压后运行 `TinyLuaPhysics2D-Playground.exe` 即可；它已内置 LOVE 11.5 运行时与两个纯 Lua 引擎构建，
 > 无需安装 LOVE。在本地运行 `python .tools/dev/tools/package_playground.py` 会生成解压好的
 > `../dist/TinyLuaPhysics2D-Playground-win64/` 文件夹（已被 git 忽略）。下方的源码启动方式
 > 供开发以及 macOS/Linux 用户使用。
@@ -56,10 +56,10 @@ Windows 默认安装路径示例：
 `love-playground/engine/standard.lua`（或 `minified.lua`）作为回退。
 
 窗口标题为 **TinyLuaPhysics2D - Playground**；顶栏显示引擎版本与当前构建，点击
-**Build: standard/minified/native** 会循环切换引擎构建（standard → minified → native → standard），便于比较性能和行为；`--engine=native` 或 `--native` 在 LuaJIT FFI 可用时加载原生加速库（说明见 [`../native/README.md`](../native/README.md)）。
+**Build: standard/minified** 会循环切换纯 Lua 引擎构建（standard → minified → standard），便于比较性能和行为。
 
 Windows 用户也可以直接运行 `dist/TinyLuaPhysics2D-Playground-win64/TinyLuaPhysics2D-Playground.exe`，
-该独立包已内置 LOVE 11.5、引擎构建与原生加速库，无需安装 LOVE。
+该独立包已内置 LOVE 11.5 与两个纯 Lua 引擎构建，无需安装 LOVE。
 
 ## 设计与高 DPI 渲染
 
@@ -132,7 +132,7 @@ Joints 预设包含 7 个刚体与 4 个关节：天花板距离关节摆球、�
 
 | 文件 | 作用 |
 | --- | --- |
-| `main.lua`、`conf.lua` | LOVE 入口、窗口配置、命令行参数（`--smoke`、`--selftest`、`--engine=standard|minified|native`） |
+| `main.lua`、`conf.lua` | LOVE 入口、窗口配置、命令行参数（`--smoke`、`--selftest`、`--engine=standard|minified`） |
 | `dpi.lua`、`DESIGN.md` | DPI 缩放辅助（逻辑像素到物理像素）与界面设计系统参考 |
 | `engine.lua` | 从 `../dist/` 定位并加载引擎（失败时回退 `engine/<build>.lua`） |
 | `playground.lua` | 应用状态、预设、编辑工具/力、脚本宿主、层配置与存档槽位 |
@@ -150,7 +150,7 @@ Joints 预设包含 7 个刚体与 4 个关节：天花板距离关节摆球、�
 
 ## 自动检查
 
-标准版与压缩版均通过 45 项 smoke 检查与 **2687 项 selftest 检查**（原生加速版通过 **2689 项**），覆盖 JSON 与主题往返/导出、
+标准版与压缩版均通过 45 项 smoke 检查与 **2696 项 selftest 检查**，覆盖 JSON 与主题往返/导出、
 主题字体与实时字体/字号/界面缩放应用、字体发现与回退、可配置存档目录及其重定向/命令行
 覆盖/损坏配置回退、槽位与批量删除、Bounce 反弹、全部图标绘制检查、拉丁与中日韩字形
 覆盖、主题实时切换、语言切换与 UTF-8 文本适配、打开存档目录、对象重命名/搜索、名称存档、
@@ -169,7 +169,6 @@ CCD Grid 角点稳定以及独立包运行）
 & ".tools\love\lovec.exe" love-playground --smoke --engine=minified
 & ".tools\love\lovec.exe" love-playground --selftest --engine=standard
 & ".tools\love\lovec.exe" love-playground --selftest --engine=minified
-& ".tools\love\lovec.exe" love-playground --selftest --engine=native
 ```
 
 如果运行环境禁止 LOVE 写入默认存档目录（例如受限 CI），请在运行 Save 页自测前把

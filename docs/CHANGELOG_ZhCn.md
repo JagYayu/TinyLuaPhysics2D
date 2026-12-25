@@ -1,5 +1,17 @@
 # TinyLuaPhysics2D 更新日志
 
+## 0.14.1
+
+### 移除
+
+- **彻底移除实验性原生加速器。** 项目回归纯 Lua：删除 `native/` 源码、`dist/TinyLuaPhysics2DNative.dll`、`dist/TinyLuaPhysics2DNative.lua`、`TLP2D.Native` API 表面以及 Playground 的 `--engine=native`/`--native` 选项。Playground 的构建按钮只在 standard 与 minified 两个纯 Lua 构建之间切换。
+- **安全迁移旧配置。** 引用 `engine: "native"` 的 `profile.json` 与自定义预设会作为 `standard` 加载；未知引擎值仍会被拒绝。
+
+### 测试
+
+- 引擎测试 **5778 通过 / 0 失败**，覆盖 18 种运行时/构建配置与 35 个测试文件（原生内核测试文件随加速器一并删除）。
+- LOVE smoke 45，standard 与 minified 两个纯 Lua 构建的 selftest 均为 **2696** 项，包含构建切换与旧配置/自定义预设迁移检查；独立发布包不再包含原生 DLL 与包装器。
+
 ## 0.14.0
 
 ### 新增

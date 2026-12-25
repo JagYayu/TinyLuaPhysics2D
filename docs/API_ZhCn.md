@@ -2,7 +2,7 @@
 
 [English](API.md) | **简体中文** · [README](../README_ZhCn.md) · [基准测试](BENCHMARKS_ZhCn.md) · [更新日志](CHANGELOG_ZhCn.md)
 
-本参考对应 TinyLuaPhysics2D **0.14.0**。本库是单文件纯 Lua 实现，无外部依赖。所有公开模块都挂在 `require` 返回的表上（直接加载文件时即全局 `TLP2D`）。
+本参考对应 TinyLuaPhysics2D **0.14.1**。本库是单文件纯 Lua 实现，无外部依赖。所有公开模块都挂在 `require` 返回的表上（直接加载文件时即全局 `TLP2D`）。
 
 ## 1. 约定与类型
 
@@ -695,7 +695,7 @@ TriggerObject：除材质方法外与 ColliderObject 相同：`getID`、`getWorl
 - 世界快照按名称保存材质，不内嵌材质/形状/层注册表；恢复前需确保这些注册表已有引用项。
 - `Serializer.Default` 仅支持有限数、布尔、字符串与表；任意 userdata/函数不能序列化。
 
-## 17. 迁移说明（0.6.x → 0.14.0）
+## 17. 迁移说明（0.6.x → 0.14.1）
 
 - 刚体不再携带形状或材质。创建碰撞体（`World.createCollider(worldID)`），设置形状/材质/层，再用 `World.setColliderBody(worldID, colliderID, bodyID, ...)` 绑定。刚体工厂只接收 `worldID` 并在 `(0, 0)` 创建；用 `setBodyPosition`/`setBodyRotation` 设置位姿。旧 `setBodyShape*`、`getBodyShape*`、`setBodyMaterial`、`getBodyMaterial`、`getBodyData`、`getBodyRadius`、`getBodyVertices`、`getBodyShapeRadiusOrVertices` 已移除。
 - `TLP2D.Body.DefaultMaterial` → `TLP2D.Collider.DefaultMaterial`。`Material.reset(true)` 移除内置材质并令默认材质为 nil（推进有形状 Dynamic 碰撞体前需先创建/注册材质）。
@@ -715,8 +715,9 @@ TriggerObject：除材质方法外与 ColliderObject 相同：`getID`、`getWorl
 - 0.10.3 修复了仅注册整数层时使用混合表掩码的崩溃：引擎层掩码快速路径遇到表掩码会自动回退到混合处理；Physics Playground 新增主题、本地化、图标、多世界会话、对象命名/搜索和调试材质标签，引擎 API 未变。详见 [CHANGELOG_ZhCn.md](CHANGELOG_ZhCn.md)。
 
 - 0.12.0 引擎新增 **Grid** 形状（`Shape.Type.Grid = 6`），支持预定义/内联实心单元网格、碰撞体/触发器 setter 与 getter、OO/脚本门面与序列化（快照仍为 v3）；新增休眠事件 `Event.bodyAwake`/`Event.bodySleep`、按世界的 `get/setSleepingStayEvents`、只读刚体 getter（`getBodySleepTime`、`getBodyLinearDrag`、`getBodyAngularDrag`、`getBodyColliderIDs`、`getBodyTriggerIDs`、`getBodyJointIDs`）以及针对位姿/速度/力/关节/Static/Kinematic 编辑的受限岛屿唤醒。Line-多边形接触重写（严格支撑线分离、逐接触点深度与法线滞后）以消除角点/45° 抖动。Playground 新增 Grid 编辑/预设、只统计 Dynamic 的 Awake HUD、鼠标世界坐标、性能监测浮层、可编辑的工具力度/阻尼、Kinematic 拖动速度、碰撞体/触发器/关节检查器中的刚体摘要，以及默认跳过休眠 stay 事件与 sleep_watch 示例脚本。引擎测试：33 个文件共 5544 项。
-- 0.13.0 的引擎 API 与序列化格式不变；游乐场新增左侧世界/预设/对象标签页、带最小/平均/最大/全部模式与采样间隔的 8 图性能监测浮层、每 60 秒与退出时自动保存的 `profile.json` 配置档案、重置默认值按钮、粗体标题与更清晰的检查器分割线。`World.setSleepingStayEvents` 随世界快照保存且仅影响回调，不影响物理。脚本编辑器与脚本 API 参考见 `love-playground/SCRIPTING_ZhCn.md`。
+- 0.13.0 的引擎 API 与序列化格式不变；游乐场新增左侧世界/预设/对象标签页、带最小/平均/最大/全部模式与采样间隔的 8 图性能监测浮层、每 60 秒与退出时自动保存的 `profile.json` 配置档案、重置默认值按钮、粗体标题与更清晰的检查器分割线。`World.setSleepingStayEvents` 随世界快照保存且仅影响回调，不影响物理。脚本编辑器与脚本 API 参考见 `love-playground/SCRIPTING_ZhCn.md`。0.13.0 引入的原生加速库已在 0.14.1 中彻底移除。
 - 0.14.0 新增基于宽相的射线检测（`World.testRay`、`castRayClosest`、`castRay`、`castRayToPoint`）与每世界可重用工作区，修复 Grid 角点 CCD 冻结/速度失控，并将 Select 设为默认的第一个工具栏工具。序列化格式不变。预设不再改变调试叠加状态；游乐场新增带 `ray_sensors` 示例脚本的 Raycast 预设、对象标签页中的动态关节创建与 Clone Body。
+- 0.14.1 彻底移除实验性原生加速器：不再提供 `TLP2D.Native`、`dist/TinyLuaPhysics2DNative.dll`、`dist/TinyLuaPhysics2DNative.lua`、`native/` 源码以及 Playground 的 `--engine=native`/`--native`；仅保留 standard 与 minified 两个纯 Lua 构建。旧 `profile.json` 与自定义预设中的 `engine: "native"` 会安全迁移为 `standard`。引擎 API 与序列化格式保持不变。
 
 ### 当前 API 快速对照
 

@@ -371,7 +371,7 @@ text in secondary colour. Empty logs show a one-line explanation.
 | `fonts.lua`, `fonts/` | Font discovery from `.ttf`/`.otf`, bundled Noto Sans SC font + OFL license |
 | `savedir.lua` | Configurable save root, path validation, writability probes, atomic-write fallback, config |
 | `icons.lua`, `assets/` | Vector icons and app icon |
-| `selftest.lua`, `smoke.lua` | Automated LOVE checks; selftest 2687 checks (native 2689) across engine builds |
+| `selftest.lua`, `smoke.lua` | Automated LOVE checks; selftest 2696 checks across standard/minified pure-Lua builds |
 
 ## Verification
 
@@ -465,3 +465,10 @@ The engine tracks Dynamic and Kinematic bodies, shaped Static colliders, boundar
 - **Clone Body.** Selected body Actions adds Clone Body before Delete Body. It deep-copies pose, velocities, CCD, serializable flag, names/userdata and all colliders/triggers including local transforms, shapes, materials, masks and layer labels; joints are not copied and the clone is selected.
 - **Grid-corner CCD feedback.** Exact cell-to-convex distance avoids false early hits at cell corners and TOI velocity projection removes the inward normal component, preventing stuck corners and unbounded speed. Raycasting uses a per-world workspace and reuses broadphase queries; steady-state calls avoid per-call tables on runtimes with collectgarbage.
 - **Verification.** LOVE smoke 45 / selftest 2687 (native 2689) for standard, minified, native, packaged and fused builds; engine suite 5832 tests across 18 configurations and 36 files.
+
+
+## v0.14.1 pure-Lua builds only
+
+- The experimental native accelerator, its DLL/wrapper and the UI/CLI native build mode were removed. `engine.lua`, the top bar Build button, profiles and custom presets support only `standard` and `minified`.
+- Legacy `profile.json` and custom presets with `engine = "native"` migrate to `standard`; unknown engine values are rejected.
+- Verification: LOVE smoke 45 / selftest 2696 on standard and minified builds; engine suite 5778 tests across 18 configurations and 35 files.

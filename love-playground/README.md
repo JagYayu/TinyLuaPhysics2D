@@ -23,7 +23,7 @@ overlays.
 > **Recommended distribution:** download
 > [`../dist/TinyLuaPhysics2D-Playground-win64.zip`](../dist/TinyLuaPhysics2D-Playground-win64.zip),
 > extract it, and run `TinyLuaPhysics2D-Playground.exe`; it bundles the LOVE 11.5
-> runtime, both engine builds and the optional native accelerator library, so no
+> runtime and both pure-Lua engine builds, so no
 > LOVE installation is needed. Running
 > `python .tools/dev/tools/package_playground.py` locally generates the extracted
 > `../dist/TinyLuaPhysics2D-Playground-win64/` folder (ignored by git). The source
@@ -70,7 +70,7 @@ not the repository layout, place a self-contained copy at
 `love-playground/engine/standard.lua` (or `minified.lua`) as a fallback.
 
 The window title is **TinyLuaPhysics2D - Playground**. The top bar shows the
-engine version and current build; the **Build: standard/minified/native** button cycles the engine build (standard → minified → native → standard). `--engine=native` or `--native` selects the native accelerator when LuaJIT FFI is available; see [`../native/README.md`](../native/README.md).
+engine version and current build; the **Build: standard/minified** button cycles the pure-Lua engine build (standard → minified → standard).
 
 ## Design and high-DPI rendering
 
@@ -195,7 +195,7 @@ prismatic slider, and a welded pair resting on the floor.
 
 | File | Purpose |
 | --- | --- |
-| `main.lua`, `conf.lua` | LOVE entry point, window config, CLI flags (`--smoke`, `--selftest`, `--engine=standard|minified|native`) |
+| `main.lua`, `conf.lua` | LOVE entry point, window config, CLI flags (`--smoke`, `--selftest`, `--engine=standard|minified`) |
 | `dpi.lua`, `DESIGN.md` | DPI scale helper (logical to physical pixels) and the UI design system reference |
 | `engine.lua` | Resolves and loads the engine from `../dist/` (fallback `engine/<build>.lua`) |
 | `playground.lua` | App state, presets, editing tools/forces, scripting host, layers, save slots, profile/reset actions |
@@ -215,7 +215,7 @@ prismatic slider, and a welded pair resting on the floor.
 
 ## Automated checks
 
-Standard and minified builds pass 45 smoke checks and **2687 selftest checks** (native: **2689**), including JSON and
+Standard and minified builds pass 45 smoke checks and **2696 selftest checks**, including JSON and
 theme round-trips/export, theme typography and live font/font-scale/UI-scale
 application, font discovery and fallback, configurable save directories with
 redirect/CLI-override/corrupt-config fallback, slot and bulk deletion, Bounce
@@ -238,7 +238,6 @@ Headless runs from the repository root (Windows commands shown):
 & ".tools\love\lovec.exe" love-playground --smoke --engine=minified
 & ".tools\love\lovec.exe" love-playground --selftest --engine=standard
 & ".tools\love\lovec.exe" love-playground --selftest --engine=minified
-& ".tools\love\lovec.exe" love-playground --selftest --engine=native
 ```
 
 If your environment blocks LOVE from creating its save directory (for example a

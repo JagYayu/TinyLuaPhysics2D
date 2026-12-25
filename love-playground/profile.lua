@@ -78,7 +78,7 @@ function Profile.sanitize(data)
 		return nil, "unsupported profile version " .. tostring(data.version)
 	end
 	if type(data.enabled) == "boolean" then out.enabled = data.enabled end
-	if data.engine == "standard" or data.engine == "minified" or data.engine == "native" then out.engine = data.engine end
+	if data.engine == "standard" or data.engine == "minified" then out.engine = data.engine end
 	if data.language == "en" or data.language == "zh_cn" then out.language = data.language end
 	if type(data.themeId) == "string" and data.themeId ~= "" then out.themeId = data.themeId end
 	if type(data.font) == "string" and data.font ~= "" then out.font = data.font end

@@ -3670,20 +3670,31 @@ function SelfTest:runV130()
 		yieldFrame()
 	end
 
-	-- Native engine build attaches the C++ accelerator DLL when LuaJIT FFI is present.
-	if app.engineName == "native" then
-		local Native = app.T.Native
-		check(type(Native) == "table" and Native.available == true, "native engine attaches accelerator: " .. tostring(Native and Native.error))
-		if Native and Native.available then
-			local depth, nx = Native.collideCircleCircle(0, 0, 2, 3, 0, 2)
-			check(math.abs(depth - 1) < 1e-12 and math.abs(nx - 1) < 1e-12, "native collision kernel works in LOVE")
-			local ng = Native.newGrid(10)
-			ng:insert(1, -5, -5, 5, 5)
-			check(ng:query(0, 0, 1, 1)[1] == 1, "native spatial grid works in LOVE")
-		end
-	elseif app.T.Native == nil then
-		check(true, "standard engine has no native accelerator")
-	end
+	-- v0.14.1: pure-Lua builds only. Native was removed and legacy settings migrate to standard.
+	check(app.T.Native == nil, "pure-Lua engine has no native accelerator")
+	check(app.engineName == "standard" or app.engineName == "minified", "engine build is pure Lua")
+	local engineBeforeNative = app.engineName
+	check(app:setEngine("native") == false and app.engineName == engineBeforeNative, "native engine build is rejected")
+	check(app:setEngine("standard") == true and app.engineName == "standard", "standard engine selectable")
+	check(app:setEngine("minified") == true and app.engineName == "minified", "minified engine selectable")
+	check(app:setEngine(engineBeforeNative) == true and app.engineName == engineBeforeNative, "original engine restored")
+	local migratedProfile = Profile.sanitize({ engine = "native" })
+	check(migratedProfile ~= nil and migratedProfile.engine == "standard", "legacy native profile migrates to standard")
+	local panelsNative = love.filesystem.read("panels.lua") or ""
+	check(not panelsNative:find("native", 1, true), "playground UI exposes no native build toggle")
+	local legacyPreset = {
+		version = PresetStore.VERSION, id = "legacy-native", name = "Legacy Native", description = "",
+		world = "x", material = "x", shape = "x", layer = "x", layerMatrix = {}, names = {}, userdata = {},
+		scripts = {}, camera = { x = 0, y = 0, zoom = 42 }, debug = {}, engine = "native", worldFlags = 31,
+	}
+	local migratedPreset = PresetStore.validate(legacyPreset, "legacy-native")
+	check(migratedPreset ~= nil and migratedPreset.engine == "standard", "legacy native preset migrates to standard")
+	local badPreset = {
+		version = PresetStore.VERSION, id = "bad-engine", name = "Bad Engine", description = "",
+		world = "x", material = "x", shape = "x", layer = "x", layerMatrix = {}, names = {}, userdata = {},
+		scripts = {}, camera = { x = 0, y = 0, zoom = 42 }, debug = {}, engine = "unknown", worldFlags = 31,
+	}
+	check(PresetStore.validate(badPreset, "bad-engine") == nil, "unknown preset engine is rejected")
 	-- Toolbar order, Select tool and shortcut.
 	app:setLanguage("en")
 	app:loadPreset("Stack"); yieldFrame(); syncWorld(); app.running = false; app:storeActiveSession()

@@ -617,10 +617,10 @@ over recomputing values in hot loops.
 - **HUD.** Row 3 only `Camera ... | Zoom ...`; row 4 mouse world coordinates (or `Mouse --`); Awake counts Dynamic bodies only.
 - **Verification gates.** Engine suite 5544 tests across 18 configurations and 33 files; LOVE smoke 45 / selftest 2548 for standard, minified and packaged builds; globals audit GSET=0; StyLua check; README examples; rockspec lint.
 
-## Native accelerator (v0.13.0)
+## Pure-Lua builds (v0.14.1)
 
-- `native/tlp_native.cpp` builds `dist/TinyLuaPhysics2DNative.dll` with `native/build_msvc.bat`; `dist/TinyLuaPhysics2DNative.lua` is the LuaJIT FFI wrapper. Other runtimes must fall back safely.
-- Native tests live in `.tools/dev/tests/test_native.lua`; wrappers keep the Lua engine API and never read missing globals in WOS sandboxes.
+- The project is intentionally pure Lua only. Do not add FFI, DLLs, native wrappers, C/C++ sources or optional accelerator build modes. Playground engine selection is limited to `standard` and `minified`; legacy profile/preset engine `"native"` values migrate to `"standard"`.
+- Keep release packaging free of native binaries; the standalone app ships only the LOVE runtime and pure-Lua engines.
 - Standalone ZIP is unversioned `dist/TinyLuaPhysics2D-Playground-win64.zip` and includes every tracked Markdown file unchanged with relative paths.
 
 
@@ -631,4 +631,4 @@ over recomputing values in hot loops.
 - **Playground tool defaults.** Select is first and the default tool (`App.tool = "select"`, profile default select, key `V`); toolbar order is Select, Move, Rotate, Scale, Drag, Torque. Preset loading, custom preset save/apply and reset paths must never modify debug overlay flags.
 - **Joint creator and cloning.** Joint drafts validate matching `World.createJoint` options; world anchors require anchor fields. `App:cloneBody` deep-copies colliders/triggers/shapes/materials/layers/masks/names/userdata/velocity/CCD and never copies joints; select the clone after creation.
 - **Raycast sample.** `love-playground/scripts/ray_sensors.lua` is auto-mounted by the Raycast preset, throttles logs and uses the script `world.castRayClosest` facade. Keep script callbacks non-blocking.
-- **Verification gates.** Engine suite 5832 tests across 18 configurations and 36 files; LOVE smoke 45 / selftest 2687 for standard and minified builds (native 2689) plus packaged/fused runs; globals audit GSET=0, only whitelisted GGET; StyLua check; README examples; rockspec lint.
+- **Verification gates.** Engine suite 5778 tests across 18 configurations and 35 files; LOVE smoke 45 / selftest 2696 for standard and minified builds plus packaged/fused runs; globals audit GSET=0, only whitelisted GGET; StyLua check; README examples; rockspec lint.

@@ -168,7 +168,7 @@ function App.new(options)
 	options = options or {}
 	local self = setmetatable({}, App)
 	self.engineName = options.engine or "standard"
-	if self.engineName ~= "minified" and self.engineName ~= "native" then self.engineName = "standard" end
+	if self.engineName ~= "minified" then self.engineName = "standard" end
 	self.debug = copyPlainData(App.DEBUG_DEFAULTS)
 	self.tool = "select"
 	self.rightTab = "inspector"
@@ -211,7 +211,7 @@ function App.new(options)
 		end
 	end
 	local useProfile = not self.profileDisabled and self.profileEnabled and self.profileLoaded ~= nil
-	if not options.engineExplicit and useProfile and (self.profileLoaded.engine == "standard" or self.profileLoaded.engine == "minified" or self.profileLoaded.engine == "native") then
+	if not options.engineExplicit and useProfile and (self.profileLoaded.engine == "standard" or self.profileLoaded.engine == "minified") then
 		self.engineName = self.profileLoaded.engine
 	end
 	self.T = Engine.load(self.engineName)
@@ -734,7 +734,7 @@ function App:loadPreset(name)
 end
 
 function App:setEngine(name)
-	if name ~= "standard" and name ~= "minified" and name ~= "native" then
+	if name ~= "standard" and name ~= "minified" then
 		self:addLog("Unknown engine build '" .. tostring(name) .. "'", UI.theme.red)
 		return false
 	end

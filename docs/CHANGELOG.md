@@ -1,5 +1,17 @@
 # TinyLuaPhysics2D Changelog
 
+## 0.14.1
+
+### Removed
+
+- **Experimental native accelerator removed.** The project is pure Lua again: `native/` sources, `dist/TinyLuaPhysics2DNative.dll`, `dist/TinyLuaPhysics2DNative.lua`, the `TLP2D.Native` API surface and Playground `--engine=native`/`--native` options are gone. The Playground Build button cycles only standard and minified pure-Lua builds.
+- **Safe legacy migration.** `profile.json` profiles and custom presets that reference `engine: "native"` load as `standard`; unknown engine values are still rejected.
+
+### Tests
+
+- Engine suite **5778 passed / 0 failed** across 18 runtime/build configurations and 35 test files (the native-kernel test file was removed with the accelerator).
+- LOVE smoke 45 and selftest **2696** on both standard and minified pure-Lua builds, including engine toggle and legacy profile/preset migration checks. The standalone package is rebuilt without the native DLL/wrapper.
+
 ## 0.14.0
 
 ### Added

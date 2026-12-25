@@ -2,7 +2,7 @@
 
 **English** | [简体中文](API_ZhCn.md) · [README](../README.md) · [Benchmarks](BENCHMARKS.md) · [Changelog](CHANGELOG.md)
 
-Reference for TinyLuaPhysics2D **0.14.0**. The library is a single pure-Lua file with no external dependencies. Every public module lives on the table returned by `require` (or the global `TLP2D` when the file is loaded directly).
+Reference for TinyLuaPhysics2D **0.14.1**. The library is a single pure-Lua file with no external dependencies. Every public module lives on the table returned by `require` (or the global `TLP2D` when the file is loaded directly).
 
 ## 1. Conventions and types
 
@@ -695,10 +695,11 @@ TriggerObject: the same except material methods: `getID`, `getWorld`, `exists`, 
 - World snapshots store materials by name and do not embed material/shape/layer registries; restore requires those registries to contain the referenced entries first.
 - Serializer.Default encodes finite numbers/booleans/strings/tables only; arbitrary userdata/functions cannot be serialized.
 
-- 0.13.0 leaves World/Shape/Event APIs and the serialized format unchanged; adds an optional native accelerator (LuaJIT FFI `TLP2D.Native`: spatial grid and collision kernels) and Playground `--engine=native`.
+- 0.13.0 leaves World/Shape/Event APIs and the serialized format unchanged; adds an optional native accelerator (LuaJIT FFI `TLP2D.Native`: spatial grid and collision kernels) and Playground `--engine=native`. That accelerator was removed again in 0.14.1.
 - 0.14.0 adds broadphase ray casting (`World.testRay`, `castRayClosest`, `castRay`, `castRayToPoint`) with a reusable per-world workspace, fixes Grid-corner CCD freeze/runaway velocity, and makes Select the default first Playground tool. The serialized format is unchanged. Presets no longer change debug overlay states; the Playground adds a Raycast preset with the `ray_sensors` sample script, dynamic joint creation in the Objects tab and Clone Body.
+- 0.14.1 removes the experimental native accelerator completely: `TLP2D.Native`, `dist/TinyLuaPhysics2DNative.dll`, `dist/TinyLuaPhysics2DNative.lua`, the `native/` sources and Playground `--engine=native`/`--native` are gone. Only the standard and minified pure-Lua builds remain; legacy profiles and custom presets with engine `native` migrate to `standard`. Engine API and the serialized format are unchanged.
 
-## 17. Migration notes (0.6.x → 0.14.0)
+## 17. Migration notes (0.6.x → 0.14.1)
 
 - Bodies no longer carry shapes or materials. Create a collider (`World.createCollider(worldID)`), set its shape/material/layer, and attach it with `World.setColliderBody(worldID, colliderID, bodyID, ...)`. Body factories take only `worldID` and create the body at `(0, 0)`; set pose via `setBodyPosition`/`setBodyRotation`. Old `setBodyShape*`, `getBodyShape*`, `setBodyMaterial`, `getBodyMaterial`, `getBodyData`, `getBodyRadius`, `getBodyVertices`, `getBodyShapeRadiusOrVertices` were removed.
 - `TLP2D.Body.DefaultMaterial` → `TLP2D.Collider.DefaultMaterial`. `Material.reset(true)` removes built-in materials and makes the default material nil (create/register materials before stepping shaped Dynamic colliders).

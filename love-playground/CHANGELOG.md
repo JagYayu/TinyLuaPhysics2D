@@ -2,6 +2,12 @@
 
 Release highlights for versions before v0.12.2 were moved from [README.md](README.md).
 
+## v0.14.1 highlights
+
+- **Pure-Lua only**: removed the experimental native accelerator, DLL/wrapper and `--engine=native`; the Build button now cycles standard -> minified -> standard.
+- **Legacy migration**: saved profiles and custom presets referencing the removed `native` engine load as `standard`.
+- **Verification**: LOVE smoke 45 / selftest 2696 on standard and minified builds; engine suite 5778 tests across 18 configurations and 35 files.
+
 ## v0.14.0 highlights
 
 - **Select-first toolbar**: order is Select (default) / Move / Rotate / Scale / Drag / Torque; Select only picks objects and clicking it never starts a drag. Presets and custom presets no longer change debug overlay states.

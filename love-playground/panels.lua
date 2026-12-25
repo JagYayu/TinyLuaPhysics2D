@@ -190,7 +190,7 @@ local function drawTop(app, layout)
 		button(short(t("Speed %sx", tostring(app.timeScale)), t("%sx", tostring(app.timeScale))), function() app:cycleTimeScale() end, {
 			variant = "secondary", name = "time_scale", rawLabel = true, icon = tight and "bolt" or nil, padX = pad,
 		})
-		button(short(t("Build: %s", app.engineName), app.engineName == "minified" and "min" or (app.engineName == "native" and "native" or "standard")), function() app:setEngine(app.engineName == "standard" and "minified" or (app.engineName == "minified" and "native" or "standard")) end, {
+		button(short(t("Build: %s", app.engineName), app.engineName == "minified" and "min" or "standard"), function() app:setEngine(app.engineName == "standard" and "minified" or "standard") end, {
 			variant = "secondary", name = "engine_toggle", rawLabel = true, icon = tight and "cube" or nil, padX = pad,
 		})
 		button(short("Fit"), function() app:frameAll() end, { variant = "secondary", name = "fit", icon = optIcon("fit"), padX = pad })

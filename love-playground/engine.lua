@@ -9,7 +9,7 @@ local BUILDS = {
 	minified = "TinyLuaPhysics2DMinified.lua",
 }
 
-local LABELS = { standard = "standard", minified = "minified", native = "native" }
+local LABELS = { standard = "standard", minified = "minified" }
 
 local function validate(result, label)
 	if type(result) ~= "table" or type(result.version) ~= "string" then
@@ -30,49 +30,8 @@ local function loadSourceFile(path)
 	return validate(result, path)
 end
 
-
-local function loadNativeAccelerator(result)
-	local candidates = {}
-	pcall(function()
-		local source = love.filesystem.getSource()
-		if type(source) == "string" and source:sub(-5) ~= ".love" then
-			local sep = source:sub(-1):match("[/\\]") and "" or "/"
-			candidates[#candidates + 1] = source .. sep .. "../dist/TinyLuaPhysics2DNative.lua"
-		end
-	end)
-	candidates[#candidates + 1] = "engine/native.lua"
-	local lastErr = "native accelerator wrapper not found"
-	for _, path in ipairs(candidates) do
-		local loader, loadErr
-		if path:sub(1, 7) == "engine/" then
-			loader, loadErr = love.filesystem.load(path)
-		else
-			loader, loadErr = loadfile(path)
-		end
-		if loader then
-			local ok, native = pcall(loader)
-			if ok and type(native) == "table" then
-				native.attach(result)
-				return native
-			end
-			lastErr = tostring(native)
-		else
-			lastErr = tostring(loadErr)
-		end
-	end
-	result.Native = { available = false, error = lastErr }
-	return result.Native
-end
-
-
 function Engine.load(name)
 	name = name or "standard"
-	if name == "native" then
-		local result, err = Engine.load("standard")
-		if not result then error(err) end
-		loadNativeAccelerator(result)
-		return result, LABELS.native
-	end
 	local fileName = BUILDS[name]
 	if not fileName then
 		error("unknown engine build '" .. tostring(name) .. "' (use standard or minified)")
