@@ -2,6 +2,12 @@
 
 Release highlights for versions before v0.12.2 were moved from [README.md](README.md).
 
+## v1.0.1 highlights
+
+- **Awake-collision performance:** the frame renderer now reuses the layout viewport instead of allocating from every `worldToScreen` call, draws rectangles through a scratch fast path, and reads contact debug snapshots into a reusable table (`World.getContactsInto`). In the 10,240-collider / 240-awake-dynamics benchmark, per-frame draw allocations fell from about 5.5 MB to about 0.13 MB.
+- **Quieter hot paths:** event logging skips string formatting when a session is quiet, script dispatch exits immediately without mounted scripts, and dynamic body IDs are cached for the awake counter (cache invalidated after deserializing).
+- **Verification:** engine suite 5976 passed / 37 test files / 18 runtime configurations; LOVE smoke 45 and selftest 2745 on standard and minified builds.
+
 ## v1.0.0 highlights
 
 - **Audit hardening**: UTF-8-safe script editor and field editing; dirty-editor switch/close guards; reload compiles the new script before swapping (failures keep the old runtime); slot/session/clone operations roll back on failure; corrupt sidecars are rejected before changing the live scene; time-sampled Performance Monitor uses interval averages; profile lives under the active save root and reconciles sessions; trigger overlays and culling are cached per frame; remaining dynamic log messages are localized.

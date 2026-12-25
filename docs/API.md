@@ -2,7 +2,7 @@
 
 **English** | [简体中文](API_ZhCn.md) · [README](../README.md) · [Benchmarks](BENCHMARKS.md) · [Changelog](CHANGELOG.md)
 
-Reference for TinyLuaPhysics2D **1.0.0**. The library is a single pure-Lua file with no external dependencies. Every public module lives on the table returned by `require` (or the global `TLP2D` when the file is loaded directly).
+Reference for TinyLuaPhysics2D **1.0.1**. The library is a single pure-Lua file with no external dependencies. Every public module lives on the table returned by `require` (or the global `TLP2D` when the file is loaded directly).
 
 ## 1. Conventions and types
 
@@ -574,6 +574,7 @@ Defaults: `distance` nil means infinite; `layerMask` nil means all layers; `coll
 |---|---|---|
 | `World.getContactCount(worldID)` | integer | Number of active cached contacts, including sleeping contacts. |
 | `World.getContacts(worldID)` | `ContactSnapshot[]` | Fresh detached snapshots. `colliderID1 < colliderID2`; `bodyID1`/`bodyID2` are the owning body IDs. `normalX, normalY` is the unit normal from collider 1 to collider 2; `depth` is the manifold reference depth; `solve` is false for sleeping/disabled contacts. Each point has world-space `x, y`, `depth`, stable `featureID` and accumulated `normalImpulse`/`tangentImpulse`. |
+| `World.getContactsInto(worldID, out)` | `ContactSnapshot[]` | Same data as `getContacts`, copied into the caller-supplied destination table. Existing entries and point tables are reused in place and stale trailing entries are removed; returns `out`. Use this from per-frame renderers and debug views to avoid allocating fresh snapshots every frame. |
 
 ```lua
 for _, contact in ipairs(TLP2D.World.getContacts(worldID)) do
@@ -639,7 +640,7 @@ world:delete()
 
 ### Shared WorldObject methods
 
-Bound explicitly to the functional API (same arguments after the implicit `self`): `tick`, `step`, `getID`, `exists`, `delete`, `clearBodies`, `getVelocityIterations`, `setVelocityIterations`, `getSubSteps`, `setSubSteps`, `getPositionIterations`, `setPositionIterations`, `getPositionCorrection`, `setPositionCorrection`, `getPenetrationSlop`, `setPenetrationSlop`, `getRestitutionThreshold`, `setRestitutionThreshold`, `setFixedStep`, `getFixedStep`, `getGravity`, `setGravity`, `getSleepingEnabled`, `setSleepingEnabled`, `getSleepSettings`, `setSleepSettings`, `getBoundary`, `setBoundary`, `getGridSize`, `setGridSize`, `getSpatialHashMapMaximumCells`, `setSpatialHashMapMaximumCells`, `getBroadphase`, `setBroadphase`, `getContactCount`, `getContacts`, `serialize`, `deserialize`, `getBodyCount`, `iterateBodies`, `getColliderCount`, `iterateColliders`, `getTriggerCount`, `iterateTriggers`, `newStaticBody`, `newKinematicBody`, `newDynamicBody`, `newCollider`, `newTrigger`, `createJoint`, `testRay`, `castRay`, `castRayClosest`, `castRayHits`, `castRayToPoint`, `hasJoint`, `getJointCount`, `iterateJoints`, `clearForces`, `getSleepingStayEvents`, `setSleepingStayEvents`.
+Bound explicitly to the functional API (same arguments after the implicit `self`): `tick`, `step`, `getID`, `exists`, `delete`, `clearBodies`, `getVelocityIterations`, `setVelocityIterations`, `getSubSteps`, `setSubSteps`, `getPositionIterations`, `setPositionIterations`, `getPositionCorrection`, `setPositionCorrection`, `getPenetrationSlop`, `setPenetrationSlop`, `getRestitutionThreshold`, `setRestitutionThreshold`, `setFixedStep`, `getFixedStep`, `getGravity`, `setGravity`, `getSleepingEnabled`, `setSleepingEnabled`, `getSleepSettings`, `setSleepSettings`, `getBoundary`, `setBoundary`, `getGridSize`, `setGridSize`, `getSpatialHashMapMaximumCells`, `setSpatialHashMapMaximumCells`, `getBroadphase`, `setBroadphase`, `getContactCount`, `getContacts`, `getContactsInto`, `serialize`, `deserialize`, `getBodyCount`, `iterateBodies`, `getColliderCount`, `iterateColliders`, `getTriggerCount`, `iterateTriggers`, `newStaticBody`, `newKinematicBody`, `newDynamicBody`, `newCollider`, `newTrigger`, `createJoint`, `testRay`, `castRay`, `castRayClosest`, `castRayHits`, `castRayToPoint`, `hasJoint`, `getJointCount`, `iterateJoints`, `clearForces`, `getSleepingStayEvents`, `setSleepingStayEvents`.
 
 ### BodyObject methods
 
@@ -700,8 +701,9 @@ TriggerObject: the same except material methods: `getID`, `getWorld`, `exists`, 
 - 0.14.0 adds broadphase ray casting (`World.testRay`, `castRayClosest`, `castRay`, `castRayToPoint`) with a reusable per-world workspace, fixes Grid-corner CCD freeze/runaway velocity, and makes Select the default first Playground tool. The serialized format is unchanged. Presets no longer change debug overlay states; the Playground adds a Raycast preset with the `ray_sensors` sample script, dynamic joint creation in the Objects tab and Clone Body.
 - 1.0.0 removes the experimental native accelerator completely: `TLP2D.Native`, `dist/TinyLuaPhysics2DNative.dll`, `dist/TinyLuaPhysics2DNative.lua`, the `native/` sources and Playground `--engine=native`/`--native` are gone. Only the standard and minified pure-Lua builds remain; legacy profiles and custom presets with engine `native` migrate to `standard`. Engine API and the serialized format are unchanged.
 
-## 17. Migration notes (0.6.x → 1.0.0)
+## 17. Migration notes (0.6.x → 1.0.1)
 
+- **1.0.1 performance patch.** Additive: `World.getContactsInto` / `WorldObject:getContactsInto` for reusable contact snapshots. The Playground renderer now reuses the per-frame layout viewport table (avoiding `Layout.compute` allocations from every `worldToScreen` call), polygon scratch buffers and reusable contact snapshots; engine hot paths avoid grid-only contact work for ordinary contacts and reuse CCD scratch storage between steps. Engine API semantics and the serialized format are unchanged.
 - **1.0.0 audit release.** The engine API is backward-compatible with 0.14.1. Additive: `World.castRayHits` / `WorldObject:castRayHits`; `World.deserialize` additionally returns the effective flags bitmask (existing callers that ignore extra returns are unaffected). Behaviour hardenings: `World.setBodyCCD(worldID, bodyID, true)` on a Static body now raises instead of being a no-op; `Shape.deserialize` validates every polygon and Grid record before committing; OO `Distance` limit getters report limits as enabled and `setLimitEnabled` asks you to call `setLimits`, while Weld reports that it has no limits/motor; grid-grid contact feature IDs now include the cell tuple for stable matching; ray casts deduplicate all broadphases and allocate nothing per call after warm-up (except `castRayHits` result tables). Serialized snapshot format remains v3 with the same `WorldFlags`. The repository source now lives in `src/`, tests in `tests/`, tooling in `tools/` and benchmark data in `benchmarks/` (previously hidden under `.tools/dev/`). See [CHANGELOG.md](CHANGELOG.md) and [AUDIT.md](AUDIT.md).
 
 - Bodies no longer carry shapes or materials. Create a collider (`World.createCollider(worldID)`), set its shape/material/layer, and attach it with `World.setColliderBody(worldID, colliderID, bodyID, ...)`. Body factories take only `worldID` and create the body at `(0, 0)`; set pose via `setBodyPosition`/`setBodyRotation`. Old `setBodyShape*`, `getBodyShape*`, `setBodyMaterial`, `getBodyMaterial`, `getBodyData`, `getBodyRadius`, `getBodyVertices`, `getBodyShapeRadiusOrVertices` were removed.

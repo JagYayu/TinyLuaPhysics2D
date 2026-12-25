@@ -1,4 +1,4 @@
--- TinyLuaPhysics2D v1.0.0
+-- TinyLuaPhysics2D v1.0.1
 -- A tiny 2D physics engine written in pure Lua, licensed under WTFPL.
 -- Original v0.3 by JagYayu; hardening and completion of unfinished modules.
 --
@@ -19,7 +19,7 @@ local physicsInternal = {}
 
 --- Semantic version of the library.
 ---@type string
-TLP2D.version = "1.0.0"
+TLP2D.version = "1.0.1"
 
 --#region Public type definitions
 
@@ -12259,6 +12259,7 @@ function worldInternal.createContactRecord(worldData, lowerID, higherID)
 		seenStep = 0,
 		lastSolvedStep = -1,
 		solve = false,
+		gridContact = false,
 		isCircle1 = false,
 		isCircle2 = false,
 		normalX = 0,
@@ -12410,12 +12411,16 @@ function worldInternal.mergeManifold(worldData, contact, manifold)
 		local oldPoint1 = contact.points[1]
 		if oldPoint1 then
 			oldID1, oldNormal1, oldTangent1 = oldPoint1.featureID, oldPoint1.normalImpulse, oldPoint1.tangentImpulse
-			oldA1, oldB1, oldL1 = oldPoint1.gridCellA or 0, oldPoint1.gridCellB or 0, oldPoint1.gridLocal or 0
+			if contact.gridContact then
+				oldA1, oldB1, oldL1 = oldPoint1.gridCellA or 0, oldPoint1.gridCellB or 0, oldPoint1.gridLocal or 0
+			end
 		end
 		if contact.pointCount >= 2 then
 			local oldPoint2 = contact.points[2]
 			oldID2, oldNormal2, oldTangent2 = oldPoint2.featureID, oldPoint2.normalImpulse, oldPoint2.tangentImpulse
-			oldA2, oldB2, oldL2 = oldPoint2.gridCellA or 0, oldPoint2.gridCellB or 0, oldPoint2.gridLocal or 0
+			if contact.gridContact then
+				oldA2, oldB2, oldL2 = oldPoint2.gridCellA or 0, oldPoint2.gridCellB or 0, oldPoint2.gridLocal or 0
+			end
 		end
 	end
 	contact.normalX = manifold.normalX
@@ -12427,25 +12432,47 @@ function worldInternal.mergeManifold(worldData, contact, manifold)
 	local pointCount = manifold.pointCount
 	contact.pointCount = pointCount
 	local points = contact.points
-	for i = 1, pointCount do
-		local source = manifold.points[i]
-		local target = points[i]
-		target.x = source.x
-		target.y = source.y
-		target.depth = source.depth
-		target.featureID = source.featureID
-		target.gridCellA = source.gridCellA or 0
-		target.gridCellB = source.gridCellB or 0
-		target.gridLocal = source.gridLocal or 0
-		if oldID1 and worldInternal.sameFeature(oldID1, oldA1, oldB1, oldL1, source) then
-			target.normalImpulse = oldNormal1
-			target.tangentImpulse = oldTangent1
-		elseif oldID2 and worldInternal.sameFeature(oldID2, oldA2, oldB2, oldL2, source) then
-			target.normalImpulse = oldNormal2
-			target.tangentImpulse = oldTangent2
-		else
-			target.normalImpulse = 0
-			target.tangentImpulse = 0
+	if contact.gridContact then
+		local sameFeature = worldInternal.sameFeature
+		for i = 1, pointCount do
+			local source = manifold.points[i]
+			local target = points[i]
+			target.x = source.x
+			target.y = source.y
+			target.depth = source.depth
+			target.featureID = source.featureID
+			target.gridCellA = source.gridCellA or 0
+			target.gridCellB = source.gridCellB or 0
+			target.gridLocal = source.gridLocal or 0
+			if oldID1 and sameFeature(oldID1, oldA1, oldB1, oldL1, source) then
+				target.normalImpulse = oldNormal1
+				target.tangentImpulse = oldTangent1
+			elseif oldID2 and sameFeature(oldID2, oldA2, oldB2, oldL2, source) then
+				target.normalImpulse = oldNormal2
+				target.tangentImpulse = oldTangent2
+			else
+				target.normalImpulse = 0
+				target.tangentImpulse = 0
+			end
+		end
+	else
+		for i = 1, pointCount do
+			local source = manifold.points[i]
+			local target = points[i]
+			target.x = source.x
+			target.y = source.y
+			target.depth = source.depth
+			target.featureID = source.featureID
+			if oldID1 and oldID1 == source.featureID then
+				target.normalImpulse = oldNormal1
+				target.tangentImpulse = oldTangent1
+			elseif oldID2 and oldID2 == source.featureID then
+				target.normalImpulse = oldNormal2
+				target.tangentImpulse = oldTangent2
+			else
+				target.normalImpulse = 0
+				target.tangentImpulse = 0
+			end
 		end
 	end
 	for i = pointCount + 1, 2 do
@@ -12464,11 +12491,22 @@ function worldInternal.buildManifold(contact, manifold, colliderData1, colliderC
 	local isCircle2 = shape2 == TLP2D_Shape_Type_Circle
 	contact.isCircle1 = isCircle1
 	contact.isCircle2 = isCircle2
+	local wasGridContact = contact.gridContact == true
+	local isGridContact = shape1 == shapeType.Grid or shape2 == shapeType.Grid
+	contact.gridContact = isGridContact
 	physicsInternal.colliderEnsureTransform(colliderData1, colliderCache1)
 	physicsInternal.colliderEnsureTransform(colliderData2, colliderCache2)
-	for i = 1, 2 do
-		local scratchPoint = manifold.points[i]
-		scratchPoint.gridCellA, scratchPoint.gridCellB, scratchPoint.gridLocal = 0, 0, 0
+	if isGridContact or wasGridContact then
+		for i = 1, 2 do
+			local scratchPoint = manifold.points[i]
+			scratchPoint.gridCellA, scratchPoint.gridCellB, scratchPoint.gridLocal = 0, 0, 0
+		end
+		if wasGridContact and not isGridContact then
+			for i = 1, 2 do
+				local oldPoint = contact.points[i]
+				oldPoint.gridCellA, oldPoint.gridCellB, oldPoint.gridLocal = 0, 0, 0
+			end
+		end
 	end
 	local vertices1 = colliderCache1.transformedVertices
 	local vertices2 = colliderCache2.transformedVertices
@@ -13214,6 +13252,22 @@ end
 	local fraction, bodyRMax, preparedStamp, moverStamp = {}, {}, {}, {}
 	local hitNX, hitNY = {}, {}
 	local stampCounter = 0
+	local scratchDirty = false
+	local scratchMovers = {}
+	local scratchMaps = {
+		startX,
+		startY,
+		startRot,
+		deltaX,
+		deltaY,
+		deltaRot,
+		fraction,
+		bodyRMax,
+		preparedStamp,
+		moverStamp,
+		hitNX,
+		hitNY,
+	}
 
 	local function colliderRMax(colliderData)
 		local shape = colliderData[COLLIDER_DATA_SHAPE]
@@ -14000,22 +14054,8 @@ end
 	end
 
 	local function clearScratch()
-		local maps = {
-			startX,
-			startY,
-			startRot,
-			deltaX,
-			deltaY,
-			deltaRot,
-			fraction,
-			bodyRMax,
-			preparedStamp,
-			moverStamp,
-			hitNX,
-			hitNY,
-		}
-		for i = 1, #maps do
-			local map = maps[i]
+		for i = 1, #scratchMaps do
+			local map = scratchMaps[i]
 			for k in pairs(map) do
 				map[k] = nil
 			end
@@ -14023,11 +14063,14 @@ end
 		for i = 1, #phaseTimes do
 			phaseTimes[i] = 0
 		end
+		scratchDirty = false
 	end
 	worldInternal.clearCCDScratch = clearScratch
 
 	local function step(worldData, deltaTime)
-		clearScratch()
+		if scratchDirty then
+			clearScratch()
+		end
 		local bodiesData = worldData.bodiesData
 		local bodyCaches = worldData.bodyCaches
 		local collidersData = worldData.collidersData
@@ -14035,7 +14078,8 @@ end
 		local colliderIDs = worldData.colliderIDs
 		stampCounter = stampCounter + 1
 		local stamp = stampCounter
-		local movers
+		local moverCount = 0
+		local movers = nil
 		local dynamicBodyIDs = worldData.dynamicBodyIDs
 		for i = 1, #dynamicBodyIDs do
 			local bodyID = dynamicBodyIDs[i]
@@ -14050,11 +14094,12 @@ end
 					) and physicsInternal.bodyHasShapedCollider(bodyCache)
 				then
 					if not movers then
-						movers = {}
+						movers = scratchMovers
 					end
 					prepareBody(worldData, bodyID, deltaTime, stamp)
 					moverStamp[bodyID] = stamp
-					movers[#movers + 1] = bodyID
+					moverCount = moverCount + 1
+					movers[moverCount] = bodyID
 				end
 			end
 		end
@@ -14072,21 +14117,23 @@ end
 					) and physicsInternal.bodyHasShapedCollider(bodyCache)
 				then
 					if not movers then
-						movers = {}
+						movers = scratchMovers
 					end
 					prepareBody(worldData, bodyID, deltaTime, stamp)
 					moverStamp[bodyID] = stamp
-					movers[#movers + 1] = bodyID
+					moverCount = moverCount + 1
+					movers[moverCount] = bodyID
 				end
 			end
 		end
-		if not movers then
+		if moverCount == 0 then
 			return
 		end
+		scratchDirty = true
 		local skin = math_max(1e-4, worldData.penetrationSlop * 0.25)
 		for _ = 1, 4 do
 			local changed = false
-			for mi = 1, #movers do
+			for mi = 1, moverCount do
 				local bodyIDA = movers[mi]
 				if fraction[bodyIDA] > 0 then
 					local bodyDataA = bodiesData[bodyIDA]
@@ -14183,7 +14230,7 @@ end
 				break
 			end
 		end
-		for mi = 1, #movers do
+		for mi = 1, moverCount do
 			local bodyID = movers[mi]
 			local f = fraction[bodyID]
 			if f < 1 then
@@ -14423,6 +14470,67 @@ function TLP2D.World.getContacts(worldID)
 		}
 	end
 	return result
+end
+
+--- Copy active cached contact snapshots into a reusable table to avoid
+--- allocating fresh snapshot tables on every call. Entries and point tables
+--- already present in `out` are reused in place and stale trailing entries
+--- are removed; the returned table has the same layout as getContacts().
+---@param worldID TLP2D.WorldID World ID.
+---@param out TLP2D.ContactSnapshot[] Destination table.
+---@return TLP2D.ContactSnapshot[] out The same destination table.
+function TLP2D.World.getContactsInto(worldID, out)
+	if type(out) ~= "table" then
+		error("bad argument #2 'out': table expected", 2)
+	end
+	local contacts = worldInternal.getDataOrError(worldID).contacts
+	local oldLength = #out
+	for i = 1, #contacts do
+		local contact = contacts[i]
+		local snapshot = out[i]
+		if type(snapshot) ~= "table" then
+			snapshot = {}
+			out[i] = snapshot
+		end
+		local pointSnapshots = snapshot.points
+		if type(pointSnapshots) ~= "table" then
+			pointSnapshots = {}
+			snapshot.points = pointSnapshots
+		end
+		for p = 1, contact.pointCount do
+			local point = contact.points[p]
+			local pointSnapshot = pointSnapshots[p]
+			if type(pointSnapshot) ~= "table" then
+				pointSnapshot = {}
+				pointSnapshots[p] = pointSnapshot
+			end
+			pointSnapshot.x = point.x
+			pointSnapshot.y = point.y
+			pointSnapshot.depth = point.depth
+			pointSnapshot.featureID = point.featureID
+			pointSnapshot.gridCellA = point.gridCellA or 0
+			pointSnapshot.gridCellB = point.gridCellB or 0
+			pointSnapshot.gridLocal = point.gridLocal or 0
+			pointSnapshot.normalImpulse = point.normalImpulse
+			pointSnapshot.tangentImpulse = point.tangentImpulse
+		end
+		for p = contact.pointCount + 1, #pointSnapshots do
+			pointSnapshots[p] = nil
+		end
+		snapshot.colliderID1 = contact.colliderID1
+		snapshot.colliderID2 = contact.colliderID2
+		snapshot.bodyID1 = contact.bodyID1
+		snapshot.bodyID2 = contact.bodyID2
+		snapshot.normalX = contact.normalX
+		snapshot.normalY = contact.normalY
+		snapshot.depth = contact.depth
+		snapshot.pointCount = contact.pointCount
+		snapshot.solve = contact.solve == true
+	end
+	for i = #contacts + 1, oldLength do
+		out[i] = nil
+	end
+	return out
 end
 
 --#region World Serialization
@@ -16866,6 +16974,10 @@ if setObjectMetatable then
 	end
 	function TLP2D.WorldObject:getContacts()
 		return TLP2D.World.getContacts(self._worldID)
+	end
+
+	function TLP2D.WorldObject:getContactsInto(out)
+		return TLP2D.World.getContactsInto(self._worldID, out)
 	end
 	function TLP2D.WorldObject:getSleepingStayEvents()
 		return TLP2D.World.getSleepingStayEvents(self._worldID)

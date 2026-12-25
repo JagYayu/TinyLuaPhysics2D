@@ -267,6 +267,10 @@ if setObjectMetatable then
 	function TLP2D.WorldObject:getContacts()
 		return TLP2D.World.getContacts(self._worldID)
 	end
+
+	function TLP2D.WorldObject:getContactsInto(out)
+		return TLP2D.World.getContactsInto(self._worldID, out)
+	end
 	function TLP2D.WorldObject:getSleepingStayEvents()
 		return TLP2D.World.getSleepingStayEvents(self._worldID)
 	end

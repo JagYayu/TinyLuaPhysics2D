@@ -41,7 +41,7 @@ function Layout.compute(width, height)
 		w = width - Layout.LEFT_W - Layout.RIGHT_W,
 		h = height - Layout.TOP - Layout.BOTTOM,
 	}
-	return { top = top, left = left, right = right, bottom = bottom, viewport = viewport }
+	return { top = top, left = left, right = right, bottom = bottom, viewport = viewport, width = width, height = height }
 end
 
 return Layout

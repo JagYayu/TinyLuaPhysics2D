@@ -473,3 +473,10 @@ The engine tracks Dynamic and Kinematic bodies, shaped Static colliders, boundar
 - Legacy `profile.json` and custom presets with `engine = "native"` migrate to `standard`; unknown engine values are rejected.
 - Verification: LOVE smoke 45 / selftest 2745 on standard and minified builds; engine suite 5922 tests across 18 configurations and 36 files.
 - **Audit hardening:** UTF-8-safe field and script-editor editing (`utf8util.lua`); dirty-editor guards on close/switch/new/delete; script reload compiles the replacement before swapping (failures keep the old runtime); script sandbox removes `setmetatable`/`getmetatable` and protects budget errors; atomic slot writes with validation/rollback and corrupt-sidecar pre-checks before changing the live scene; duplicate session and clone body roll back on failure; profile lives under the active save root and reconciles live sessions; time-sampled Performance Monitor uses interval averages; trigger overlays and culling are cached per frame; held forces stop on pause/tool/selection/focus/delete; remaining dynamic logs are localized.
+
+## v1.0.1 performance patch
+
+- `Render.worldToScreen` / `screenToWorld` reuse the current frame's `Layout.compute` result (with a width/height check and fallback). `Layout.compute` now records `width` and `height` alongside `viewport`.
+- Visible rectangle colliders use a direct scratch-buffer path (`drawWorldRectangle`); polygons reuse `Render.polygonScratch`; contact points are drawn from a reusable snapshot buffer via `World.getContactsInto(worldID, app.contactScratch)`.
+- Playground event logging formats strings only when a session is not quiet; script dispatch returns before timing checks when no scripts are mounted; `App:refreshLists` caches body types for the awake counter and invalidates that cache after deserialize/restore.
+- Verification: engine suite 5976 tests / 37 files / 18 configurations; LOVE smoke 45 / selftest 2745 on standard, minified, packaged `.love` and fused exe.

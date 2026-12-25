@@ -2,7 +2,7 @@
 
 [English](API.md) | **简体中文** · [README](../README_ZhCn.md) · [基准测试](BENCHMARKS_ZhCn.md) · [更新日志](CHANGELOG_ZhCn.md)
 
-本参考对应 TinyLuaPhysics2D **1.0.0**。本库是单文件纯 Lua 实现，无外部依赖。所有公开模块都挂在 `require` 返回的表上（直接加载文件时即全局 `TLP2D`）。
+本参考对应 TinyLuaPhysics2D **1.0.1**。本库是单文件纯 Lua 实现，无外部依赖。所有公开模块都挂在 `require` 返回的表上（直接加载文件时即全局 `TLP2D`）。
 
 ## 1. 约定与类型
 
@@ -574,6 +574,7 @@ Static 与 Kinematic 永远报告唤醒。通过活跃 Dynamic–Dynamic 接触�
 |---|---|---|
 | `World.getContactCount(worldID)` | integer | 活跃缓存接触数（含休眠接触） |
 | `World.getContacts(worldID)` | `ContactSnapshot[]` | 新分配的独立快照。`colliderID1 < colliderID2`；`bodyID1`/`bodyID2` 为所属刚体 ID。`normalX, normalY` 是从碰撞体1指向碰撞体2的单位法线；`depth` 为流形参考深度；休眠/禁用接触的 `solve` 为 false。每个点含世界坐标 `x, y`、`depth`、稳定 `featureID` 及累计 `normalImpulse`/`tangentImpulse` |
+| `World.getContactsInto(worldID, out)` | `ContactSnapshot[]` | 与 `getContacts` 相同的数据，但写入调用方提供的目标表：已存在的条目表与点表原地复用，末尾过期条目被移除，并返回 `out`。适合每帧渲染与调试显示，避免重复分配快照表 |
 
 ```lua
 for _, contact in ipairs(TLP2D.World.getContacts(worldID)) do
@@ -639,7 +640,7 @@ world:delete()
 
 ### WorldObject 公共方法
 
-显式转发到函数式 API（隐式 `self` 后传相同参数）：`tick`、`step`、`getID`、`exists`、`delete`、`clearBodies`、`getVelocityIterations`、`setVelocityIterations`、`getSubSteps`、`setSubSteps`、`getPositionIterations`、`setPositionIterations`、`getPositionCorrection`、`setPositionCorrection`、`getPenetrationSlop`、`setPenetrationSlop`、`getRestitutionThreshold`、`setRestitutionThreshold`、`setFixedStep`、`getFixedStep`、`getGravity`、`setGravity`、`getSleepingEnabled`、`setSleepingEnabled`、`getSleepSettings`、`setSleepSettings`、`getBoundary`、`setBoundary`、`getGridSize`、`setGridSize`、`getSpatialHashMapMaximumCells`、`setSpatialHashMapMaximumCells`、`getBroadphase`、`setBroadphase`、`getContactCount`、`getContacts`、`serialize`、`deserialize`、`getBodyCount`、`iterateBodies`、`getColliderCount`、`iterateColliders`、`getTriggerCount`、`iterateTriggers`、`newStaticBody`、`newKinematicBody`、`newDynamicBody`、`newCollider`、`newTrigger`、`createJoint`、`testRay`、`castRay`、`castRayClosest`、`castRayHits`、`castRayToPoint`、`hasJoint`、`getJointCount`、`iterateJoints`、`clearForces`、`getSleepingStayEvents`、`setSleepingStayEvents`。
+显式转发到函数式 API（隐式 `self` 后传相同参数）：`tick`、`step`、`getID`、`exists`、`delete`、`clearBodies`、`getVelocityIterations`、`setVelocityIterations`、`getSubSteps`、`setSubSteps`、`getPositionIterations`、`setPositionIterations`、`getPositionCorrection`、`setPositionCorrection`、`getPenetrationSlop`、`setPenetrationSlop`、`getRestitutionThreshold`、`setRestitutionThreshold`、`setFixedStep`、`getFixedStep`、`getGravity`、`setGravity`、`getSleepingEnabled`、`setSleepingEnabled`、`getSleepSettings`、`setSleepSettings`、`getBoundary`、`setBoundary`、`getGridSize`、`setGridSize`、`getSpatialHashMapMaximumCells`、`setSpatialHashMapMaximumCells`、`getBroadphase`、`setBroadphase`、`getContactCount`、`getContacts`、`getContactsInto`、`serialize`、`deserialize`、`getBodyCount`、`iterateBodies`、`getColliderCount`、`iterateColliders`、`getTriggerCount`、`iterateTriggers`、`newStaticBody`、`newKinematicBody`、`newDynamicBody`、`newCollider`、`newTrigger`、`createJoint`、`testRay`、`castRay`、`castRayClosest`、`castRayHits`、`castRayToPoint`、`hasJoint`、`getJointCount`、`iterateJoints`、`clearForces`、`getSleepingStayEvents`、`setSleepingStayEvents`。
 
 ### BodyObject 方法
 
@@ -696,8 +697,9 @@ TriggerObject：除材质方法外与 ColliderObject 相同：`getID`、`getWorl
 - 世界快照按名称保存材质，不内嵌材质/形状/层注册表；恢复前需确保这些注册表已有引用项。
 - `Serializer.Default` 仅支持有限数、布尔、字符串与表；任意 userdata/函数不能序列化。
 
-## 17. 迁移说明（0.6.x → 1.0.0）
+## 17. 迁移说明（0.6.x → 1.0.1）
 
+- **1.0.1 性能修复。** 新增 `World.getContactsInto` / `WorldObject:getContactsInto` 以复用接触快照表。Playground 渲染器复用每帧布局的视口表（避免每次 `worldToScreen` 都调用 `Layout.compute` 分配新表）、复用多边形临时数组与接触快照；引擎热路径让普通接触跳过仅 Grid 需要的单元格字段处理，并在步与步之间复用 CCD 临时存储。引擎 API 语义与序列化格式保持不变。
 - **1.0.0 审查发布。** 引擎 API 与 0.14.1 向后兼容。新增：`World.castRayHits` / `WorldObject:castRayHits`；`World.deserialize` 额外返回生效的标志位掩码（忽略多余返回值的旧调用不受影响）。行为加固：对 Static 刚体调用 `World.setBodyCCD(worldID, bodyID, true)` 现在会报错而非静默忽略；`Shape.deserialize` 在提交前完整校验所有多边形与 Grid 记录；OO `Distance` 的限制查询报告为启用，`setLimitEnabled` 提示改用 `setLimits`，Weld 则报告没有限制/马达；Grid-Grid 接触特征 ID 现包含单元格元组以保持稳定匹配；射线检测对全部宽相结果去重，预热后除 `castRayHits` 的结果表外不再为每次调用分配内存。序列化快照仍为 v3，`WorldFlags` 不变。仓库源码现在位于 `src/`，测试位于 `tests/`，工具位于 `tools/`，基准数据位于 `benchmarks/`（原先隐藏在 `.tools/dev/`）。详见 [CHANGELOG_ZhCn.md](CHANGELOG_ZhCn.md) 与 [AUDIT_ZhCn.md](AUDIT_ZhCn.md)。
 
 - 刚体不再携带形状或材质。创建碰撞体（`World.createCollider(worldID)`），设置形状/材质/层，再用 `World.setColliderBody(worldID, colliderID, bodyID, ...)` 绑定。刚体工厂只接收 `worldID` 并在 `(0, 0)` 创建；用 `setBodyPosition`/`setBodyRotation` 设置位姿。旧 `setBodyShape*`、`getBodyShape*`、`setBodyMaterial`、`getBodyMaterial`、`getBodyData`、`getBodyRadius`、`getBodyVertices`、`getBodyShapeRadiusOrVertices` 已移除。

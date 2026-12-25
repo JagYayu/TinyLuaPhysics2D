@@ -24,7 +24,13 @@ Render.refreshMetrics()
 
 local function viewport(app)
 	local width, height = love.graphics.getDimensions()
-	return Layout.compute(width, height).viewport
+	local layout = app and app.layout
+	if layout and layout.viewport and layout.width == width and layout.height == height then
+		return layout.viewport
+	end
+	layout = Layout.compute(width, height)
+	if app then app.layout = layout end
+	return layout.viewport
 end
 
 function Render.worldToScreen(app, wx, wy)
@@ -51,12 +57,17 @@ local function setColor(color, alpha)
 end
 
 local function drawWorldPolygon(app, vertices, fillColor, fillAlpha, lineColor, lineWidth)
-	local points = {}
+	local points = Render.polygonScratch
+	if not points then points = {}; Render.polygonScratch = points end
+	local count = 0
 	for i = 1, #vertices do
 		local sx, sy = Render.worldToScreen(app, vertices[i][1], vertices[i][2])
-		points[#points + 1] = sx
-		points[#points + 1] = sy
+		count = count + 1
+		points[count] = sx
+		count = count + 1
+		points[count] = sy
 	end
+	for i = #points, count + 1, -1 do points[i] = nil end
 	if #points < 6 then return end
 	if fillColor then
 		setColor(fillColor, fillAlpha or 0.16)
@@ -66,6 +77,23 @@ local function drawWorldPolygon(app, vertices, fillColor, fillAlpha, lineColor, 
 		setColor(lineColor, 1)
 		love.graphics.setLineWidth(lineWidth or lines.normal)
 		love.graphics.polygon("line", points)
+	end
+end
+
+local function drawWorldRectangle(app, cx, cy, halfW, halfH, rotation, fillColor, fillAlpha, lineColor, lineWidth)
+	local c, s = math.cos(rotation), math.sin(rotation)
+	local x1, y1 = Render.worldToScreen(app, cx + c * -halfW - s * -halfH, cy + s * -halfW + c * -halfH)
+	local x2, y2 = Render.worldToScreen(app, cx + c * halfW - s * -halfH, cy + s * halfW + c * -halfH)
+	local x3, y3 = Render.worldToScreen(app, cx + c * halfW - s * halfH, cy + s * halfW + c * halfH)
+	local x4, y4 = Render.worldToScreen(app, cx + c * -halfW - s * halfH, cy + s * -halfW + c * halfH)
+	if fillColor then
+		setColor(fillColor, fillAlpha or 0.16)
+		love.graphics.polygon("fill", x1, y1, x2, y2, x3, y3, x4, y4)
+	end
+	if lineColor then
+		setColor(lineColor, 1)
+		love.graphics.setLineWidth(lineWidth or lines.normal)
+		love.graphics.polygon("line", x1, y1, x2, y2, x3, y3, x4, y4)
 	end
 end
 
@@ -416,6 +444,17 @@ local function drawColliderShape(app, colliderID, lineColor, fillColor, fillAlph
 		drawWorldCircle(app, cx, cy, radiusValue, fillColor, fillAlpha, lineColor, lineWidth)
 		return true
 	end
+	if shape == T.Shape.Type.Rectangle then
+		local size = W.getColliderShapeData(wid, colliderID)
+		local halfW, halfH = size[1] * 0.5, size[2] * 0.5
+		local bx, by = W.getBodyPosition(wid, bodyID)
+		local bodyRotation = W.getBodyRotation(wid, bodyID)
+		local lx, ly = W.getColliderLocalPosition(wid, colliderID)
+		local localRotation = W.getColliderLocalRotation(wid, colliderID)
+		local cx, cy = worldTransform(bx, by, bodyRotation, lx, ly)
+		drawWorldRectangle(app, cx, cy, halfW, halfH, bodyRotation + localRotation, fillColor, fillAlpha, lineColor, lineWidth)
+		return true
+	end
 	local vertices = W.getColliderVertices(wid, colliderID)
 	if #vertices >= 3 then
 		drawWorldPolygon(app, vertices, fillColor, fillAlpha, lineColor, lineWidth)
@@ -523,7 +562,8 @@ end
 local function drawContacts(app)
 	if not app.debug.contacts then return end
 	local W, wid = app.T.World, app.worldID
-	local contacts = W.getContacts(wid)
+	if not app.contactScratch then app.contactScratch = {} end
+	local contacts = W.getContactsInto(wid, app.contactScratch)
 	local ui = app.ui
 	for i = 1, #contacts do
 		local contact = contacts[i]

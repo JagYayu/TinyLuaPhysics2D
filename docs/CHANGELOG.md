@@ -1,5 +1,21 @@
 # TinyLuaPhysics2D Changelog
 
+## 1.0.1
+
+### Added
+
+- **Reusable contact snapshots.** `World.getContactsInto(worldID, out)` (and OO `WorldObject:getContactsInto(out)`) copies the same debug snapshots as `getContacts` into a caller-owned table, reusing existing entry and point tables and trimming stale trailing entries. Rendering debug views and tools can call it every frame without creating snapshot tables.
+
+### Fixed
+
+- **Playground frame-time / GC pressure under the Performance preset when bodies are awake and colliding.** `Render.worldToScreen` recomputed `Layout.compute` on every call (six new tables per call, called thousands of times per frame for visible colliders and bodies), allocating several MB per frame. The renderer now reuses the frame layout viewport (with a dimension-checked fallback), reuses a polygon scratch table and rectangular drawing path, and draws contact points from reusable snapshots. In the LOVE benchmark scene (10,240 colliders, 240 awake dynamics) per-frame draw allocations dropped from about 5.5 MB to about 0.13 MB, and viewport allocations from about 3.8 MB to about 0.08 MB.
+- **Engine contact and CCD hot paths.** Ordinary (non-Grid) contacts use the fast feature-ID warm-start merge path and skip grid-tuple bookkeeping; CCD scratch maps and the mover list are reused between steps and only cleared when dirty. The Playground skips per-event log string formatting when logging is quiet, avoids script dispatch timing checks when no scripts are mounted, and caches dynamic body IDs for the awake counter.
+
+### Tests
+
+- Engine suite **5976 passed / 0 failed** across **18 runtime configurations** (standard and minified builds × Lua 5.1–5.5, LuaJIT 2.0/2.1, Luau WASM, strict WOS sandbox) and **37 test files** (new `tests/test_v101.lua` covers snapshot reuse, validation, trimming and Grid-to-Rectangle contact field cleanup).
+- LOVE 11.5 Physics Playground smoke **45** and selftest **2745** checks on standard and minified builds; packaged `.love` and fused standalone executable re-verified.
+
 ## 1.0.0
 
 ### Added

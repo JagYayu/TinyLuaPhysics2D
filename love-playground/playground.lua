@@ -575,8 +575,8 @@ end
 function App:installEvents()
 	local T = self.T
 	local app = self
-	local function eventLog(session, text, color)
-		if session and not session.logQuiet then app:addSessionLog(session, text, color) end
+	local function eventLog(session, color, format, ...)
+		if session and not session.logQuiet then app:addSessionLog(session, string.format(format, ...), color) end
 	end
 	local function sessionFor(worldID)
 		return app.sessionByWorldID[worldID]
@@ -585,7 +585,7 @@ function App:installEvents()
 		local s = sessionFor(worldID); if not s then return end
 		s.eventCounts.colliderBegin = s.eventCounts.colliderBegin + 1
 		s.overlaps.collider[tostring(colliderID1) .. ":" .. tostring(colliderID2)] = true
-		eventLog(s, string.format("colliderBegin C%d(B%d) <-> C%d(B%d)", colliderID1, bodyID1, colliderID2, bodyID2), UI.theme.green)
+		eventLog(s, UI.theme.green, "colliderBegin C%d(B%d) <-> C%d(B%d)", colliderID1, bodyID1, colliderID2, bodyID2)
 		app:dispatchScriptEvent(worldID, "colliderBegin", { worldID = worldID, bodyID1 = bodyID1, colliderID1 = colliderID1, bodyID2 = bodyID2, colliderID2 = colliderID2 })
 	end
 	T.Event.collider = function(worldID)
@@ -597,14 +597,14 @@ function App:installEvents()
 		local s = sessionFor(worldID); if not s then return end
 		s.eventCounts.colliderEnd = s.eventCounts.colliderEnd + 1
 		s.overlaps.collider[tostring(colliderID1) .. ":" .. tostring(colliderID2)] = nil
-		eventLog(s, string.format("colliderEnd   C%d(B%d) <-> C%d(B%d)", colliderID1, bodyID1, colliderID2, bodyID2), UI.theme.muted)
+		eventLog(s, UI.theme.muted, "colliderEnd   C%d(B%d) <-> C%d(B%d)", colliderID1, bodyID1, colliderID2, bodyID2)
 		app:dispatchScriptEvent(worldID, "colliderEnd", { worldID = worldID, bodyID1 = bodyID1, colliderID1 = colliderID1, bodyID2 = bodyID2, colliderID2 = colliderID2 })
 	end
 	T.Event.triggerBegin = function(worldID, triggerBodyID, triggerID, otherBodyID, colliderID)
 		local s = sessionFor(worldID); if not s then return end
 		s.eventCounts.triggerBegin = s.eventCounts.triggerBegin + 1
 		s.overlaps.trigger[tostring(triggerID) .. ":" .. tostring(colliderID)] = { triggerID = triggerID, colliderID = colliderID, otherBodyID = otherBodyID }
-		eventLog(s, string.format("triggerBegin  T%d(B%d) <-> C%d(B%d)", triggerID, triggerBodyID, colliderID, otherBodyID), UI.theme.yellow)
+		eventLog(s, UI.theme.yellow, "triggerBegin  T%d(B%d) <-> C%d(B%d)", triggerID, triggerBodyID, colliderID, otherBodyID)
 		app:dispatchScriptEvent(worldID, "triggerBegin", { worldID = worldID, triggerBodyID = triggerBodyID, triggerID = triggerID, otherBodyID = otherBodyID, colliderID = colliderID })
 	end
 	T.Event.trigger = function(worldID)
@@ -616,7 +616,7 @@ function App:installEvents()
 		local s = sessionFor(worldID); if not s then return end
 		s.eventCounts.triggerEnd = s.eventCounts.triggerEnd + 1
 		s.overlaps.trigger[tostring(triggerID) .. ":" .. tostring(colliderID)] = nil
-		eventLog(s, string.format("triggerEnd    T%d(B%d) <-> C%d(B%d)", triggerID, triggerBodyID, colliderID, otherBodyID), UI.theme.muted)
+		eventLog(s, UI.theme.muted, "triggerEnd    T%d(B%d) <-> C%d(B%d)", triggerID, triggerBodyID, colliderID, otherBodyID)
 		app:dispatchScriptEvent(worldID, "triggerEnd", { worldID = worldID, triggerBodyID = triggerBodyID, triggerID = triggerID, otherBodyID = otherBodyID, colliderID = colliderID })
 	end
 end
@@ -854,12 +854,29 @@ end
 function App:refreshLists()
 	local W, w, T = self.T.World, self.worldID, self.T
 	local bodies, colliders, triggers, joints = self.bodyList, self.colliderList, self.triggerList, self.jointList
+	if self.bodyTypeCacheWorldID ~= w then
+		self.bodyTypeCache = {}
+		self.bodyTypeCacheWorldID = w
+	end
+	local typeCache = self.bodyTypeCache
+	local dynamicList = self.dynamicBodyList
+	if not dynamicList then dynamicList = {}; self.dynamicBodyList = dynamicList end
 	for i = #bodies, 1, -1 do bodies[i] = nil end
 	for i = #colliders, 1, -1 do colliders[i] = nil end
 	for i = #triggers, 1, -1 do triggers[i] = nil end
 	for i = #joints, 1, -1 do joints[i] = nil end
+	for i = #dynamicList, 1, -1 do dynamicList[i] = nil end
 	if w and W.exists(w) then
-		for _, id in W.iterateBodyIDs(w) do bodies[#bodies + 1] = id end
+		local dynamicType = T.Body.Type.Dynamic
+		for _, id in W.iterateBodyIDs(w) do
+			bodies[#bodies + 1] = id
+			local bodyType = typeCache[id]
+			if bodyType == nil then
+				bodyType = W.getBodyType(w, id)
+				typeCache[id] = bodyType
+			end
+			if bodyType == dynamicType then dynamicList[#dynamicList + 1] = id end
+		end
 		for _, id in W.iterateColliderIDs(w) do colliders[#colliders + 1] = id end
 		for _, id in W.iterateTriggerIDs(w) do triggers[#triggers + 1] = id end
 		for _, id in W.iterateJointIDs(w) do joints[#joints + 1] = id end
@@ -1056,8 +1073,15 @@ function App:refreshStats()
 	if w and W.exists(w) then
 		stats.contactCount = W.getContactCount(w)
 		local awake = 0
-		for _, id in ipairs(self.bodyList) do
-			if W.getBodyType(w, id) == T.Body.Type.Dynamic and W.isBodyAwake(w, id) then awake = awake + 1 end
+		local dynamicList = self.dynamicBodyList
+		if dynamicList then
+			for _, id in ipairs(dynamicList) do
+				if W.isBodyAwake(w, id) then awake = awake + 1 end
+			end
+		else
+			for _, id in ipairs(self.bodyList) do
+				if W.getBodyType(w, id) == T.Body.Type.Dynamic and W.isBodyAwake(w, id) then awake = awake + 1 end
+			end
 		end
 		stats.awakeCount = awake
 	else
@@ -3113,6 +3137,7 @@ function App:restoreSceneSnapshot(snap)
 	T.Layer.deserialize(snap.layer)
 	Layers.syncNamesFromEngine(T)
 	W.deserialize(w, snap.world, 31)
+	self.bodyTypeCacheWorldID, self.bodyTypeCache = nil, nil
 	self:restoreLayerStateData(snap.layerMatrix)
 	for _, kind in ipairs({ "body", "collider", "trigger", "joint" }) do
 		self.names[kind] = self.names[kind] or {}
@@ -3307,6 +3332,7 @@ function App:loadSlot(slot)
 		W.deserialize(w, buffers[".world"], flags)
 	end)
 	if not ok then
+		self.bodyTypeCacheWorldID, self.bodyTypeCache = nil, nil
 		if snap then pcall(self.restoreSceneSnapshot, self, snap) end
 		return fail(err)
 	end
@@ -3756,8 +3782,9 @@ local SCRIPT_CALLBACKS = Scripts.CALLBACK_NAMES
 function App:dispatchScriptEvent(worldID, callbackName, event)
 	local session = self.sessionByWorldID and self.sessionByWorldID[worldID]
 	if not session then return end
+	local mounts = session.scriptMounts
+	if not mounts or #mounts == 0 then return end
 	local t0 = self.performance and self:now() or nil
-	local mounts = session.scriptMounts or {}
 	local runtimes = session.scriptRuntimes or {}
 	for i = 1, #mounts do
 		local name = mounts[i]
@@ -3774,9 +3801,10 @@ end
 
 function App:dispatchScriptUpdate(session, dt)
 	if not session then return end
+	local mounts = session.scriptMounts
+	if not mounts or #mounts == 0 then return end
 	local W = self.T.World
 	if not (session.worldID and W.exists(session.worldID)) then return end
-	local mounts = session.scriptMounts or {}
 	local runtimes = session.scriptRuntimes or {}
 	local t0 = self.performance and self:now() or nil
 	for i = 1, #mounts do
@@ -3792,7 +3820,8 @@ end
 
 function App:dispatchScriptRender(session)
 	if not session then return end
-	local mounts = session.scriptMounts or {}
+	local mounts = session.scriptMounts
+	if not mounts or #mounts == 0 then return end
 	local runtimes = session.scriptRuntimes or {}
 	local t0 = self.performance and self:now() or nil
 	for i = 1, #mounts do
