@@ -207,20 +207,31 @@ local function bodyTypeColor(bodyType, T)
 	return V.dynamic
 end
 
-local function hasTriggerOverlap(app, colliderID)
-	for key in pairs(app.overlaps.trigger) do
-		local id = tonumber(string.match(key, ":(%d+)$"))
-		if id == colliderID then return true end
+local function buildOverlapSets(app)
+	local sets = app.triggerOverlapSets
+	if not sets then
+		sets = { colliders = {}, triggers = {} }
+		app.triggerOverlapSets = sets
 	end
-	return false
+	for key in pairs(sets.colliders) do sets.colliders[key] = nil end
+	for key in pairs(sets.triggers) do sets.triggers[key] = nil end
+	for _, record in pairs(app.overlaps.trigger or {}) do
+		if type(record) == "table" then
+			sets.colliders[record.colliderID] = true
+			sets.triggers[record.triggerID] = true
+		end
+	end
+	return sets
+end
+
+local function hasTriggerOverlap(app, colliderID)
+	local sets = app.triggerOverlapSets
+	return sets ~= nil and sets.colliders[colliderID] == true
 end
 
 local function triggerIsActive(app, triggerID)
-	local prefix = tostring(triggerID) .. ":"
-	for key in pairs(app.overlaps.trigger) do
-		if string.sub(key, 1, #prefix) == prefix then return true end
-	end
-	return false
+	local sets = app.triggerOverlapSets
+	return sets ~= nil and sets.triggers[triggerID] == true
 end
 
 local function triggerWorldShape(app, triggerID)
@@ -554,9 +565,9 @@ local function drawDebugAABBs(app)
 	local W, wid = app.T.World, app.worldID
 	if not app.debug.aabb then return end
 	love.graphics.setLineWidth(lines.thin)
-	for _, colliderID in W.iterateColliderIDs(wid) do
-		local minX, minY, maxX, maxY = W.getColliderAABB(wid, colliderID)
-		if maxX > minX and maxY > minY and boundsIntersect(minX, minY, maxX, maxY, app.renderBounds) then
+	for _, entry in ipairs(app.renderVisibleColliders or {}) do
+		local minX, minY, maxX, maxY = entry.minX, entry.minY, entry.maxX, entry.maxY
+		if maxX > minX and maxY > minY then
 			local x1, y1 = Render.worldToScreen(app, minX, maxY)
 			local x2, y2 = Render.worldToScreen(app, maxX, minY)
 			setColor(V.aabb, 0.5)
@@ -648,14 +659,15 @@ local function drawMaterialLabels(app, v)
 	local ui = app.ui
 	local font = ui.fonts.small
 	local padX, padY = px(6), px(2)
-	for _, colliderID in W.iterateColliderIDs(wid) do
+	for _, entry in ipairs(app.renderVisibleColliders or {}) do
+		local colliderID = entry.id
 		local shape = W.getColliderShape(wid, colliderID)
 		if shape ~= T.Shape.Type.None then
 			local materialID = W.getColliderMaterial(wid, colliderID)
 			local ok, materialName = pcall(T.Material.getName, materialID)
 			if ok and type(materialName) == "string" and materialName ~= "" then
-				local minX, minY, maxX, maxY = W.getColliderAABB(wid, colliderID)
-				if maxX > minX and maxY > minY and boundsIntersect(minX, minY, maxX, maxY, app.renderBounds) then
+				local minX, minY, maxX, maxY = entry.minX, entry.minY, entry.maxX, entry.maxY
+				if maxX > minX and maxY > minY then
 					local sx, sy = Render.worldToScreen(app, (minX + maxX) * 0.5, (minY + maxY) * 0.5)
 					local textW = font:getWidth(materialName)
 					local h = font:getHeight() + padY * 2
@@ -736,6 +748,10 @@ function Render.drawViewport(app)
 	local T, W, wid = app.T, app.T.World, app.worldID
 	local v = viewport(app)
 	local ui = app.ui
+	buildOverlapSets(app)
+	local visibleColliders = app.renderVisibleColliders
+	if not visibleColliders then visibleColliders = {}; app.renderVisibleColliders = visibleColliders end
+	local visibleColliderCount = 0
 	love.graphics.setScissor(math.floor(v.x), math.floor(v.y), math.floor(v.w), math.floor(v.h))
 	ui:rect(v.x, v.y, v.w, v.h, 0, V.background)
 	drawGrid(app, v)
@@ -759,6 +775,10 @@ function Render.drawViewport(app)
 		local bodyID = visible and W.getColliderBody(wid, colliderID) or nil
 		if bodyID and bodyID ~= 0 then
 			renderStats.collidersDrawn = renderStats.collidersDrawn + 1
+			visibleColliderCount = visibleColliderCount + 1
+			local cache = visibleColliders[visibleColliderCount]
+			if not cache then cache = {}; visibleColliders[visibleColliderCount] = cache end
+			cache.id, cache.minX, cache.minY, cache.maxX, cache.maxY = colliderID, caX0, caY0, caX1, caY1
 			local bodyType = W.getBodyType(wid, bodyID)
 			local color = bodyTypeColor(bodyType, T)
 			local sleeping = bodyType == T.Body.Type.Dynamic and not W.isBodyAwake(wid, bodyID)
@@ -775,6 +795,8 @@ function Render.drawViewport(app)
 			end
 		end
 	end
+
+	for i = visibleColliderCount + 1, #visibleColliders do visibleColliders[i] = nil end
 
 	-- Triggers on top of colliders (dashed sensor outlines).
 	if app.debug.triggers then

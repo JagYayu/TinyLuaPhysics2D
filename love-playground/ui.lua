@@ -5,6 +5,7 @@
 local DPI = require("dpi")
 local Icons = require("icons")
 local I18n = require("i18n")
+local Utf8 = require("utf8util")
 local Fonts = require("fonts")
 local function tr(text)
 	if type(text) == "string" then return I18n.t(text) end
@@ -805,19 +806,20 @@ end
 
 function UI:textinput(text)
 	if not self.activeField then return end
-	if #self.activeField.text < 200 then
-		self.activeField.text = self.activeField.text .. text
+	local value = self.activeField.text
+	if #value + #text <= 200 then
+		self.activeField.text = value .. text
 	end
 end
 
 function UI:keypressed(key)
 	if not self.activeField then return false end
-	if key == "backspace" then
+	if key == "backspace" or key == "delete" then
 		local text = self.activeField.text
-		if #text > 0 then self.activeField.text = text:sub(1, #text - 1) end
-	elseif key == "delete" then
-		local text = self.activeField.text
-		if #text > 0 then self.activeField.text = text:sub(1, #text - 1) end
+		if #text > 0 then
+			local start = Utf8.prevIndex(text, #text + 1)
+			self.activeField.text = text:sub(1, start - 1)
+		end
 	elseif key == "escape" then
 		self.activeField = nil
 	elseif key == "return" or key == "kpenter" or key == "tab" then

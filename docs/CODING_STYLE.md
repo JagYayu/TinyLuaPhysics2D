@@ -1,23 +1,25 @@
 # TinyLuaPhysics2D Coding Style and Performance Rules
 
 This document records the conventions already used by the project and the rules
-for future changes. Read it before editing anything under `.tools/dev/build/`.
+for future changes. Read it before editing anything under `src/`.
 The files under `dist/` are build artifacts: edit the numbered source parts and
-rebuild with `python .tools/dev/tools/build.py`.
+rebuild with `python tools/build.py`.
 
 ## 1. Source layout and build
 
-- Source lives in `.tools/dev/build/part01.lua` ... `.tools/dev/build/part06.lua`;
-  `.tools/dev/tools/build.py` concatenates the parts in order into
+- Source lives in `src/part01.lua`, `part02.lua`, `part03.lua`, `part04.lua`, `part04b.lua`, `part05a.lua`, `part05b.lua`, `part05c.lua`, `part05d.lua`, `part06.lua`;
+  `tools/build.py` concatenates the parts in order into
   `dist/TinyLuaPhysics2D.lua` (UTF-8, LF, no BOM), generates
   `dist/TinyLuaPhysics2DMinified.lua` with the Lua Minify VS Code extension's
-  bundled `luamin` engine (via `.tools/dev/tools/minify_lua.js`, fed from
+  bundled `luamin` engine (via `tools/minify_lua.js`, fed from
   standard input so no intermediate copy is left in `dist/`). The same
   `dist/TinyLuaPhysics2D.lua` is the only standard artifact and remains a
   drop-in WOS mod script.
-- Building requires Node.js and the installed VS Code Lua Minify extension
-  (`informagico.vscode-lua-minify`); set `LUA_MINIFY_EXT_DIR` to override its
-  directory. The minified build must stay behaviorally identical to the standard
+- Building requires Node.js and `luamin`: install it with `npm install` (the
+  minifier prefers repository `node_modules/luamin`), or set `LUA_MINIFY_EXT_DIR`
+  to a VS Code Lua Minify extension directory. Tests requiring Lupa and Luau use
+  either `pip install -r requirements-dev.txt` + `npm install` or the local
+  ignored `.tools/py` and `.tools/luau-web` fallbacks. The minified build must stay behaviorally identical to the standard
   build and is exercised by the same test suite and bytecode audit.
 - Building also requires StyLua 2.x. `build.py` looks for `STYLUA`, then
   `.tools/stylua/stylua.exe` (or `stylua`), formats the freshly concatenated
@@ -90,9 +92,9 @@ rebuild with `python .tools/dev/tools/build.py`.
   which aborts `World.tick`/`step` mid-solver (the game's `try.catch` then hides
   the error and only integration keeps running). Every temporary must be `local`.
   This applies to solver branches that are easy to miss (e.g. friction tangent
-  impulses). `python .tools/dev/tools/check_globals.py` enforces zero `GSET`
+  impulses). `python tools/check_globals.py` enforces zero `GSET`
   instructions and only WOS-whitelisted `GGET` names in both built bytecode
-  variants; `python .tools/dev/tests/run_tests.py`
+  variants; `python tests/run_tests.py`
   runs the full suite inside a strict WOS-like sandbox (`wos-luajit21`).
 - WOS `require` is limited to `system.*`. `system.utils.Proxy` uses `newproxy`
   sentinels whose `__gc` receives the sentinel userdata, not the object table.
@@ -166,7 +168,7 @@ rebuild with `python .tools/dev/tools/build.py`.
   diagnostics at `--checklevel=Hint` (warnings, hints and syntax errors alike).
   Keep generated diagnostics clean instead of adding broad disables.
 - Public type aliases and classes live in the `Public type definitions`
-  region near the top of `.tools/dev/build/part01.lua`. Use the canonical names
+  region near the top of `src/part01.lua`. Use the canonical names
   everywhere: `TLP2D.WorldID`, `TLP2D.BodyID`, `TLP2D.ColliderID`, `TLP2D.TriggerID`,
   `TLP2D.MaterialID`, `TLP2D.MaterialName`, `TLP2D.MaterialData`,
   `TLP2D.MaterialRef`, `TLP2D.LayerID`, `TLP2D.LayerMask`, `TLP2D.Vertex`,
@@ -367,7 +369,7 @@ over recomputing values in hot loops.
 ## 7. Testing and verification
 
 - Build, check code rules and check globals:
-  `python .tools/dev/tools/build.py && python .tools/dev/tools/check_code_rules.py && python .tools/dev/tools/check_globals.py`
+  `python tools/build.py && python tools/check_code_rules.py && python tools/check_globals.py`
   (the bytecode audit covers global reads/writes on both standard and minified
   builds). `stylua --check dist/TinyLuaPhysics2D.lua` must pass after building.
   `check_code_rules.py` forbids nested `physicsInternal.*.*` access, `worldState`,
@@ -375,7 +377,7 @@ over recomputing values in hot loops.
   the removed thin copy wrappers.
 - Run all tests on both engine builds and all runtimes, including the strict WOS
   sandbox pass (`wos-luajit21`) and the Luau pass (`luau`, needs Node.js and the
-  ignored `.tools/luau-web` package): `python .tools/dev/tests/run_tests.py`
+  ignored `.tools/luau-web` package): `python tests/run_tests.py`
   (requires the Lupa files under `.tools/py`). For focused work use
   `--engine standard --runtime lua54 --test test_physics` or
   `--runtime wos-luajit21`; `--engine standard|minified|both` is accepted.
@@ -386,35 +388,35 @@ over recomputing values in hot loops.
   The check must report no problems. Keep the scratch copy under `.tools/`
   (ignored) and record the command/result in `progress.md`.
 - Add or update tests for every public API/behavior change. Tests live in
-  `.tools/dev/tests/test_*.lua` and use the local `T` framework only.
+  `tests/test_*.lua` and use the local `T` framework only.
 - New solver features need stability tests (sleeping, stacks, drift/jitter) and
   feature-level tests (fixed timestep accumulator, warm-start persistence, feature
   IDs, wake behavior). Resting-contact tests must exercise high gravity (where the
   per-step gravity velocity increment exceeds the restitution threshold) with
   sleeping both enabled and disabled; fresh-impact tests alone do not catch
   restitution energy injection into persistent contacts.
-- Run `python .tools/dev/tools/benchmark.py` before delivery and record results in
-  `.tools/dev/benchmarks/RESULTS.md` (`--output .tools/dev/benchmarks/RESULTS.md`
+- Run `python tools/benchmark.py` before delivery and record results in
+  `benchmarks/RESULTS.md` (`--output benchmarks/RESULTS.md`
   for all runtimes, or `--runtime lua54` for a quick pass), then regenerate the
-  public bilingual benchmark docs with `python .tools/dev/tools/make_benchmark_docs.py`.
+  public bilingual benchmark docs with `python tools/make_benchmark_docs.py`.
   Benchmarks must not silently
   regress from the previous release. Compare drift/sleep-step metadata as well as
   timing; timing is only comparable within one runtime on one machine.
-- Keep the plan (`.tools/dev/planning/task_plan.md`), findings
-  (`.tools/dev/planning/findings.md`) and session log
-  (`.tools/dev/planning/progress.md`) current.
+- Keep the plan (`.planning/task_plan.md`), findings
+  (`.planning/findings.md`) and session log
+  (`.planning/progress.md`) current.
 - Interactive playground tests (from the repository root):
   `.tools/love/lovec.exe love-playground --smoke --engine=standard|minified` and
   `--selftest --engine=standard|minified` (set `APPDATA` to a writable workspace
   directory under the sandbox). The playground reads `dist/` directly, so no
  copy/sync step is needed after building. Keep smoke at 45 checks and selftest
-  at 2548 checks. When adding public World/Body/Collider/Trigger/Joint APIs, expose
+  at 2745 checks. When adding public World/Body/Collider/Trigger/Joint APIs, expose
   OO wrappers and playground controls if applicable.
-- New API changes require updating `.tools/dev/tests/` suites (`test_collider.lua`,
+- New API changes require updating `tests/` suites (`test_collider.lua`,
   `test_trigger.lua`, `test_layer.lua`, `test_event.lua`, `test_serialize_v07.lua`,
   `test_registry_v07.lua`, `test_ccd.lua` or new focused files), the API docs
   (`docs/API*.md`), README and CHANGELOG (EN + ZH), and the version in
-  `.tools/dev/build/part01.lua` + `tests/test_core.lua` + rockspec when releasing.
+  `src/part01.lua` + `tests/test_core.lua` + rockspec when releasing.
 
 ## 7a. Physics Playground UI and design system
 
@@ -539,7 +541,7 @@ over recomputing values in hot loops.
   the top of mouse, wheel and key handlers (background clicks blocked, wheel
   scrolls the modal's own scroll field, Escape closes). Commit any active UI
   field when opening a modal. Drawing order: backdrop → modal → hits added last.
-- **Standalone package.** `python .tools/dev/tools/package_playground.py` stages
+- **Standalone package.** `python tools/package_playground.py` stages
   love-playground plus `engine/standard.lua`/`engine/minified.lua` into a `.love`,
   fuses it with `.tools/love/love.exe` (+ runtime DLLs) into
   `dist/TinyLuaPhysics2D-Playground-win64/TinyLuaPhysics2D-Playground.exe`, and
@@ -549,7 +551,7 @@ over recomputing values in hot loops.
 
 ## 8. Quick checklist for a change
 
-1. Edit the relevant `.tools/dev/build/partNN.lua`, not any generated file.
+1. Edit the relevant `src/partNN.lua`, not any generated file.
 2. Public function? Add detailed LuaDoc + LuaLS types, validation, error wording,
    OO wrapper if relevant; update the public type-definitions region when new
    types/fields are introduced.
@@ -574,7 +576,7 @@ over recomputing values in hot loops.
 - Maintain per-world index lists instead of scanning every body/collider: dynamicBodyIDs, kinematicBodyIDs, shaped Static collider list (staticShapedColliderIDs + index), dirtyColliderIDs, activeColliderIDs, and boundaryBodyIDs. Keep them in sync in create/destroy/clear/restore/attach/remove/shape changes.
 - Queue a collider only when its transform/AABB changes (markShapeCacheDirty(cache, worldData, colliderID) with dirtyQueued guard); sync the queue at the start of broadphase/trigger events and never allocate a new list per step.
 - Cache material validation behind physicsInternal.materialsRevision and worldData.materialValidationDirty; bump the revision in Material.register/reset/deserialize and mark the world dirty on collider material/attach/shape changes.
-- Regression coverage lives in .tools/dev/tests/test_world_optimization.lua; behaviour must remain identical to full scans. Verification gates: 5544 engine tests across 18 configs and 33 files.
+- Regression coverage lives in tests/test_world_optimization.lua; behaviour must remain identical to full scans. Verification gates: 5544 engine tests across 18 configs and 33 files.
 
 ### Point/Line shapes, geometry wake and large-scene UI (v0.11.3)
 
@@ -617,7 +619,7 @@ over recomputing values in hot loops.
 - **HUD.** Row 3 only `Camera ... | Zoom ...`; row 4 mouse world coordinates (or `Mouse --`); Awake counts Dynamic bodies only.
 - **Verification gates.** Engine suite 5544 tests across 18 configurations and 33 files; LOVE smoke 45 / selftest 2548 for standard, minified and packaged builds; globals audit GSET=0; StyLua check; README examples; rockspec lint.
 
-## Pure-Lua builds (v0.14.1)
+## Pure-Lua builds (v1.0.0)
 
 - The project is intentionally pure Lua only. Do not add FFI, DLLs, native wrappers, C/C++ sources or optional accelerator build modes. Playground engine selection is limited to `standard` and `minified`; legacy profile/preset engine `"native"` values migrate to `"standard"`.
 - Keep release packaging free of native binaries; the standalone app ships only the LOVE runtime and pure-Lua engines.
@@ -631,4 +633,14 @@ over recomputing values in hot loops.
 - **Playground tool defaults.** Select is first and the default tool (`App.tool = "select"`, profile default select, key `V`); toolbar order is Select, Move, Rotate, Scale, Drag, Torque. Preset loading, custom preset save/apply and reset paths must never modify debug overlay flags.
 - **Joint creator and cloning.** Joint drafts validate matching `World.createJoint` options; world anchors require anchor fields. `App:cloneBody` deep-copies colliders/triggers/shapes/materials/layers/masks/names/userdata/velocity/CCD and never copies joints; select the clone after creation.
 - **Raycast sample.** `love-playground/scripts/ray_sensors.lua` is auto-mounted by the Raycast preset, throttles logs and uses the script `world.castRayClosest` facade. Keep script callbacks non-blocking.
-- **Verification gates.** Engine suite 5778 tests across 18 configurations and 35 files; LOVE smoke 45 / selftest 2696 for standard and minified builds plus packaged/fused runs; globals audit GSET=0, only whitelisted GGET; StyLua check; README examples; rockspec lint.
+- **Verification gates.** Engine suite 5922 tests across 18 configurations and 36 files; LOVE smoke 45 / selftest 2745 for standard and minified builds plus packaged/fused runs; globals audit GSET=0, only whitelisted GGET; StyLua check; README examples; rockspec lint.
+
+
+### 1.0.0 audit rules and repository layout
+
+- **Tracked layout.** Engine sources are in `src/`, tests in `tests/`, developer tools in `tools/`, benchmark inputs/results in `benchmarks/`, docs in `docs/`. `.tools/` is ignored and must never be required for a normal build/test (it is only a local fallback cache). `requirements-dev.txt` and `package.json` pin the developer dependencies; `.github/workflows/ci.yml` runs build, artifact freshness, audits, tests and README examples.
+- **Ray cast hot path.** Query both broadphases (DynAABBTree + SpatialHashMap), deduplicate collider IDs, and never clear reusable hit scratch arrays to nil. `castRayHits` is the only API allowed to allocate per-hit tables. Workspace state lives per world and is reset without allocation.
+- **Solver warm start.** Always zero `limitImpulse`/`distanceImpulse` when the matching mode is zero and guard warm-start application with the mode, so re-enabling limits/motors starts clean. Grid-grid/manifold feature identity must include the cell tuple (`gridCellA`, `gridCellB`, `gridLocal`) so different cells never alias.
+- **Atomic state.** `Shape.deserialize`, slot loads, duplicate sessions, cloned bodies and custom preset application validate/commit with rollback or pre-validation; never mutate the live scene/registry before every input is validated. `World.setBodyCCD` must reject Static bodies.
+- **Playground sandbox/storage.** Scripts and userdata source run without `getmetatable`/`setmetatable`; budget errors must not be caught by script `pcall`/`xpcall`; save writes are atomic (temp + backup + rename), directory creation/listing avoids shell injection, and POSIX commands are single-quote escaped. UI editing must handle UTF-8 by code point; script switches require saving/reloading dirty edits; script reloads compile before replacing the active runtime.
+- **Verification gates (1.0.0).** Build from tracked sources works in a fresh clone (with dev dependencies); `check_code_rules.py`, `check_globals.py` (GSET=0, whitelisted GGET only), StyLua, README examples, rockspec lint; engine suite 5922 tests / 36 files / 18 configs; LOVE smoke 45 / selftest 2745 on standard, minified, packaged `.love` and fused exe.

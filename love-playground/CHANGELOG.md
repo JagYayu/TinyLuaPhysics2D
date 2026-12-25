@@ -2,6 +2,13 @@
 
 Release highlights for versions before v0.12.2 were moved from [README.md](README.md).
 
+## v1.0.0 highlights
+
+- **Audit hardening**: UTF-8-safe script editor and field editing; dirty-editor switch/close guards; reload compiles the new script before swapping (failures keep the old runtime); slot/session/clone operations roll back on failure; corrupt sidecars are rejected before changing the live scene; time-sampled Performance Monitor uses interval averages; profile lives under the active save root and reconciles sessions; trigger overlays and culling are cached per frame; remaining dynamic log messages are localized.
+- **Script sandbox**: no `getmetatable`/`setmetatable` in script or userdata-source environments; instruction-hook state is isolated and restored; pcall/xpcall cannot swallow the budget error.
+- **Custom presets**: legacy debug overlay fields are ignored, settings are validated, and invalid presets cannot partially change the current scene.
+- **Verification**: LOVE smoke 45 / selftest 2745 on standard and minified builds (also packaged `.love` and fused exe); engine suite 5922 tests across 18 configurations and 36 files.
+
 ## v0.14.1 highlights
 
 - **Pure-Lua only**: removed the experimental native accelerator, DLL/wrapper and `--engine=native`; the Build button now cycles standard -> minified -> standard.

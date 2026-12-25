@@ -1000,6 +1000,7 @@ function SelfTest:run()
 		self:runV122()
 	self:runV130()
 	self:runV140()
+		self:runV100()
 
 		-- Localization catalogs, live language switch, CJK wrapping and unchanged hit names.
 		clickHit("tab_inspector")
@@ -3524,7 +3525,8 @@ function SelfTest:runV122()
 	p:beginFrame(); p:addEngine(6); p:addScript(3); p:finishFrame(30, 2048, 0.02)
 	p:beginFrame(); p:addEngine(5); p:addScript(1); p:finishFrame(25, 2048, 0.02)
 	check(#p.samples == 1, "time-based sampling emits one sample per interval")
-	check(math.abs(p.samples[1].engine - 15) < 1e-9 and math.abs(p.samples[1].frame - 75) < 1e-9 and p.samples[1].memory == 2, "sampled interval accumulates engine/frame totals and keeps MB memory")
+	check(math.abs(p.samples[1].engine - 5) < 1e-9 and math.abs(p.samples[1].frame - 25) < 1e-9 and math.abs(p.samples[1].fps - 40) < 1e-9 and math.abs(p.samples[1].dt - 0.06) < 1e-9 and p.samples[1].memory == 2, "sampled interval averages engine/frame times and keeps MB memory")
+	check(math.abs(p.sampleDt - 0.01) < 1e-9, "time-based sampling carries the sub-interval remainder")
 	p:setSampleMs(0); p:clear()
 	for i = 1, 6 do p:beginFrame(); p:addEngine(i); p:finishFrame(i * 2, 1024 * (1 + i % 2), 1 / 60) end
 	check(#p.samples == 6, "zero sampling interval records every frame")
@@ -4095,5 +4097,144 @@ function SelfTest:runV140()
 	return true
 end
 
+
+function SelfTest:runV100()
+	local app = self.app
+	local Profile = require("profile")
+	local Utf8 = require("utf8util")
+	local function check(c, m) self:check(c, m) end
+	local function yieldFrame() coroutine.yield("frame") end
+	local function syncWorld()
+		self.T = app.T; self.W = app.T.World; self.worldID = app.worldID
+	end
+	local W = app.T.World
+	local savedDisableProfile = app.profileDisabled
+	app:setLanguage("en")
+	app:loadPreset("Stack"); yieldFrame(); syncWorld()
+	app.running = false; app:storeActiveSession()
+
+	-- UTF-8 safe script editing and UI field editing.
+	local srcCustom = Scripts.read("custom_draw")
+	app:openScriptEditor("custom_draw"); yieldFrame()
+	app:scriptEditorLoad("selftest_utf8", ""); app.scriptEditorOpen = true
+	app:scriptInsertText("你好")
+	check(app.scriptEditor.lines[1] == "你好" and app.scriptEditor.cursorCol == #"你好" + 1, "script editor inserts UTF-8 text")
+	app:scriptBackspace()
+	check(app.scriptEditor.lines[1] == "你" and app.scriptEditor.cursorCol == 4, "script editor backspace removes one UTF-8 character")
+	app:scriptMoveCursor(0, -1, false)
+	check(app.scriptEditor.cursorCol == 1, "script editor cursor moves by UTF-8 character")
+	app:scriptDeleteForward()
+	check(app.scriptEditor.lines[1] == "", "script editor delete removes one UTF-8 character")
+	local oldField = app.ui.activeField
+	local fakeField = { text = "", onCommit = function() end }
+	app.ui.activeField = fakeField
+	app.ui:textinput("你好"); app.ui:keypressed("backspace")
+	check(fakeField.text == "你", "UI field backspace removes one UTF-8 character")
+	app.ui.activeField = oldField
+
+	-- Dirty guard and compile-before-swap script reload.
+	check(app:closeScriptEditor() == false and app.scriptEditorOpen, "dirty script editor refuses to close")
+	app:scriptEditorLoad("custom_draw", srcCustom or ""); app.scriptEditorOpen = true
+	check(app:closeScriptEditor() == true and not app.scriptEditorOpen, "clean script editor closes")
+	Scripts.save("selftest_v100_valid", "function update(dt) end\n")
+	check(app:mountScript("selftest_v100_valid"), "valid script mounts")
+	local oldRuntime = app.session.scriptRuntimes["selftest_v100_valid"]
+	Scripts.save("selftest_v100_valid", "function update(dt)\n")
+	local reloadOk = app:reloadScript("selftest_v100_valid")
+	check(not reloadOk and app:scriptMounted("selftest_v100_valid") and app.session.scriptRuntimes["selftest_v100_valid"] == oldRuntime, "failed script reload keeps previous runtime mounted")
+	app:unmountScript("selftest_v100_valid", true)
+	Scripts.remove("selftest_v100_valid")
+
+	-- Unsafe metatable access is not exposed in the script environment.
+	local envProbe = Scripts.newRuntime(app, app.session, "selftest_v100_env", "return { gm = getmetatable, sm = setmetatable, os = os }")
+	check(envProbe ~= nil and envProbe.env.gm == nil and envProbe.env.sm == nil, "script sandbox omits getmetatable/setmetatable")
+	local ud = Scripts.loadUserdata("return { gm = getmetatable }")
+	check(type(ud) == "table" and ud.gm == nil, "userdata source sandbox omits getmetatable")
+
+	-- Holding a force is cleared by pause/tool/selection/focus/delete changes.
+	app:loadPreset("Stack"); yieldFrame(); syncWorld()
+	app:select("body", 2); app:setTool("push"); app.running = true; app:storeActiveSession()
+	check(app:startForceHold("push", "right") and app.forceHold ~= nil, "force hold starts on selected dynamic body")
+	app:toggleRunning()
+	check(not app.running and app.forceHold == nil, "pausing clears a held force")
+	app:toggleRunning()
+	app:startForceHold("push", "right"); app:setTool("torque")
+	check(app.forceHold == nil, "changing tool clears a held force")
+	app:startForceHold("torque", "ccw"); app:select("collider", 2)
+	check(app.forceHold == nil, "changing selection clears a held force")
+	app:select("body", 2); app:startForceHold("push", "right"); app:focus(false)
+	check(app.forceHold == nil, "focus loss clears a held force")
+	app:select("body", 2); app:startForceHold("push", "right")
+	local tempBody = app:makeBody(app.T.Body.Type.Dynamic, 8, 8, 0)
+	app:select("body", tempBody)
+	app:deleteSelection()
+	check(app.forceHold == nil, "deleting the held body clears the held force")
+	app.running = false; app:storeActiveSession()
+
+	-- Corrupt slot sidecar is rejected before mutating the live scene.
+	app:loadPreset("Stack"); yieldFrame(); syncWorld()
+	local _, _ = nil, nil
+	app:setObjectName("body", 2, "KeepName")
+	local xBefore = W.getBodyPosition(app.worldID, 2)
+	app:saveSlot(2)
+	Savedir.write(Savedir.getRoot(), app:slotFile(2, ".names"), "{not json")
+	check(app:loadSlot(2) == false, "corrupt slot names sidecar fails validation")
+	check(W.getBodyPosition(app.worldID, 2) == xBefore and app:getObjectName("body", 2) == "KeepName", "failed slot load leaves live scene intact")
+	app:deleteSlot(2)
+
+	-- Legacy custom preset debug flags are ignored; invalid settings are rejected.
+	local T = app.T; local w = app.worldID
+	local rec = {
+		version = PresetStore.VERSION, id = "legacy_v100", name = "Legacy V100", engine = app.engineName,
+		worldFlags = 31, world = W.serialize(w, 31), material = T.Material.serialize(),
+		shape = T.Shape.serialize(), layer = T.Layer.serialize(), layerMatrix = app:buildLayerStateData(),
+		names = {}, userdata = { version = 1, kinds = {} }, scripts = {},
+		camera = { x = 0, y = 5, zoom = 42 }, settings = {}, debug = { grid = false },
+	}
+	local validRec = PresetStore.validate(rec, "legacy_v100")
+	check(validRec ~= nil, "legacy preset with debug table validates")
+	local badRec = {}
+	for k, v in pairs(rec) do badRec[k] = v end
+	badRec.settings = { forceSettings = { pushX = -1 } }
+	check(PresetStore.validate(badRec, "legacy_v100") == nil, "invalid force setting is rejected")
+	app.debug.grid = true
+	app.customPresets["legacy_v100"] = rec
+	local applied = app:applyCustomPreset("legacy_v100")
+	check(applied == true and app.debug.grid == true, "custom preset does not modify debug overlay state")
+	app.customPresets["legacy_v100"] = nil
+	app:loadPreset("Stack"); yieldFrame(); syncWorld()
+
+	-- Profile follows the active save root and reconciles live sessions on reload.
+	local base = love.filesystem.getSaveDirectory() .. "/selftest-v100"
+	local rootA, rootB = Savedir.normalizePath(base .. "/root a 存档"), Savedir.normalizePath(base .. "/root b")
+	Savedir.ensureDirectory(rootA); Savedir.ensureDirectory(rootB)
+	local oldRoot = Savedir.getRoot()
+	Savedir.init({ defaultRoot = rootA, configPath = base .. "/settings.json", sourceDir = base .. "/source_settings.json", args = {} })
+	app:refreshUIMetrics()
+	while #app.sessions > 1 do app:closeSession(#app.sessions) end
+	app:loadPreset("Stack"); yieldFrame(); syncWorld()
+	app.profileDisabled = false
+	app.profileEnabled = true
+	app:setTool("torque"); app.debug.grid = false; app.forceSettings.pushX = 77; app:select("body", 2)
+	app:saveProfile(true)
+	local profilePath = Profile.getPath()
+	check(profilePath == Savedir.join(rootA, "profile.json"), "profile lives under the active save root")
+	check(app:createSession("Stack", nil, true) ~= nil and #app.sessions == 2, "extra session created before profile reload")
+	app:setTool("move"); app.debug.grid = true; app.forceSettings.pushX = 12
+	local switched = app:setSaveDirectory(rootA)
+	yieldFrame(); syncWorld()
+	check(switched == true and #app.sessions == 1, "profile reload reconciles live sessions")
+	check(app.tool == "torque" and app.debug.grid == false and app.forceSettings.pushX == 77, "profile reload restores UI/tool state from active root")
+	app:loadPreset("Stack"); yieldFrame(); syncWorld()
+	app.profileDisabled = savedDisableProfile
+	app:setTool("move"); app.debug.grid = true; app.forceSettings.pushX = 12
+	Savedir.remove(rootA, "profile.json"); Savedir.remove(rootB, "profile.json")
+	Savedir.init({ args = {} }); app:refreshUIMetrics()
+	app:loadPreset("Stack"); yieldFrame(); syncWorld()
+	app.running = false; app:storeActiveSession()
+	app:select(nil, nil); app:setLeftTab("worlds"); app.rightTab = "inspector"; app.rightScroll = 0
+	check(type(app.triggerOverlapSets) == "table" or app.triggerOverlapSets == nil, "render overlap state is safe")
+	app:setLanguage("en"); yieldFrame()
+end
 
 return SelfTest

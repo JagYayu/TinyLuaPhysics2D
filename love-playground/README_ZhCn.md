@@ -15,14 +15,14 @@ sleep_watch 示例脚本；另含带 ray_sensors 示例脚本的 Raycast 预设�
 
 > **推荐使用方式：** 下载 [`../dist/TinyLuaPhysics2D-Playground-win64.zip`](../dist/TinyLuaPhysics2D-Playground-win64.zip)，
 > 解压后运行 `TinyLuaPhysics2D-Playground.exe` 即可；它已内置 LOVE 11.5 运行时与两个纯 Lua 引擎构建，
-> 无需安装 LOVE。在本地运行 `python .tools/dev/tools/package_playground.py` 会生成解压好的
+> 无需安装 LOVE。在本地运行 `python tools/package_playground.py` 会生成解压好的
 > `../dist/TinyLuaPhysics2D-Playground-win64/` 文件夹（已被 git 忽略）。下方的源码启动方式
 > 供开发以及 macOS/Linux 用户使用。
 
 游乐场**不内置引擎副本**。启动时 `engine.lua` 会以包含 `main.lua` 的目录为基准，
 读取仓库里的 `../dist/TinyLuaPhysics2D.lua`（standard 构建）或
 `../dist/TinyLuaPhysics2DMinified.lua`（minified 构建）。重新执行
-`python .tools/dev/tools/build.py` 后，重启游乐场或点击工具栏里的构建切换按钮即可加载最新版本。
+`python tools/build.py` 后，重启游乐场或点击工具栏里的构建切换按钮即可加载最新版本。
 
 
 ## 更新记录
@@ -150,7 +150,7 @@ Joints 预设包含 7 个刚体与 4 个关节：天花板距离关节摆球、�
 
 ## 自动检查
 
-标准版与压缩版均通过 45 项 smoke 检查与 **2696 项 selftest 检查**，覆盖 JSON 与主题往返/导出、
+标准版与压缩版均通过 45 项 smoke 检查与 **2745 项 selftest 检查**，覆盖 JSON 与主题往返/导出、
 主题字体与实时字体/字号/界面缩放应用、字体发现与回退、可配置存档目录及其重定向/命令行
 覆盖/损坏配置回退、槽位与批量删除、Bounce 反弹、全部图标绘制检查、拉丁与中日韩字形
 覆盖、主题实时切换、语言切换与 UTF-8 文本适配、打开存档目录、对象重命名/搜索、名称存档、
@@ -158,7 +158,7 @@ Joints 预设包含 7 个刚体与 4 个关节：天花板距离关节摆球、�
 检查器施力/旋转、按住施力与工具物理、层窗口/添加/矩阵/保存、脚本沙盒/回调/错误隔离/指令预算/编辑器、
 脚本存档、对象筛选、修复后的存档目录探测、左侧标签页、配置档案、8 系列性能采样、重置默认值、粗体字体、
 默认 Select 与预设不改变调试叠加、Raycast 预设与 ray_sensors 回调/日志、动态关节创建、Clone Body 深拷贝检查、
-CCD Grid 角点稳定以及独立包运行）
+CCD Grid 角点稳定以及独立包运行），并包含 v1.0.0 审查加固检查：UTF-8 脚本编辑、未保存保护、先编译再替换的重载、损坏槽位不改变当前场景、配置档案/存档根目录切换、旧预设调试隔离、持续施力清理与沙箱/pcall 加固。
 
 完整脚本编辑器、沙盒与 API 参考见 [SCRIPTING_ZhCn.md](SCRIPTING_ZhCn.md)，历史版本更新见 [CHANGELOG_ZhCn.md](CHANGELOG_ZhCn.md)。
 
@@ -184,7 +184,7 @@ CCD Grid 角点稳定以及独立包运行）
   `love-playground/engine/standard.lua` / `minified.lua`。
 - **提示无法设置写入目录（Could not set write directory）**：LOVE 无法创建默认存档目录。
   可在 **保存** 标签页把存档重定向到任意可写绝对路径、启动时加 `--save-dir=<路径>`，或在当前会话把 `APPDATA` 指向本地可写目录。
-- **界面显示的版本过旧**：执行 `python .tools/dev/tools/build.py` 重新构建；游乐场每
+- **界面显示的版本过旧**：执行 `python tools/build.py` 重新构建；游乐场每
   次启动或切换构建时都会从 `dist/` 重新读取。
 - **界面提示引擎错误**：完整堆栈同时写入 LOVE 存档目录下的 `crash.log`（源码目录运行时
   也会写到 `main.lua` 旁边）。

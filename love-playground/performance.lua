@@ -40,6 +40,7 @@ function Performance.new(app)
 	self.sampleFrame = 0
 	self.sampleDt = 0
 	self.sampleReclaimed = 0
+	self.sampleFrames = 0
 	self.frameStart = nil
 	self.previousMemoryMB = nil
 	self.samplePreviousMemoryMB = nil
@@ -129,6 +130,7 @@ function Performance:emitSample(now, frameMs, memoryKB, dt)
 	if #samples > self.capacity then table.remove(samples, 1) end
 	self.sampleEngine, self.sampleScript, self.sampleEngineAllocKB = 0, 0, 0
 	self.sampleFrame, self.sampleDt, self.sampleReclaimed = 0, 0, 0
+	self.sampleFrames = 0
 	self.lastSampleTime = now
 end
 
@@ -154,16 +156,22 @@ function Performance:finishFrame(frameMs, memoryKB, dtSeconds)
 	self.sampleFrame = self.sampleFrame + (tonumber(frameMs) or 0)
 	self.sampleDt = self.sampleDt + dt
 	self.sampleReclaimed = self.sampleReclaimed + reclaimed
+	self.sampleFrames = self.sampleFrames + 1
 	if self.sampleMs > 0 then
-		-- Time-based sampling: record one sample per interval and discard the
-		-- individual frames in between; accumulated totals span the interval.
-		if self.sampleDt * 1000 + 1e-6 < self.sampleMs then return end
+		-- Time-based sampling: emit one aggregated sample per interval. Times
+		-- are averaged per frame so the graphs stay in ms/frame units, and
+		-- the sub-interval remainder is carried so the cadence stays accurate.
+		local interval = self.sampleMs / 1000
+		if self.sampleDt + 1e-6 < interval then return end
+		local frames = math.max(1, self.sampleFrames)
 		local sampleDt = self.sampleDt
-		self:emitSample(now, self.sampleFrame, memoryKB, sampleDt)
-		-- Keep any remainder so the long-term sampling rate stays accurate.
-		self.sampleEngine, self.sampleScript, self.sampleEngineAllocKB = 0, 0, 0
-		self.sampleFrame, self.sampleDt, self.sampleReclaimed = 0, 0, 0
-		self.lastSampleTime = now
+		self.sampleEngine = self.sampleEngine / frames
+		self.sampleScript = self.sampleScript / frames
+		self.sampleEngineAllocKB = self.sampleEngineAllocKB / frames
+		local avgFrame = self.sampleFrame / frames
+		self:emitSample(now, avgFrame, memoryKB, sampleDt)
+		self.sampleDt = math.min(interval, math.max(0, sampleDt - interval))
+		self.sampleFrames = 0
 		return
 	end
 	local sampleDt = dt
@@ -255,6 +263,7 @@ function Performance:clear()
 	self.lastSampleTime = nil
 	self.sampleEngine, self.sampleScript, self.sampleEngineAllocKB = 0, 0, 0
 	self.sampleFrame, self.sampleDt, self.sampleReclaimed = 0, 0, 0
+	self.sampleFrames = 0
 	self.totalReclaimedMB = 0
 	self.totalEngineAllocMB = 0
 	self.gcEvents = 0

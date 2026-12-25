@@ -1,5 +1,37 @@
 # TinyLuaPhysics2D Changelog
 
+## 1.0.0
+
+### Added
+
+- **Full audit pass and release engineering.** Tracked the engine source in `src/` (ten parts), tests in `tests/`, tooling in `tools/` and benchmark data in `benchmarks/`; added `requirements-dev.txt`, `package.json` (development-only luamin/luau-web), `.github/workflows/ci.yml` and [docs/AUDIT.md](AUDIT.md) / [docs/AUDIT_ZhCn.md](AUDIT_ZhCn.md) with the 1.0.0 audit findings, resolved items and deferred work.
+- **Detailed ray hits.** `World.castRayHits` (plus OO `WorldObject:castRayHits` and the script `world.castRayHits`) appends `{ kind, id, fraction, distance, x, y, nx, ny }` tables for every hit, sorted nearest-first (ties by ID, then kind), without clearing the caller's results table.
+
+### Changed
+
+- **Ray casting robustness and zero allocation.** Broadphase ray queries now query both `DynAABBTree` and `SpatialHashMap` and deduplicate collider hits, skip unusable hash spans safely (including infinite distance) and keep a reusable per-world workspace without regrowing hit scratch arrays. After warm-up, `testRay`, `castRayClosest` and `castRay` allocate no per-call tables on LuaJIT and Lua with `collectgarbage` (verified across all 18 runtime/build configurations).
+- **`World.deserialize`** additionally returns the effective section flags (additive; callers ignoring extra returns are unchanged). OO `WorldObject:deserialize` invalidates only wrappers belonging to restored sections and prunes dead body wrappers.
+- **Strict static CCD.** `World.setBodyCCD` on a Static body now raises `static bodies cannot use CCD`; `getBodyCCD` returns false for Static bodies.
+
+### Fixed
+
+- **Joint solver warm starting** no longer applies stale limit or distance impulses after a limit/motor is disabled or re-enabled (limitMode/distanceMode checked and the corresponding impulse reset).
+- **Grid-grid contact feature IDs** include the cell tuple, so identical cell feature numbers in different cell pairs no longer alias during warm starting. `Shape.deserialize` validates every polygon and Grid record before committing, so invalid snapshots cannot partially mutate the registry. CCD scratch is cleared after each step and on world destroy/restore.
+- **OO joint getters** are consistent: Distance limit queries report limits as enabled and `setLimitEnabled` points to `setLimits`; Weld reports that it has no limits or motor; `isMotorEnabled` rejects non-motor joints with a clear error.
+- **Physics Playground audit fixes:** script sandbox uses safe pcall/xpcall wrappers and saves/restores instruction-hook state, and no longer exposes `getmetatable`/`setmetatable` to scripts or userdata source; atomic save-directory writes with backup/rollback, native Win32 directory creation/listing without shell fallback, quoted POSIX commands and a guarded Windows explorer fallback; time-based Performance Monitor sampling uses interval averages and carries the remainder; the profile follows the active save root and reconciles live sessions on root/profile reload; search/filter resets object scroll to the top; UTF-8-safe field and script-editor editing; script editor dirty guards and compile-before-swap reload; atomic slot writes with validation/rollback for slots, duplicate session and clone body; custom presets ignore legacy debug overlays and validate settings; held forces stop on pause/tool/selection/focus/delete; trigger overlap sets and visible-collider culling are cached per frame; remaining dynamic playground logs are localized in English and Simplified Chinese.
+
+### Tests
+
+- Engine suite **5922 passed / 0 failed** across **18 runtime configurations** (standard and minified builds × Lua 5.1–5.5, LuaJIT 2.0/2.1, Luau WASM, strict WOS sandbox) and **36 test files**.
+- LOVE 11.5 Physics Playground smoke **45** and selftest **2745** checks on standard and minified builds (also verified through the packaged `.love` and fused standalone executable).
+- Static gates: code-rule check, bytecode globals audit (zero GSET, whitelisted GGET), StyLua format check, README example runner (English + Chinese) and rockspec lint.
+
+### Notes for upgraders
+
+- `profile.json` now lives under the active save directory (`<save root>/profile.json`), so changing the save directory also switches profiles.
+- The script sandbox intentionally omits `getmetatable`/`setmetatable`; use plain tables and the provided `world`/`draw` APIs.
+- Snapshot format remains v3 with unchanged `WorldFlags`; no migration is required for engine snapshots, profiles or custom presets.
+
 ## 0.14.1
 
 ### Removed

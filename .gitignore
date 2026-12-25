@@ -1,11 +1,20 @@
-# Local toolchain and generated runtime artifacts (Lupa, LuaLS copy, logs)
+# Local caches and toolchains (never required to build the tracked project)
 .tools/
 .user-file-do-not-access/
+node_modules/
+.venv/
+
+# Planning and agent working files (local only)
+.planning/
+.plan-mode/
+
+# Generated standalone folder (the release ZIP is built by tools/package_playground.py)
 dist/TinyLuaPhysics2D-Playground-win64/
 
-# Python bytecode and caches
+# Python / Node caches and logs
 __pycache__/
 *.py[cod]
+*.log
 
 # Editor / OS noise
 .DS_Store

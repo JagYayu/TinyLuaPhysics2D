@@ -11,14 +11,18 @@ local function osName()
 	return "Windows"
 end
 
+local function shellQuote(text)
+	return "'" .. tostring(text):gsub("'", "'\\''") .. "'"
+end
+
 local function buildCommand(path)
 	local name = osName()
 	if name == "Windows" then
 		return string.format('explorer.exe "%s"', tostring(path):gsub("/", "\\"))
 	elseif name == "OS X" then
-		return string.format('open "%s"', tostring(path))
+		return "open " .. shellQuote(path)
 	end
-	return string.format('xdg-open "%s"', tostring(path))
+	return "xdg-open " .. shellQuote(path)
 end
 
 local WINDOWS_CDEF = [[
@@ -58,6 +62,9 @@ local function openWindows(path)
 	if not okFfi then return false, "FFI is unavailable" end
 	local kernel, shell = windowsLibraries(ffi)
 	local function explorerFallback(reason)
+		if osName() == "Windows" and tostring(path):find('[%%&|<>^"\r\n]') then
+			return false, tostring(reason) .. "; explorer fallback skipped unsafe shell characters"
+		end
 		local command = buildCommand(path)
 		local ok, result = pcall(os.execute, command)
 		if ok and (result == true or result == 0) then return true end

@@ -25,7 +25,7 @@ overlays.
 > extract it, and run `TinyLuaPhysics2D-Playground.exe`; it bundles the LOVE 11.5
 > runtime and both pure-Lua engine builds, so no
 > LOVE installation is needed. Running
-> `python .tools/dev/tools/package_playground.py` locally generates the extracted
+> `python tools/package_playground.py` locally generates the extracted
 > `../dist/TinyLuaPhysics2D-Playground-win64/` folder (ignored by git). The source
 > instructions below are for development and for macOS/Linux users.
 
@@ -33,7 +33,7 @@ The playground contains **no copy of the engine**. At startup `engine.lua`
 resolves `../dist/TinyLuaPhysics2D.lua` (standard build) or
 `../dist/TinyLuaPhysics2DMinified.lua` (minified build) relative to the folder
 that contains `main.lua`. Rebuild the distributions with
-`python .tools/dev/tools/build.py` and the playground picks them up on the next
+`python tools/build.py` and the playground picks them up on the next
 launch (or press the build button in the toolbar).
 
 
@@ -215,7 +215,7 @@ prismatic slider, and a welded pair resting on the floor.
 
 ## Automated checks
 
-Standard and minified builds pass 45 smoke checks and **2696 selftest checks**, including JSON and
+Standard and minified builds pass 45 smoke checks and **2745 selftest checks**, including JSON and
 theme round-trips/export, theme typography and live font/font-scale/UI-scale
 application, font discovery and fallback, configurable save directories with
 redirect/CLI-override/corrupt-config fallback, slot and bulk deletion, Bounce
@@ -226,7 +226,7 @@ stepping, session warnings, debug material labels, the Joints preset motion and
 joint overlay, held forces and tool physics, layer modal/adding/matrix/persistence,
 script sandbox/callbacks/error isolation/instruction budget/editor, script save slots,
 object filters, the fixed save-dir probe, left tabs, profile config, 8-series
-monitor sampling, reset defaults, bold fonts, Select-first toolbar and preset debug isolation, Raycast preset and ray_sensors callbacks/logs, dynamic joint creator fields and creation, Clone Body deep-copy checks, CCD Grid-corner settling, and standalone package runs).
+monitor sampling, reset defaults, bold fonts, Select-first toolbar and preset debug isolation, Raycast preset and ray_sensors callbacks/logs, dynamic joint creator fields and creation, Clone Body deep-copy checks, CCD Grid-corner settling, and standalone package runs, plus the v1.0.0 audit hardening checks: UTF-8-safe script editing, dirty-editor guards, compile-before-swap reload, corrupt slot rejection without changing the live scene, profile/save-root switching, legacy preset debug isolation, held-force cleanup and sandbox/pcall hardening).
 
 See [SCRIPTING.md](SCRIPTING.md) for the complete script editor, sandbox and
 API reference, and [CHANGELOG.md](CHANGELOG.md) for older release highlights.
@@ -258,7 +258,7 @@ redirect saves to any absolute writable folder, or start with
   launch with `--save-dir=<path>`, or set `APPDATA` to a local folder for the
   session.
 - **Window opens but shows an older version** — rebuild with
-  `python .tools/dev/tools/build.py`; the playground loads files from
+  `python tools/build.py`; the playground loads files from
   `dist/` on each launch or when you click the build switch.
 - **Engine error in the message area** — the full traceback is also written to
   `crash.log` in the LOVE save directory (and next to `main.lua` when running

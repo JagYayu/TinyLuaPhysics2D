@@ -371,7 +371,7 @@ text in secondary colour. Empty logs show a one-line explanation.
 | `fonts.lua`, `fonts/` | Font discovery from `.ttf`/`.otf`, bundled Noto Sans SC font + OFL license |
 | `savedir.lua` | Configurable save root, path validation, writability probes, atomic-write fallback, config |
 | `icons.lua`, `assets/` | Vector icons and app icon |
-| `selftest.lua`, `smoke.lua` | Automated LOVE checks; selftest 2696 checks across standard/minified pure-Lua builds |
+| `selftest.lua`, `smoke.lua` | Automated LOVE checks; selftest 2745 checks across standard/minified pure-Lua builds |
 
 ## Verification
 
@@ -467,8 +467,9 @@ The engine tracks Dynamic and Kinematic bodies, shaped Static colliders, boundar
 - **Verification.** LOVE smoke 45 / selftest 2687 (native 2689) for standard, minified, native, packaged and fused builds; engine suite 5832 tests across 18 configurations and 36 files.
 
 
-## v0.14.1 pure-Lua builds only
+## v1.0.0 audit hardening and pure-Lua builds only
 
 - The experimental native accelerator, its DLL/wrapper and the UI/CLI native build mode were removed. `engine.lua`, the top bar Build button, profiles and custom presets support only `standard` and `minified`.
 - Legacy `profile.json` and custom presets with `engine = "native"` migrate to `standard`; unknown engine values are rejected.
-- Verification: LOVE smoke 45 / selftest 2696 on standard and minified builds; engine suite 5778 tests across 18 configurations and 35 files.
+- Verification: LOVE smoke 45 / selftest 2745 on standard and minified builds; engine suite 5922 tests across 18 configurations and 36 files.
+- **Audit hardening:** UTF-8-safe field and script-editor editing (`utf8util.lua`); dirty-editor guards on close/switch/new/delete; script reload compiles the replacement before swapping (failures keep the old runtime); script sandbox removes `setmetatable`/`getmetatable` and protects budget errors; atomic slot writes with validation/rollback and corrupt-sidecar pre-checks before changing the live scene; duplicate session and clone body roll back on failure; profile lives under the active save root and reconciles live sessions; time-sampled Performance Monitor uses interval averages; trigger overlays and culling are cached per frame; held forces stop on pause/tool/selection/focus/delete; remaining dynamic logs are localized.

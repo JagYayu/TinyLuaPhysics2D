@@ -32,9 +32,12 @@ end
 
 function Profile.getPath()
 	if state.pathOverride and state.pathOverride ~= "" then return state.pathOverride end
-	local base = (love and love.filesystem and love.filesystem.getSaveDirectory and love.filesystem.getSaveDirectory()) or nil
-	if not base then return "profile.json" end
-	return Savedir.join(base, Profile.FILE)
+	local root = Savedir.getRoot and Savedir.getRoot() or nil
+	if not root or root == "" then
+		root = (love and love.filesystem and love.filesystem.getSaveDirectory and love.filesystem.getSaveDirectory()) or nil
+	end
+	if not root then return "profile.json" end
+	return Savedir.join(root, Profile.FILE)
 end
 
 local DEBUG_KEYS = { "grid", "aabb", "contacts", "normals", "featureIDs", "triggers", "joints", "sleep", "ccd", "velocities", "materials" }

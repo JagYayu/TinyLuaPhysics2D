@@ -67,18 +67,19 @@ old always-fire behavior for that world.
 ## Sandbox environment
 
 Inside a script you can use the standard `assert, error, ipairs, next, pairs,
-pcall, xpcall, select, tonumber, tostring, type, unpack, setmetatable,
-getmetatable, rawget, rawset, rawequal` functions and private copies of `math`,
+pcall, xpcall, select, tonumber, tostring, type, unpack, rawget, rawset,
+rawequal` functions and private copies of `math`,
 `string`, `table`, `utf8` and `bit`. `env._G` points to the script environment.
 
 The following are intentionally **not** available: `os`, `io`, `debug`,
-`require`, `load`/`loadstring`, `package`, `coroutine`, `love`, and the engine
-module table `TLP2D`. Libraries are copies, so modifying them cannot affect the
+`require`, `load`/`loadstring`, `package`, `coroutine`, `love`, `setmetatable`,
+`getmetatable`, and the engine module table `TLP2D`. Libraries are copies, so modifying them cannot affect the
 host. Use only `world.*`, `draw.*`, `log`/`print` and the callbacks.
 
 Scripts run in the LuaJIT interpreter with an instruction budget (400,000
 instructions on mount, 120,000 per callback) so an accidental infinite loop
-cannot freeze the playground. The sandbox is a safety boundary for trusted
+cannot freeze the playground. Script `pcall`/`xpcall` cannot swallow the budget
+error, and the host instruction hook is restored after every callback. The sandbox is a safety boundary for trusted
 local authoring and for protecting the engine from accidental mutation; it is
 not a security boundary for hostile code.
 

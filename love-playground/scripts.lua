@@ -159,19 +159,76 @@ if okJit and type(jitModule) == "table" and type(jitModule.off) == "function" th
 	jitOff = jitModule.off
 end
 
+local BUDGET_ERROR = "script instruction budget exceeded"
+
+local function isBudgetError(err)
+	return type(err) == "string" and string.find(err, BUDGET_ERROR, 1, true) ~= nil
+end
+
+local function packValues(...)
+	local values = { ... }
+	values.n = select("#", ...)
+	return values
+end
+
+local function safePcall(fn, ...)
+	local values = packValues(pcall(fn, ...))
+	if values[1] ~= true and isBudgetError(values[2]) then
+		error(values[2], 0)
+	end
+	return (table.unpack or unpack)(values, 1, values.n)
+end
+
+local function safeXpcall(fn, handler, ...)
+	local values = packValues(xpcall(fn, handler, ...))
+	if values[1] ~= true and isBudgetError(values[2]) then
+		error(values[2], 0)
+	end
+	return (table.unpack or unpack)(values, 1, values.n)
+end
+
 local function runBudget(fn, budget)
 	local hook = function()
-		error("script instruction budget exceeded", 0)
+		error(BUDGET_ERROR, 0)
 	end
-	local ok, result = pcall(function()
-		if debug and debug.sethook then
-			pcall(debug.sethook, hook, "", budget or Scripts.CALLBACK_BUDGET)
+	local oldHook, oldMask, oldCount
+	local hasDebug = type(debug) == "table" and type(debug.sethook) == "function"
+	if hasDebug then
+		if type(debug.gethook) == "function" then
+			oldHook, oldMask, oldCount = debug.gethook()
 		end
-		return fn()
-	end)
-	if debug and debug.sethook then pcall(debug.sethook) end
+		pcall(debug.sethook, hook, "", budget or Scripts.CALLBACK_BUDGET)
+	end
+	local ok, result = pcall(fn)
+	if hasDebug then
+		if oldHook then
+			pcall(debug.sethook, oldHook, oldMask, oldCount)
+		else
+			pcall(debug.sethook)
+		end
+	end
 	if not ok then return nil, tostring(result) end
 	return true, result
+end
+
+local function newSandboxEnv()
+	local env = {}
+	local base = {
+		assert = assert, error = error, ipairs = ipairs, next = next, pairs = pairs,
+		pcall = safePcall, xpcall = safeXpcall, select = select, tonumber = tonumber, tostring = tostring,
+		type = type, unpack = table.unpack or unpack,
+		rawget = rawget, rawset = rawset, rawequal = rawequal,
+	}
+	for k, v in pairs(base) do env[k] = v end
+	for _, libName in ipairs({ "math", "string", "table", "utf8", "bit" }) do
+		local lib = rawget(_G, libName)
+		if type(lib) == "table" then env[libName] = copyLib(lib) end
+	end
+	if type(env.string) == "table" and type(env.string.unpack) == "function" then
+		env.unpack = env.string.unpack
+	end
+	env._G = env
+	return env
 end
 
 local function parseColor(value)
@@ -279,19 +336,7 @@ local function loadUserdata(source)
 	if clean:sub(1, 6) ~= "return" or rest:match("^[%w_]") then
 		return nil, "userdata source must start with 'return'"
 	end
-	local env = {}
-	local base = {
-		assert = assert, error = error, ipairs = ipairs, next = next, pairs = pairs,
-		pcall = pcall, xpcall = xpcall, select = select, tonumber = tonumber, tostring = tostring,
-		type = type, unpack = table.unpack or unpack, setmetatable = setmetatable, getmetatable = getmetatable,
-		rawget = rawget, rawset = rawset, rawequal = rawequal,
-	}
-	for k, v in pairs(base) do env[k] = v end
-	for _, libName in ipairs({ "math", "string", "table", "utf8", "bit" }) do
-		local lib = rawget(_G, libName)
-		if type(lib) == "table" then env[libName] = copyLib(lib) end
-	end
-	env._G = env
+	local env = newSandboxEnv()
 	local chunk, err = load(clean, "@userdata.lua", "t", env)
 	if not chunk then return nil, "load error: " .. tostring(err) end
 	if jitOff then pcall(jitOff, chunk, true) end
@@ -420,6 +465,7 @@ local function makeWorldAPI(app, session, runtime)
 	function api.getJointAnchor2(id) check(); return W.getJointAnchor2(worldID, id) end
 	function api.testRay(x, y, dx, dy, dist, mask, cc, ct) check(); return W.testRay(worldID, x, y, dx, dy, dist, mask, cc, ct) end
 	function api.castRay(x, y, dx, dy, dist, mask, cc, ct, results) check(); return W.castRay(worldID, x, y, dx, dy, dist, mask, cc, ct, results) end
+	function api.castRayHits(x, y, dx, dy, dist, mask, cc, ct, results) check(); return W.castRayHits(worldID, x, y, dx, dy, dist, mask, cc, ct, results) end
 	function api.castRayClosest(x, y, dx, dy, dist, mask, cc, ct) check(); return W.castRayClosest(worldID, x, y, dx, dy, dist, mask, cc, ct) end
 	function api.castRayToPoint(x1, y1, x2, y2, mask, cc, ct) check(); return W.castRayToPoint(worldID, x1, y1, x2, y2, mask, cc, ct) end
 	local function checkKind(kind)
@@ -461,30 +507,13 @@ local function makeWorldAPI(app, session, runtime)
 end
 
 local function makeEnv(app, session, runtime, drawAPI)
-	local env = {}
-	local mathCopy = copyLib(math)
-	local stringCopy = copyLib(string)
-	local tableCopy = copyLib(table)
-	local base = {
-		assert = assert, error = error, ipairs = ipairs, next = next, pairs = pairs,
-		pcall = pcall, xpcall = xpcall, select = select, tonumber = tonumber, tostring = tostring,
-		type = type, unpack = table.unpack or unpack, setmetatable = setmetatable, getmetatable = getmetatable,
-		rawget = rawget, rawset = rawset, rawequal = rawequal,
-	}
-	for k, v in pairs(base) do env[k] = v end
-	env.math = mathCopy
-	env.string = stringCopy
-	env.table = tableCopy
-	if utf8 and type(utf8) == "table" then env.utf8 = copyLib(utf8) end
-	if bit and type(bit) == "table" then env.bit = copyLib(bit) end
-	if type(stringCopy.unpack) == "function" then env.unpack = stringCopy.unpack end
+	local env = newSandboxEnv()
 	env.print = function(...) end
 	local api = makeWorldAPI(app, session, runtime)
 	env.world = api
 	env.draw = drawAPI
 	env.log = api.log
 	env.print = api.log
-	env._G = env
 	return env
 end
 

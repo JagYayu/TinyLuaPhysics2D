@@ -53,16 +53,15 @@ Debug 标签页的**休眠时仍发送 stay 事件**开关对应
 ## 沙盒环境
 
 脚本可用标准函数：`assert, error, ipairs, next, pairs, pcall, xpcall, select,
-tonumber, tostring, type, unpack, setmetatable, getmetatable, rawget, rawset,
-rawequal`，以及 `math`、`string`、`table`、`utf8`、`bit` 的私有副本。
+tonumber, tostring, type, unpack, rawget, rawset, rawequal`，以及 `math`、`string`、`table`、`utf8`、`bit` 的私有副本。
 `env._G` 指向脚本环境。
 
 以下内容**不可用**：`os`、`io`、`debug`、`require`、`load`/`loadstring`、
-`package`、`coroutine`、`love` 以及引擎模块表 `TLP2D`。由于库都是副本，修改它们
+`package`、`coroutine`、`love`、`setmetatable`、`getmetatable` 以及引擎模块表 `TLP2D`。由于库都是副本，修改它们
 不会影响宿主。请只使用 `world.*`、`draw.*`、`log`/`print` 与回调。
 
 脚本以 LuaJIT 解释模式运行并带指令预算（挂载时 400,000 条，每次回调 120,000 条），
-避免意外死循环卡住界面。该沙盒用于保护引擎不被误改，不是针对恶意代码的安全边界。
+避免意外死循环卡住界面。脚本的 `pcall`/`xpcall` 无法吞掉预算错误，每次回调后都会恢复宿主的指令钩子。该沙盒用于保护引擎不被误改，不是针对恶意代码的安全边界。
 
 ## `world` API
 

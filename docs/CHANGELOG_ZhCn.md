@@ -1,5 +1,37 @@
 # TinyLuaPhysics2D 更新日志
 
+## 1.0.0
+
+### 新增
+
+- **完整审查与发布工程化。** 引擎源码迁入 `src/`（十个部分），测试迁入 `tests/`，工具迁入 `tools/`，基准数据迁入 `benchmarks/`；新增 `requirements-dev.txt`、`package.json`（仅开发用的 luamin/luau-web）、`.github/workflows/ci.yml`，以及 [docs/AUDIT.md](AUDIT.md) / [docs/AUDIT_ZhCn.md](AUDIT_ZhCn.md)，记录 1.0.0 审查发现、已修复项与后续事项。
+- **详细射线命中。** `World.castRayHits`（以及 OO `WorldObject:castRayHits` 与脚本 `world.castRayHits`）为每条命中追加 `{ kind, id, fraction, distance, x, y, nx, ny }` 表，按由近到远排序（距离相同按 ID、再按 kind），不清空调用方的结果表。
+
+### 变更
+
+- **射线检测健壮性与零分配。** 宽相射线查询同时查询 `DynAABBTree` 与 `SpatialHashMap` 并对碰撞体结果去重，安全跳过不可用的哈希跨度（含无限距离），并复用每世界工作区且不再反复收缩/增长命中数组。预热后，在支持 `collectgarbage` 的 LuaJIT 与 Lua 运行时中，`testRay`、`castRayClosest`、`castRay` 不会创建每调用临时表（已在全部 18 种运行时/构建配置中验证）。
+- **`World.deserialize`** 额外返回生效的标志位段（向后兼容；忽略额外返回值的调用方不受影响）。OO `WorldObject:deserialize` 仅使对应恢复段的包装器失效，并清理已结束刚体的包装器。
+- **Static 严格禁止 CCD。** 对 Static 刚体调用 `World.setBodyCCD` 会抛出 `static bodies cannot use CCD`；`getBodyCCD` 对 Static 返回 false。
+
+### 修复
+
+- **关节求解热启动**在限制/马达被禁用或重新启用后不再施加过期的限制或距离冲量（检查 limitMode/distanceMode 并重置对应冲量）。
+- **Grid-Grid 接触特征 ID** 现包含单元格元组，不同单元格对中的相同局部特征编号不会在热启动时混淆。`Shape.deserialize` 先校验全部多边形与 Grid 记录再提交，无效快照不会部分修改注册表。CCD 临时数据在每步结束后及世界销毁/恢复时清理。
+- **OO 关节访问器**行为统一：Distance 的限制查询报告为启用，`setLimitEnabled` 指引改用 `setLimits`；Weld 明确报告没有限制或马达；`isMotorEnabled` 对非马达关节抛出清晰错误。
+- **Physics Playground 审查修复：** 脚本沙箱使用安全的 pcall/xpcall 包装并保存/恢复指令钩子状态，不再向脚本或用户数据源码暴露 `getmetatable`/`setmetatable`；存档目录写入原子化（备份回滚），Win32 目录创建/列举不再依赖 shell 命令，POSIX 命令使用引号转义，Windows explorer 回退拒绝危险字符；性能监测的时间采样改为区间平均值并保留余量；配置文件跟随当前存档根目录，重载时协调多世界会话；搜索/筛选后对象列表回到顶部；输入栏与脚本编辑器按 UTF-8 字符编辑；脚本编辑器具备未保存保护，并先编译新版本再替换运行中的脚本；槽位写入、复制会话与克隆刚体均为原子/可回滚，损坏的附属文件在变更前被拒绝；自定义预设忽略旧调试叠加状态并校验设置；暂停/切换工具/选择/失焦/删除时停止持续施力；触发器重叠集合与可见碰撞体裁剪每帧缓存；剩余的动态日志已补齐英文与简体中文本地化。
+
+### 测试
+
+- 引擎测试 **5922 通过 / 0 失败**，覆盖 **18 种运行时配置**（标准版与压缩版 × Lua 5.1–5.5、LuaJIT 2.0/2.1、Luau WASM、严格 WOS 沙箱）与 **36 个测试文件**。
+- LOVE 11.5 Physics Playground 在标准版与压缩版上通过 smoke **45** 项与 selftest **2745** 项（同时验证打包后的 `.love` 与融合独立可执行文件）。
+- 静态检查：代码规范检查、字节码全局变量审计（GSET 为零、GGET 全在白名单）、StyLua 格式检查、README 示例运行（中英文）与 rockspec lint。
+
+### 升级说明
+
+- `profile.json` 现位于当前存档目录（`<存档根目录>/profile.json`），切换存档目录也会切换配置档案。
+- 脚本沙箱有意移除 `getmetatable`/`setmetatable`；请使用普通表与提供的 `world`/`draw` API。
+- 序列化格式仍为 v3，`WorldFlags` 不变；引擎快照、配置档案与自定义预设无需迁移。
+
 ## 0.14.1
 
 ### 移除

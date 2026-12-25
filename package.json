@@ -1,0 +1,10 @@
+{
+  "name": "tinyluaphysics2d-dev",
+  "private": true,
+  "description": "Development-only tooling for TinyLuaPhysics2D (not a runtime dependency of the Lua library).",
+  "license": "WTFPL",
+  "devDependencies": {
+    "luamin": "1.0.4",
+    "luau-web": "1.5.1"
+  }
+}

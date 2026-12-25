@@ -116,27 +116,24 @@ end
 
 local function mkdirp(path)
 	if type(path) ~= "string" or path == "" then return false, "directory path is empty" end
-	local ok, err = probeWritable(path)
+	local ok = probeWritable(path)
 	if ok then return true end
 	if isWindows() then
 		local ffiOk, ffiErr = ensureDirectoryWindows(path)
-		if ffiOk then
-			local ok2, err2 = probeWritable(path)
-			if ok2 then return true end
-			return false, err2 or "directory is not writable"
+		if not ffiOk then
+			return false, ffiErr or "cannot create directory " .. tostring(path)
 		end
-		local command = 'mkdir "' .. path:gsub("/", "\\") .. '" >nul 2>nul'
-		pcall(os.execute, command)
-	else
-		local escaped = path:gsub("'", "'\\''")
-		local command = "mkdir -p '" .. escaped .. "' >/dev/null 2>&1"
-		pcall(os.execute, command)
+		local ok2, err2 = probeWritable(path)
+		if ok2 then return true end
+		return false, err2 or "directory is not writable"
 	end
+	local escaped = path:gsub("'", "'\\''")
+	local command = "mkdir -p '" .. escaped .. "' >/dev/null 2>&1"
+	pcall(os.execute, command)
 	local ok3, err3 = probeWritable(path)
 	if ok3 then return true end
 	return false, err3 or "cannot create directory " .. tostring(path)
 end
-
 function Savedir.ensureDirectory(path)
 	return mkdirp(path)
 end
@@ -216,6 +213,39 @@ function Savedir.exists(root, rel)
 	return false
 end
 
+local function replaceFile(temp, target)
+	local renamed = os.rename(temp, target)
+	if renamed then return true end
+	local backup = target .. ".bak"
+	os.remove(backup)
+	local movedOld = os.rename(target, backup)
+	if not movedOld then
+		os.remove(temp)
+		return nil, "cannot replace " .. tostring(target)
+	end
+	local replaced = os.rename(temp, target)
+	if replaced then
+		os.remove(backup)
+		return true
+	end
+	os.rename(backup, target)
+	os.remove(temp)
+	return nil, "cannot replace " .. tostring(target)
+end
+
+local function writeFileAtomic(path, content)
+	local temp = path .. ".tmp"
+	local file, err = io.open(temp, "wb")
+	if not file then return nil, tostring(err or ("cannot write " .. tostring(path))) end
+	local written, werr = file:write(content)
+	local closed, cerr = file:close()
+	if not written or closed == nil then
+		os.remove(temp)
+		return nil, tostring(werr or cerr or ("cannot write " .. tostring(path)))
+	end
+	return replaceFile(temp, path)
+end
+
 function Savedir.write(root, rel, content)
 	if not root then return nil, "no save directory" end
 	if type(content) ~= "string" then content = tostring(content) end
@@ -225,24 +255,8 @@ function Savedir.write(root, rel, content)
 		local ok, err = mkdirp(parent)
 		if not ok then return nil, err end
 	end
-	local temp = target .. ".tmp"
-	local file, err = io.open(temp, "wb")
-	if not file then return nil, tostring(err or ("cannot write " .. target)) end
-	local written, werr = file:write(content)
-	file:close()
-	if not written then os.remove(temp); return nil, tostring(werr or ("cannot write " .. target)) end
-	local renamed, rerr = os.rename(temp, target)
-	if not renamed then
-		-- Windows rename does not replace an existing file; overwrite in place.
-		local direct, derr = io.open(target, "wb")
-		if not direct then
-			os.remove(temp)
-			return nil, tostring(rerr or derr or ("cannot replace " .. target))
-		end
-		direct:write(content)
-		direct:close()
-		os.remove(temp)
-	end
+	local written, werr = writeFileAtomic(target, content)
+	if not written then return nil, werr end
 	return true
 end
 
@@ -257,28 +271,74 @@ function Savedir.remove(root, rel)
 	return true
 end
 
+local function listDirectoryWindows(dir)
+	local okFfi, ffi = pcall(require, "ffi")
+	if not okFfi then return {} end
+	pcall(ffi.cdef, [[
+		int MultiByteToWideChar(unsigned int CodePage, unsigned long dwFlags, const char* lpMultiByteStr, int cbMultiByte, uint16_t* lpWideCharStr, int cchWideChar);
+		int WideCharToMultiByte(unsigned int CodePage, unsigned long dwFlags, const uint16_t* lpWideCharStr, int cchWideChar, char* lpMultiByteStr, int cbMultiByte, const char* lpDefaultChar, int* lpUsedDefaultChar);
+		intptr_t FindFirstFileW(const uint16_t* lpFileName, void* lpFindFileData);
+		int FindNextFileW(intptr_t hFindFile, void* lpFindFileData);
+		int FindClose(intptr_t hFindFile);
+	]])
+	local function wide(text)
+		local needed = ffi.C.MultiByteToWideChar(65001, 0, text, -1, nil, 0)
+		if needed <= 0 then return nil end
+		local buf = ffi.new("uint16_t[?]", needed)
+		if ffi.C.MultiByteToWideChar(65001, 0, text, -1, buf, needed) <= 0 then return nil end
+		return buf
+	end
+	local pattern = wide(dir:gsub("/", "\\") .. "\\*")
+	if not pattern then return {} end
+	local data = ffi.new("uint8_t[592]")
+	local handle = ffi.C.FindFirstFileW(pattern, data)
+	if handle == -1 then return {} end
+	local entries = {}
+	local namePtr = ffi.cast("uint16_t*", data + 44)
+	local function addCurrent()
+		local len = 0
+		while len < 260 and namePtr[len] ~= 0 do len = len + 1 end
+		if len == 0 then return end
+		local needed = ffi.C.WideCharToMultiByte(65001, 0, namePtr, len, nil, 0, nil, nil)
+		if needed > 0 then
+			local out = ffi.new("char[?]", needed)
+			if ffi.C.WideCharToMultiByte(65001, 0, namePtr, len, out, needed, nil, nil) > 0 then
+				local name = ffi.string(out, needed)
+				if name ~= "." and name ~= ".." then entries[#entries + 1] = name end
+			end
+		end
+	end
+	local firstAttrs = data[0] + data[1] * 256 + data[2] * 65536 + data[3] * 16777216
+	if firstAttrs % 16 < 8 then addCurrent() end
+	while ffi.C.FindNextFileW(handle, data) ~= 0 do
+		local attrs = data[0] + data[1] * 256 + data[2] * 65536 + data[3] * 16777216
+		if attrs % 16 < 8 then addCurrent() end
+	end
+	ffi.C.FindClose(handle)
+	return entries
+end
+
 function Savedir.listDir(root, rel)
 	if not root then return {} end
 	local dir = rel and Savedir.join(root, rel) or root
-	local command
-	if isWindows() then
-		command = 'dir /b /a-d "' .. dir:gsub("/", "\\") .. '" 2>nul'
-	else
-		command = 'ls -1 "' .. dir .. '" 2>/dev/null'
-	end
-	local ok, pipe = pcall(io.popen, command, "r")
-	if not ok or not pipe then return {} end
-	local text = pipe:read("*a") or ""
-	pipe:close()
 	local entries = {}
-	for rawLine in text:gmatch("[^\r\n]+") do
-		local line = trim(rawLine)
-		if line ~= "" then entries[#entries + 1] = line end
+	if isWindows() then
+		entries = listDirectoryWindows(dir)
+	else
+		local escaped = dir:gsub("'", "'\\''")
+		local ok, pipe = pcall(io.popen, "ls -1 '" .. escaped .. "' 2>/dev/null", "r")
+		if ok and pipe then
+			local text = pipe:read("*a") or ""
+			pipe:close()
+			for rawLine in text:gmatch("[^\r\n]+") do
+				local line = trim(rawLine)
+				if line ~= "" then entries[#entries + 1] = line end
+			end
+		end
 	end
 	table.sort(entries)
 	return entries
 end
-
 local function configCandidates()
 	local list = {}
 	if state.configPathOverride then list[#list + 1] = state.configPathOverride end
@@ -304,28 +364,14 @@ function Savedir.persistConfig()
 end
 
 function Savedir.writeFileDirect(path, content)
+	if type(path) ~= "string" or path == "" then return nil, "path is empty" end
+	if type(content) ~= "string" then content = tostring(content) end
 	local parent = path:match("^(.*)[\\/][^\\/]+$")
 	if parent and parent ~= "" then
 		local ok, err = mkdirp(parent)
 		if not ok then return nil, err end
 	end
-	local temp = path .. ".tmp"
-	local file, err = io.open(temp, "wb")
-	if not file then return nil, tostring(err or ("cannot write " .. path)) end
-	file:write(content)
-	file:close()
-	local renamed, rerr = os.rename(temp, path)
-	if not renamed then
-		local direct, derr = io.open(path, "wb")
-		if not direct then
-			os.remove(temp)
-			return nil, tostring(rerr or derr or ("cannot replace " .. path))
-		end
-		direct:write(content)
-		direct:close()
-		os.remove(temp)
-	end
-	return true
+	return writeFileAtomic(path, content)
 end
 
 local function readConfigFile(path)

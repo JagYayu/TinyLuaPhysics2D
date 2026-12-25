@@ -1,4 +1,4 @@
--- TinyLuaPhysics2D v0.14.1
+-- TinyLuaPhysics2D v1.0.0
 -- A tiny 2D physics engine written in pure Lua, licensed under WTFPL.
 -- Original v0.3 by JagYayu; hardening and completion of unfinished modules.
 --
@@ -19,7 +19,7 @@ local physicsInternal = {}
 
 --- Semantic version of the library.
 ---@type string
-TLP2D.version = "0.14.1"
+TLP2D.version = "1.0.0"
 
 --#region Public type definitions
 
@@ -3328,6 +3328,8 @@ do
 		gridState.minT, gridState.maxT = 0, 0
 		gridState.p1x, gridState.p1y, gridState.p1d, gridState.p1f = 0, 0, 0, 0
 		gridState.p2x, gridState.p2y, gridState.p2d, gridState.p2f = 0, 0, 0, 0
+		gridState.p1c, gridState.p1cb, gridState.p1l = 0, 0, 0
+		gridState.p2c, gridState.p2cb, gridState.p2l = 0, 0, 0
 		gridState.refCell = 0
 	end
 
@@ -3340,41 +3342,49 @@ do
 		gridState.refCell = refCell
 	end
 
-	local function gridStateAddPoint(px, py, depth, featureID)
+	local function gridStateAddPoint(px, py, depth, featureID, featureCellA, featureCellB, featureLocal)
 		local tx, ty = -gridState.ny, gridState.nx
 		local t = px * tx + py * ty
+		local ca, cb, fl = featureCellA or 0, featureCellB or 0, featureLocal or 0
 		if gridState.count == 0 then
 			gridState.p1x, gridState.p1y, gridState.p1d, gridState.p1f = px, py, depth, featureID
+			gridState.p1c, gridState.p1cb, gridState.p1l = ca, cb, fl
 			gridState.minT, gridState.maxT = t, t
 			gridState.count = 1
 		elseif gridState.count == 1 then
 			if math_abs(t - gridState.minT) <= 1e-7 then
 				if depth > gridState.p1d then
 					gridState.p1x, gridState.p1y, gridState.p1d, gridState.p1f = px, py, depth, featureID
+					gridState.p1c, gridState.p1cb, gridState.p1l = ca, cb, fl
 				end
 			elseif t < gridState.minT then
 				gridState.p2x, gridState.p2y, gridState.p2d, gridState.p2f =
 					gridState.p1x, gridState.p1y, gridState.p1d, gridState.p1f
+				gridState.p2c, gridState.p2cb, gridState.p2l = gridState.p1c, gridState.p1cb, gridState.p1l
 				gridState.p1x, gridState.p1y, gridState.p1d, gridState.p1f = px, py, depth, featureID
+				gridState.p1c, gridState.p1cb, gridState.p1l = ca, cb, fl
 				gridState.maxT, gridState.minT = gridState.minT, t
 				gridState.count = 2
 			else
 				gridState.p2x, gridState.p2y, gridState.p2d, gridState.p2f = px, py, depth, featureID
+				gridState.p2c, gridState.p2cb, gridState.p2l = ca, cb, fl
 				gridState.maxT = t
 				gridState.count = 2
 			end
 		else
 			if t < gridState.minT then
 				gridState.p1x, gridState.p1y, gridState.p1d, gridState.p1f = px, py, depth, featureID
+				gridState.p1c, gridState.p1cb, gridState.p1l = ca, cb, fl
 				gridState.minT = t
 			elseif t > gridState.maxT then
 				gridState.p2x, gridState.p2y, gridState.p2d, gridState.p2f = px, py, depth, featureID
+				gridState.p2c, gridState.p2cb, gridState.p2l = ca, cb, fl
 				gridState.maxT = t
 			end
 		end
 	end
 
-	local function gridStateAdd(temp, flipNormal, cellBase)
+	local function gridStateAdd(temp, flipNormal, cellBase, gridCellA, gridCellB)
 		if temp.pointCount <= 0 then
 			return
 		end
@@ -3394,7 +3404,16 @@ do
 		end
 		for i = 1, temp.pointCount do
 			local point = temp.points[i]
-			gridStateAddPoint(point.x, point.y, point.depth, cellBase + (point.featureID or i))
+			local localFeature = point.featureID or i
+			gridStateAddPoint(
+				point.x,
+				point.y,
+				point.depth,
+				cellBase + localFeature,
+				gridCellA,
+				gridCellB,
+				localFeature
+			)
 		end
 	end
 
@@ -3413,9 +3432,11 @@ do
 		manifold.pointCount = count
 		local p = manifold.points[1]
 		p.x, p.y, p.depth, p.featureID = gridState.p1x, gridState.p1y, gridState.p1d, gridState.p1f
+		p.gridCellA, p.gridCellB, p.gridLocal = gridState.p1c, gridState.p1cb, gridState.p1l
 		if count == 2 then
 			p = manifold.points[2]
 			p.x, p.y, p.depth, p.featureID = gridState.p2x, gridState.p2y, gridState.p2d, gridState.p2f
+			p.gridCellA, p.gridCellB, p.gridLocal = gridState.p2c, gridState.p2cb, gridState.p2l
 		end
 		return true
 	end
@@ -3510,7 +3531,7 @@ do
 							gridTempManifold
 						)
 					then
-						gridStateAdd(gridTempManifold, false, cellIndex * 100000)
+						gridStateAdd(gridTempManifold, false, cellIndex * 100000, cellIndex, 0)
 					end
 				end
 			end
@@ -3593,7 +3614,13 @@ do
 											gridTempManifold
 										)
 									then
-										gridStateAdd(gridTempManifold, false, cellIndexA * 100000000 + cellIndexB * 100)
+										gridStateAdd(
+											gridTempManifold,
+											false,
+											cellIndexA * 100000000 + cellIndexB * 100,
+											cellIndexA,
+											cellIndexB
+										)
 									end
 								end
 							end
@@ -4488,7 +4515,7 @@ local function shapeValidateGridInput(rows, cols, cells, name)
 	if not isInteger(cols) or cols < 1 then
 		error(string_format("bad argument #2 '%s': positive integer expected got %s", name, tostring(cols)), 3)
 	end
-	if rows * cols > physicsInternal.MAX_GRID_CELLS then
+	if cols > math_floor(physicsInternal.MAX_GRID_CELLS / rows) then
 		error(
 			string_format("bad argument #1 '%s': grid has more than %d cells", name, physicsInternal.MAX_GRID_CELLS),
 			3
@@ -4534,8 +4561,7 @@ function physicsInternal.normalizeGridShapeData(width, height, rows, cols, cells
 	if not isInteger(cols) or cols < 1 then
 		error(string_format("bad argument #%d '%s': cols must be a positive integer", argBase + 3, argName), 2)
 	end
-	local total = rows * cols
-	if total > physicsInternal.MAX_GRID_CELLS then
+	if cols > math_floor(physicsInternal.MAX_GRID_CELLS / rows) then
 		error(
 			string_format(
 				"bad argument #%d '%s': grid has more than %d cells",
@@ -4546,6 +4572,7 @@ function physicsInternal.normalizeGridShapeData(width, height, rows, cols, cells
 			2
 		)
 	end
+	local total = rows * cols
 	if type(cells) ~= "table" then
 		error(string_format("bad argument #%d '%s': cells must be a table of booleans", argBase + 4, argName), 2)
 	end
@@ -4783,16 +4810,6 @@ do
 				)
 			end
 		end
-		for i = 1, count do
-			local record = parsed[i]
-			if not shapePredefinedPolygons[record.id] then
-				shapePredefinedPolygons[record.id] = record
-				shapePredefinedPolygons[record.name] = record
-				if record.id > shapePredefinedPolygonID then
-					shapePredefinedPolygonID = record.id
-				end
-			end
-		end
 		local gridRecords = decoded.grids
 		if gridRecords == nil then
 			gridRecords = {}
@@ -4888,6 +4905,16 @@ do
 							2
 						)
 					end
+				end
+			end
+		end
+		for i = 1, count do
+			local record = parsed[i]
+			if not shapePredefinedPolygons[record.id] then
+				shapePredefinedPolygons[record.id] = record
+				shapePredefinedPolygons[record.name] = record
+				if record.id > shapePredefinedPolygonID then
+					shapePredefinedPolygonID = record.id
 				end
 			end
 		end
@@ -6833,6 +6860,9 @@ do
 							else
 								joint.limitMode = 0
 							end
+							if joint.limitMode == 0 then
+								joint.limitImpulse = 0
+							end
 						end
 					elseif jointType == JOINT_TYPE_DISTANCE then
 						local dx, dy = anchor2X - anchor1X, anchor2Y - anchor1Y
@@ -6857,6 +6887,9 @@ do
 							joint.distanceMode = 3
 						else
 							joint.distanceMode = 0
+						end
+						if joint.distanceMode == 0 then
+							joint.distanceImpulse = 0
 						end
 						joint.limitImpulse, joint.motorImpulse, joint.angleImpulse = 0, 0, 0
 						joint.perpImpulse = 0
@@ -6892,6 +6925,9 @@ do
 							end
 						else
 							joint.limitMode = 0
+						end
+						if joint.limitMode == 0 then
+							joint.limitImpulse = 0
 						end
 					end
 					joint.lastSolvedStep = stepIndex
@@ -6937,7 +6973,7 @@ do
 						if joint.motorEnabled and joint.motorImpulse ~= 0 then
 							jointApplyAngular(body1, body2, invAngular1, invAngular2, joint.motorImpulse)
 						end
-						if joint.limitEnabled and joint.limitImpulse ~= 0 then
+						if joint.limitEnabled and joint.limitMode ~= 0 and joint.limitImpulse ~= 0 then
 							jointApplyAngular(body1, body2, invAngular1, invAngular2, joint.limitImpulse)
 						end
 					end
@@ -6998,7 +7034,7 @@ do
 							axisY * joint.motorImpulse
 						)
 					end
-					if joint.limitEnabled and joint.limitImpulse ~= 0 then
+					if joint.limitEnabled and joint.limitMode ~= 0 and joint.limitImpulse ~= 0 then
 						jointApplyLinear(
 							body1,
 							body2,
@@ -8579,7 +8615,6 @@ else
 	serializerUseDefault()
 end
 
---- Validate an optional WorldFlags argument and return the default 15 when nil.
 --- Validate an optional WorldFlags argument and return the default 31 when nil.
 --- This internal helper lives on physicsInternal so it is not a public member.
 function physicsInternal.serializerValidateFlags(flags, argIndex, level)
@@ -8592,7 +8627,6 @@ function physicsInternal.serializerValidateFlags(flags, argIndex, level)
 	return flags
 end
 
---- Return true when every bit in mask is set in flags (flags are 0..15).
 --- Return true when every bit in mask is set in flags (flags are 0..31).
 physicsInternal.serializerHasFlag = serializerHasFlag
 
@@ -10230,6 +10264,9 @@ end
 function TLP2D.World.destroy(worldID)
 	if worldInternal.worlds[worldID] then
 		worldInternal.worlds[worldID] = nil
+		if worldInternal.clearCCDScratch then
+			worldInternal.clearCCDScratch()
+		end
 		return
 	end
 	if worldID == 0 then
@@ -10640,7 +10677,11 @@ end
 ---@param bodyID TLP2D.BodyID Body ID.
 ---@return boolean ccd True when CCD is enabled.
 function TLP2D.World.getBodyCCD(worldID, bodyID)
-	return worldInternal.getBodyDataOrError(worldID, bodyID)[BODY_DATA_CCD] == true
+	local bodyData = worldInternal.getBodyDataOrError(worldID, bodyID)
+	if bodyData[BODY_DATA_TYPE] == TLP2D_Body_Type_Static then
+		return false
+	end
+	return bodyData[BODY_DATA_CCD] == true
 end
 
 --- Enable or disable CCD for a body. Static bodies cannot use CCD.
@@ -10652,6 +10693,9 @@ function TLP2D.World.setBodyCCD(worldID, bodyID, enabled)
 		error("bad argument #3 'enabled': boolean expected got " .. type(enabled), 2)
 	end
 	local bodyData, worldData = worldInternal.getBodyDataOrError(worldID, bodyID)
+	if bodyData[BODY_DATA_TYPE] == TLP2D_Body_Type_Static then
+		error("bad argument #2 'bodyID': static bodies cannot use CCD", 2)
+	end
 	bodyData[BODY_DATA_CCD] = enabled
 	worldInternal.wakeBodyOrAll(worldData, bodyID)
 end
@@ -12240,6 +12284,9 @@ function worldInternal.createContactRecord(worldData, lowerID, higherID)
 				y = 0,
 				depth = 0,
 				featureID = 0,
+				gridCellA = 0,
+				gridCellB = 0,
+				gridLocal = 0,
 				normalImpulse = 0,
 				tangentImpulse = 0,
 				normalMass = 0,
@@ -12259,6 +12306,9 @@ function worldInternal.createContactRecord(worldData, lowerID, higherID)
 				y = 0,
 				depth = 0,
 				featureID = 0,
+				gridCellA = 0,
+				gridCellB = 0,
+				gridLocal = 0,
 				normalImpulse = 0,
 				tangentImpulse = 0,
 				normalMass = 0,
@@ -12338,17 +12388,34 @@ function worldInternal.deactivateContact(worldData, contact)
 	end
 end
 
+function worldInternal.sameFeature(oldFeatureID, oldCellA, oldCellB, oldLocal, source)
+	local sourceCellA = source.gridCellA or 0
+	local sourceCellB = source.gridCellB or 0
+	local sourceLocal = source.gridLocal or 0
+	if oldCellA ~= 0 or oldCellB ~= 0 then
+		return sourceLocal ~= 0 and oldCellA == sourceCellA and oldCellB == sourceCellB and oldLocal == sourceLocal
+	end
+	if sourceCellA ~= 0 or sourceCellB ~= 0 then
+		return false
+	end
+	return oldFeatureID == source.featureID
+end
+
 function worldInternal.mergeManifold(worldData, contact, manifold)
 	local oldID1, oldNormal1, oldTangent1 = nil, 0, 0
 	local oldID2, oldNormal2, oldTangent2 = nil, 0, 0
+	local oldA1, oldB1, oldL1 = 0, 0, 0
+	local oldA2, oldB2, oldL2 = 0, 0, 0
 	if contact.active then
 		local oldPoint1 = contact.points[1]
 		if oldPoint1 then
 			oldID1, oldNormal1, oldTangent1 = oldPoint1.featureID, oldPoint1.normalImpulse, oldPoint1.tangentImpulse
+			oldA1, oldB1, oldL1 = oldPoint1.gridCellA or 0, oldPoint1.gridCellB or 0, oldPoint1.gridLocal or 0
 		end
 		if contact.pointCount >= 2 then
 			local oldPoint2 = contact.points[2]
 			oldID2, oldNormal2, oldTangent2 = oldPoint2.featureID, oldPoint2.normalImpulse, oldPoint2.tangentImpulse
+			oldA2, oldB2, oldL2 = oldPoint2.gridCellA or 0, oldPoint2.gridCellB or 0, oldPoint2.gridLocal or 0
 		end
 	end
 	contact.normalX = manifold.normalX
@@ -12367,10 +12434,13 @@ function worldInternal.mergeManifold(worldData, contact, manifold)
 		target.y = source.y
 		target.depth = source.depth
 		target.featureID = source.featureID
-		if oldID1 and oldID1 == source.featureID then
+		target.gridCellA = source.gridCellA or 0
+		target.gridCellB = source.gridCellB or 0
+		target.gridLocal = source.gridLocal or 0
+		if oldID1 and worldInternal.sameFeature(oldID1, oldA1, oldB1, oldL1, source) then
 			target.normalImpulse = oldNormal1
 			target.tangentImpulse = oldTangent1
-		elseif oldID2 and oldID2 == source.featureID then
+		elseif oldID2 and worldInternal.sameFeature(oldID2, oldA2, oldB2, oldL2, source) then
 			target.normalImpulse = oldNormal2
 			target.tangentImpulse = oldTangent2
 		else
@@ -12396,6 +12466,10 @@ function worldInternal.buildManifold(contact, manifold, colliderData1, colliderC
 	contact.isCircle2 = isCircle2
 	physicsInternal.colliderEnsureTransform(colliderData1, colliderCache1)
 	physicsInternal.colliderEnsureTransform(colliderData2, colliderCache2)
+	for i = 1, 2 do
+		local scratchPoint = manifold.points[i]
+		scratchPoint.gridCellA, scratchPoint.gridCellB, scratchPoint.gridLocal = 0, 0, 0
+	end
 	local vertices1 = colliderCache1.transformedVertices
 	local vertices2 = colliderCache2.transformedVertices
 	local shapeData1 = colliderData1[COLLIDER_DATA_SHAPE_DATA]
@@ -13925,7 +13999,35 @@ end
 		return nil
 	end
 
+	local function clearScratch()
+		local maps = {
+			startX,
+			startY,
+			startRot,
+			deltaX,
+			deltaY,
+			deltaRot,
+			fraction,
+			bodyRMax,
+			preparedStamp,
+			moverStamp,
+			hitNX,
+			hitNY,
+		}
+		for i = 1, #maps do
+			local map = maps[i]
+			for k in pairs(map) do
+				map[k] = nil
+			end
+		end
+		for i = 1, #phaseTimes do
+			phaseTimes[i] = 0
+		end
+	end
+	worldInternal.clearCCDScratch = clearScratch
+
 	local function step(worldData, deltaTime)
+		clearScratch()
 		local bodiesData = worldData.bodiesData
 		local bodyCaches = worldData.bodyCaches
 		local collidersData = worldData.collidersData
@@ -14300,6 +14402,9 @@ function TLP2D.World.getContacts(worldID)
 				y = point.y,
 				depth = point.depth,
 				featureID = point.featureID,
+				gridCellA = point.gridCellA or 0,
+				gridCellB = point.gridCellB or 0,
+				gridLocal = point.gridLocal or 0,
 				normalImpulse = point.normalImpulse,
 				tangentImpulse = point.tangentImpulse,
 			}
@@ -14348,6 +14453,9 @@ function worldInternal.restoreBoolean(value, label)
 end
 
 function worldInternal.restoreWorld(worldData, envelope, flags)
+	if worldInternal.clearCCDScratch then
+		worldInternal.clearCCDScratch()
+	end
 	local function fail(message)
 		worldInternal.restoreFail(message)
 	end
@@ -15106,6 +15214,7 @@ function TLP2D.World.deserialize(worldID, buffer, flags)
 		effectiveFlags = requestedFlags
 	end
 	worldInternal.restoreWorld(worldData, envelope, effectiveFlags)
+	return effectiveFlags
 end
 
 --#endregion
@@ -15612,7 +15721,14 @@ end
 			hitIDs = {},
 			hitFracs = {},
 			hitKinds = {},
+			hitX = {},
+			hitY = {},
+			hitNX = {},
+			hitNY = {},
 			hitCount = 0,
+			dedupeSeen = {},
+			dedupeStamp = 0,
+			spatialScratch = { seen = {}, stamp = 0 },
 		}
 	end
 
@@ -15630,11 +15746,8 @@ end
 	end
 
 	local function resetWorkspace(ws)
-		for i = 1, ws.hitCount do
-			ws.hitIDs[i] = nil
-			ws.hitFracs[i] = nil
-			ws.hitKinds[i] = nil
-		end
+		-- Hit arrays are parallel scratch storage; only hitCount bounds valid entries.
+		-- Keeping the array slots avoids table regrowth (allocations) on every query.
 		ws.hitCount = 0
 	end
 
@@ -15959,10 +16072,58 @@ end
 			ws.hitIDs[n] = id
 			ws.hitFracs[n] = t
 			ws.hitKinds[n] = kind
+			ws.hitX[n] = hx
+			ws.hitY[n] = hy
+			ws.hitNX[n] = nx
+			ws.hitNY[n] = ny
 		end
 		if not ws.bestT or t < ws.bestT - 1e-12 then
 			ws.bestT, ws.bestNX, ws.bestNY, ws.bestHX, ws.bestHY, ws.bestKind, ws.bestID = t, nx, ny, hx, hy, kind, id
 		end
+	end
+
+	local function rayConsiderElement(
+		ws,
+		element,
+		collidersData,
+		colliderCaches,
+		queryMask,
+		queryAll,
+		ox,
+		oy,
+		dx,
+		dy,
+		maxT,
+		needAll,
+		stamp
+	)
+		local colliderID = element.customData
+		local seen = ws.dedupeSeen
+		if seen[colliderID] == stamp then
+			return 0
+		end
+		seen[colliderID] = stamp
+		local colliderData = collidersData[colliderID]
+		if colliderData then
+			local bodyID = colliderData[COLLIDER_DATA_BODY]
+			local shape = colliderData[COLLIDER_DATA_SHAPE]
+			if
+				bodyID ~= 0
+				and shape ~= TLP2D.Shape.Type.None
+				and maskAllows(queryMask, queryAll, colliderData[COLLIDER_DATA_LAYER_MASK])
+			then
+				local cache = colliderCaches[colliderID]
+				if cache then
+					colliderEnsureTransform(colliderData, cache)
+					local hit, nx, ny, hx, hy =
+						rayShape(shape, colliderData[COLLIDER_DATA_SHAPE_DATA], cache, ox, oy, dx, dy, maxT)
+					if hit then
+						rayConsider(ws, hit, nx, ny, hx, hy, "collider", colliderID, needAll)
+					end
+				end
+			end
+		end
+		return 1
 	end
 
 	-- The implementation above is split into query engine functions to keep
@@ -15988,73 +16149,119 @@ end
 
 		if collideColliders then
 			local tree = worldData.broadphaseTree
+			local spatialHashMap = worldData.spatialHashMap
 			local ex, ey = ox + dx * queryT, oy + dy * queryT
 			local minX, maxX = math_min(ox, ex), math_max(ox, ex)
 			local minY, maxY = math_min(oy, ey), math_max(oy, ey)
-			local count = 0
-			if tree then
-				count = dynTreeQueryInto(tree, minX, minY, maxX, maxY, ws.stack, ws.results)
+			local hashQueryUsable = false
+			if spatialHashMap then
+				local inv = spatialHashMap._invGridSize or 1
+				local gx0, gx1 = math_floor(minX * inv), math_floor(maxX * inv)
+				local gy0, gy1 = math_floor(minY * inv), math_floor(maxY * inv)
+				local span = (gx1 - gx0 + 1) * (gy1 - gy0 + 1)
+				if isNumber(span) and span >= 0 and span <= (spatialHashMap._maximumCells or 0) + 1 then
+					hashQueryUsable = true
+				end
 			end
-			if count > 0 then
+			local collidersData = worldData.collidersData
+			local colliderCaches = worldData.colliderCaches
+			ws.dedupeStamp = ws.dedupeStamp + 1
+			local stamp = ws.dedupeStamp
+			local seen = ws.dedupeSeen
+			local considered = 0
+			if tree then
+				local count = dynTreeQueryInto(tree, minX, minY, maxX, maxY, ws.stack, ws.results)
 				for i = 1, count do
 					local element = ws.results[i]
 					ws.results[i] = nil
-					local colliderID = element.customData
-					local colliderData = worldData.collidersData[colliderID]
-					if colliderData then
-						local bodyID = colliderData[COLLIDER_DATA_BODY]
-						local shape = colliderData[COLLIDER_DATA_SHAPE]
-						if
-							bodyID ~= 0
-							and shape ~= TLP2D.Shape.Type.None
-							and maskAllows(queryMask, queryAll, colliderData[COLLIDER_DATA_LAYER_MASK])
-						then
-							local cache = worldData.colliderCaches[colliderID]
-							if cache then
-								colliderEnsureTransform(colliderData, cache)
-								local hit, nx, ny, hx, hy =
-									rayShape(shape, colliderData[COLLIDER_DATA_SHAPE_DATA], cache, ox, oy, dx, dy, maxT)
-								if hit then
-									rayConsider(ws, hit, nx, ny, hx, hy, "collider", colliderID, needAll)
-									if not needAll and ws.bestT and ws.bestT <= 0 then
-										break
-									end
-								end
-							end
-						end
+					considered = considered
+						+ rayConsiderElement(
+							ws,
+							element,
+							collidersData,
+							colliderCaches,
+							queryMask,
+							queryAll,
+							ox,
+							oy,
+							dx,
+							dy,
+							maxT,
+							needAll,
+							stamp
+						)
+					if not needAll and ws.bestT and ws.bestT <= 0 then
+						break
 					end
 				end
-			else
-				-- Worlds without a populated tree fall back to collider IDs.
+			end
+			if spatialHashMap and hashQueryUsable and (needAll or not ws.bestT or ws.bestT > 0) then
+				-- Hybrid worlds keep static colliders only in the spatial hash;
+				-- always query both structures so a tree hit cannot hide statics.
+				local count = physicsInternal.spatialHashMapQueryInto(
+					spatialHashMap,
+					minX,
+					minY,
+					maxX,
+					maxY,
+					ws.spatialScratch,
+					ws.results
+				)
+				for i = 1, count do
+					local element = ws.results[i]
+					ws.results[i] = nil
+					considered = considered
+						+ rayConsiderElement(
+							ws,
+							element,
+							collidersData,
+							colliderCaches,
+							queryMask,
+							queryAll,
+							ox,
+							oy,
+							dx,
+							dy,
+							maxT,
+							needAll,
+							stamp
+						)
+					if not needAll and ws.bestT and ws.bestT <= 0 then
+						break
+					end
+				end
+			end
+			if (not hashQueryUsable) or (considered == 0 and (not tree or not spatialHashMap)) then
+				-- Minimal fallback for worlds whose broadphase structures are absent.
 				local colliderIDs = worldData.colliderIDs
 				for i = 1, #colliderIDs do
 					local colliderID = colliderIDs[i]
-					local colliderData = worldData.collidersData[colliderID]
-					if
-						colliderData
-						and colliderData[COLLIDER_DATA_BODY] ~= 0
-						and colliderData[COLLIDER_DATA_SHAPE] ~= TLP2D.Shape.Type.None
-						and maskAllows(queryMask, queryAll, colliderData[COLLIDER_DATA_LAYER_MASK])
-					then
-						local cache = worldData.colliderCaches[colliderID]
+					local colliderData = collidersData[colliderID]
+					if colliderData then
+						local cache = colliderCaches[colliderID]
 						if cache then
 							colliderEnsureTransform(colliderData, cache)
 							local aabb = cache.transformedAABB
 							if aabb[3] >= minX and aabb[1] <= maxX and aabb[4] >= minY and aabb[2] <= maxY then
-								local hit, nx, ny, hx, hy = rayShape(
-									colliderData[COLLIDER_DATA_SHAPE],
-									colliderData[COLLIDER_DATA_SHAPE_DATA],
-									cache,
-									ox,
-									oy,
-									dx,
-									dy,
-									maxT
-								)
-								if hit then
-									rayConsider(ws, hit, nx, ny, hx, hy, "collider", colliderID, needAll)
-									if not needAll and ws.bestT and ws.bestT <= 0 then
-										break
+								considered = considered + 1
+								local shape = colliderData[COLLIDER_DATA_SHAPE]
+								if
+									colliderData[COLLIDER_DATA_BODY] ~= 0
+									and shape ~= TLP2D.Shape.Type.None
+									and maskAllows(queryMask, queryAll, colliderData[COLLIDER_DATA_LAYER_MASK])
+								then
+									local hit, nx, ny, hx, hy = rayShape(
+										shape,
+										colliderData[COLLIDER_DATA_SHAPE_DATA],
+										cache,
+										ox,
+										oy,
+										dx,
+										dy,
+										maxT
+									)
+									if hit then
+										rayConsider(ws, hit, nx, ny, hx, hy, "collider", colliderID, needAll)
 									end
 								end
 							end
@@ -16262,17 +16469,93 @@ end
 		local ws = queryRay(worldData, ox, oy, dx, dy, maxT, queryMask, cc, ct, true, false)
 		local n = ws.hitCount
 		-- Insertion sort numeric parallel arrays; n is normally small.
+		local ids, fracs, kinds = ws.hitIDs, ws.hitFracs, ws.hitKinds
+		local xs, ys, nxs, nys = ws.hitX, ws.hitY, ws.hitNX, ws.hitNY
 		for i = 2, n do
-			local id, frac, kind = ws.hitIDs[i], ws.hitFracs[i], ws.hitKinds[i]
+			local id, frac, kind = ids[i], fracs[i], kinds[i]
+			local hx, hy, hnx, hny = xs[i], ys[i], nxs[i], nys[i]
 			local j = i - 1
-			while j >= 1 and (ws.hitFracs[j] > frac or (ws.hitFracs[j] == frac and ws.hitIDs[j] > id)) do
-				ws.hitIDs[j + 1], ws.hitFracs[j + 1], ws.hitKinds[j + 1] = ws.hitIDs[j], ws.hitFracs[j], ws.hitKinds[j]
+			while
+				j >= 1
+				and (fracs[j] > frac or (fracs[j] == frac and (ids[j] > id or (ids[j] == id and kinds[j] > kind))))
+			do
+				ids[j + 1], fracs[j + 1], kinds[j + 1] = ids[j], fracs[j], kinds[j]
+				xs[j + 1], ys[j + 1], nxs[j + 1], nys[j + 1] = xs[j], ys[j], nxs[j], nys[j]
 				j = j - 1
 			end
-			ws.hitIDs[j + 1], ws.hitFracs[j + 1], ws.hitKinds[j + 1] = id, frac, kind
+			ids[j + 1], fracs[j + 1], kinds[j + 1] = id, frac, kind
+			xs[j + 1], ys[j + 1], nxs[j + 1], nys[j + 1] = hx, hy, hnx, hny
 		end
+
 		for i = 1, n do
 			results[#results + 1] = ws.hitIDs[i]
+		end
+		resetWorkspace(ws)
+		return results
+	end
+
+	function TLP2D.World.castRayHits(
+		worldID,
+		x,
+		y,
+		directionX,
+		directionY,
+		distance,
+		layerMask,
+		collideColliders,
+		collideTriggers,
+		results
+	)
+		if results ~= nil and type(results) ~= "table" then
+			error("bad argument #10 'results': table expected", 2)
+		end
+		local worldData, ox, oy, dx, dy, maxT, queryMask, cc, ct = validateQuery(
+			worldID,
+			x,
+			y,
+			directionX,
+			directionY,
+			distance,
+			layerMask,
+			collideColliders,
+			collideTriggers,
+			0
+		)
+		if results == nil then
+			results = {}
+		end
+		local ws = queryRay(worldData, ox, oy, dx, dy, maxT, queryMask, cc, ct, true, true)
+		local n = ws.hitCount
+		local ids, fracs, kinds = ws.hitIDs, ws.hitFracs, ws.hitKinds
+		local xs, ys, nxs, nys = ws.hitX, ws.hitY, ws.hitNX, ws.hitNY
+		for i = 2, n do
+			local id, frac, kind = ids[i], fracs[i], kinds[i]
+			local hx, hy, hnx, hny = xs[i], ys[i], nxs[i], nys[i]
+			local j = i - 1
+			while
+				j >= 1
+				and (fracs[j] > frac or (fracs[j] == frac and (ids[j] > id or (ids[j] == id and kinds[j] > kind))))
+			do
+				ids[j + 1], fracs[j + 1], kinds[j + 1] = ids[j], fracs[j], kinds[j]
+				xs[j + 1], ys[j + 1], nxs[j + 1], nys[j + 1] = xs[j], ys[j], nxs[j], nys[j]
+				j = j - 1
+			end
+			ids[j + 1], fracs[j + 1], kinds[j + 1] = id, frac, kind
+			xs[j + 1], ys[j + 1], nxs[j + 1], nys[j + 1] = hx, hy, hnx, hny
+		end
+
+		for i = 1, n do
+			local hit = {
+				kind = kinds[i],
+				id = ids[i],
+				fraction = maxT == math_huge and 0 or fracs[i] / maxT,
+				distance = fracs[i],
+				x = ws.hitX[i],
+				y = ws.hitY[i],
+				nx = ws.hitNX[i],
+				ny = ws.hitNY[i],
+			}
+			results[#results + 1] = hit
 		end
 		resetWorkspace(ws)
 		return results
@@ -16438,6 +16721,14 @@ if setObjectMetatable then
 		invalidateChildren(worldObject)
 	end
 	local function pruneDeadChildren(worldObject)
+		local bodies = worldObject._bodies
+		for i = #bodies, 1, -1 do
+			local wrapper = bodies[i]
+			if not wrapper:exists() then
+				wrapper._bodyID = 0
+				table.remove(bodies, i)
+			end
+		end
 		local colliders = worldObject._colliders
 		for i = #colliders, 1, -1 do
 			local wrapper = colliders[i]
@@ -16637,6 +16928,30 @@ if setObjectMetatable then
 		)
 	end
 
+	function TLP2D.WorldObject:castRayHits(
+		x,
+		y,
+		directionX,
+		directionY,
+		distance,
+		layerMask,
+		collideColliders,
+		collideTriggers,
+		results
+	)
+		return TLP2D.World.castRayHits(
+			self._worldID,
+			x,
+			y,
+			directionX,
+			directionY,
+			distance,
+			layerMask,
+			collideColliders,
+			collideTriggers,
+			results
+		)
+	end
 	function TLP2D.WorldObject:castRayClosest(
 		x,
 		y,
@@ -16693,8 +17008,36 @@ if setObjectMetatable then
 		invalidateChildren(self)
 	end
 	function TLP2D.WorldObject:deserialize(buffer, flags)
-		TLP2D.World.deserialize(self._worldID, buffer, flags)
-		invalidateChildren(self)
+		local effectiveFlags = TLP2D.World.deserialize(self._worldID, buffer, flags)
+		if type(effectiveFlags) ~= "number" then
+			invalidateChildren(self)
+			return
+		end
+		if math.floor(effectiveFlags / 2) % 2 == 1 then
+			for i = 1, #self._bodies do
+				self._bodies[i]._bodyID = 0
+			end
+			self._bodies = {}
+		end
+		if math.floor(effectiveFlags / 4) % 2 == 1 then
+			for i = 1, #self._colliders do
+				self._colliders[i]._colliderID = 0
+			end
+			self._colliders = {}
+		end
+		if math.floor(effectiveFlags / 8) % 2 == 1 then
+			for i = 1, #self._triggers do
+				self._triggers[i]._triggerID = 0
+			end
+			self._triggers = {}
+		end
+		if math.floor(effectiveFlags / 16) % 2 == 1 then
+			for i = 1, #self._joints do
+				self._joints[i]._jointID = 0
+			end
+			self._joints = {}
+		end
+		pruneDeadChildren(self)
 	end
 	function TLP2D.WorldObject:newStaticBody()
 		return newWorldBody(self, TLP2D.Body.Type.Static)
@@ -16717,6 +17060,7 @@ if setObjectMetatable then
 		return count
 	end
 	function TLP2D.WorldObject:iterateBodies()
+		pruneDeadChildren(self)
 		return ipairs(self._bodies)
 	end
 	function TLP2D.WorldObject:getColliderCount()
@@ -16926,8 +17270,10 @@ if setObjectMetatable then
 			return TLP2D.World.getRevoluteJointLimitEnabled(worldID, jointID)
 		elseif jointType == TLP2D.Joint.Type.Prismatic then
 			return TLP2D.World.getPrismaticJointLimitEnabled(worldID, jointID)
+		elseif jointType == TLP2D.Joint.Type.Distance then
+			return true
 		end
-		return jointType == TLP2D.Joint.Type.Distance
+		error("joint " .. tostring(jointID) .. " is a weld joint and has no limits", 2)
 	end
 	function TLP2D.JointObject:setLimitEnabled(enabled)
 		local worldID, jointID = self._world._worldID, self._jointID
@@ -16938,7 +17284,7 @@ if setObjectMetatable then
 			return TLP2D.World.setPrismaticJointLimitEnabled(worldID, jointID, enabled)
 		end
 		if jointType == TLP2D.Joint.Type.Distance then
-			return
+			error("joint " .. tostring(jointID) .. " distance limits are always enabled; use setLimits", 2)
 		end
 		error("joint " .. tostring(jointID) .. " is a weld joint and has no limit switch", 2)
 	end
@@ -16950,7 +17296,7 @@ if setObjectMetatable then
 		elseif jointType == TLP2D.Joint.Type.Prismatic then
 			return TLP2D.World.getPrismaticJointMotorEnabled(worldID, jointID)
 		end
-		return false
+		error("joint " .. tostring(jointID) .. " is not a motor joint", 2)
 	end
 	function TLP2D.JointObject:setMotorEnabled(enabled)
 		local worldID, jointID = self._world._worldID, self._jointID

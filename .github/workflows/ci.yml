@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install tooling
+        run: |
+          python -m pip install -r requirements-dev.txt
+          npm install
+      - name: Build distributions
+        run: python tools/build.py
+      - name: Check generated distributions are current
+        run: git diff --exit-code -- dist/TinyLuaPhysics2D.lua dist/TinyLuaPhysics2DMinified.lua
+      - name: Code rules and global audit
+        run: |
+          python tools/check_code_rules.py
+          python tools/check_globals.py
+      - name: Engine tests (all runtimes and builds)
+        run: python tests/run_tests.py
+      - name: README examples
+        run: python tools/check_readme_examples.py

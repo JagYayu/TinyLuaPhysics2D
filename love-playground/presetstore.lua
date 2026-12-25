@@ -83,7 +83,25 @@ function PresetStore.validate(data, expectedId, builtinNames)
 	if type(camera) ~= "table" or not validNumber(camera.x) or not validNumber(camera.y) or not validNumber(camera.zoom) or camera.zoom <= 0 then
 		return nil, "invalid preset camera"
 	end
-	if type(data.debug) ~= "table" then return nil, "preset debug flags are missing" end
+	if data.debug ~= nil and type(data.debug) ~= "table" then return nil, "preset debug flags must be a table when present" end
+	if data.settings ~= nil then
+		if type(data.settings) ~= "table" then return nil, "preset settings must be a table" end
+		local settings = data.settings
+		if settings.quietEvents ~= nil and type(settings.quietEvents) ~= "boolean" then return nil, "preset quietEvents must be a boolean" end
+		if settings.tool ~= nil and not ({ move = true, rotate = true, select = true, scale = true, push = true, torque = true })[settings.tool] then
+			return nil, "preset tool is invalid"
+		end
+		if settings.forceSettings ~= nil then
+			if type(settings.forceSettings) ~= "table" then return nil, "preset force settings must be a table" end
+			local validKeys = { pushX = true, pushY = true, torque = true, dragSpring = true, dragDamping = true, torqueSpring = true, torqueDamping = true }
+			for key, value in pairs(settings.forceSettings) do
+				if not validKeys[key] then return nil, "unknown preset force setting: " .. tostring(key) end
+				if type(value) ~= "number" or value ~= value or value == math.huge or value == -math.huge or value < 0 or value > 1000000 then
+					return nil, "invalid preset force setting: " .. tostring(key)
+				end
+			end
+		end
+	end
 	if data.engine == "native" then data.engine = "standard" end
 	if data.engine ~= "standard" and data.engine ~= "minified" then return nil, "invalid preset engine" end
 	if type(data.worldFlags) ~= "number" or data.worldFlags < 1 or data.worldFlags > 31 or data.worldFlags ~= math.floor(data.worldFlags) then
