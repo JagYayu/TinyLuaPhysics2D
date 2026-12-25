@@ -137,6 +137,18 @@ world.getFixedStep() / getBoundary() / setBoundary(minX, minY, maxX, maxY)
 world.getContacts()        -- copy of current contacts array
 ```
 
+**Ray casting**
+
+```lua
+world.testRay(x, y, dx, dy, distance?, layerMask?, collideColliders?, collideTriggers?)
+world.castRayClosest(x, y, dx, dy, distance?, layerMask?, collideColliders?, collideTriggers?)
+-- -> false, or true, hitDistance, fraction, hitX, hitY, normalX, normalY, kind, id
+world.castRay(x, y, dx, dy, distance?, layerMask?, collideColliders?, collideTriggers?, results?)
+world.castRayToPoint(startX, startY, endX, endY, layerMask?, collideColliders?, collideTriggers?)
+```
+
+`castRay` appends unique numeric collider/trigger IDs to `results` (or a new table) in nearest-first order; `kind` is `'collider'` or `'trigger'`. Defaults are infinite distance, all layers, colliders on and triggers off. Circle, Polygon/Rectangle, Point, Line and Grid solid cells are supported; the Raycast preset's `ray_sensors` script is a complete example.
+
 **Colliders and triggers**
 
 ```lua
@@ -252,7 +264,7 @@ end
 ```
 
 Bundled files: `scripts/kinematic_patrol.lua`, `scripts/event_logger.lua`,
-`scripts/custom_draw.lua`, `scripts/sleep_watch.lua`.
+`scripts/custom_draw.lua`, `scripts/sleep_watch.lua`, `scripts/ray_sensors.lua`.
 
 ## Notes and limitations
 

@@ -105,7 +105,21 @@ world.getGravity() / setGravity(x, y)
 world.getIterations() / setIterations(n)
 world.getFixedStep() / getBoundary() / setBoundary(minX, minY, maxX, maxY)
 world.getContacts()        -- 当前接触表的拷贝
+```
 
+**射线检测**
+
+```lua
+world.testRay(x, y, dx, dy, distance?, layerMask?, collideColliders?, collideTriggers?)
+world.castRayClosest(x, y, dx, dy, distance?, layerMask?, collideColliders?, collideTriggers?)
+-- -> 未命中返回 false，否则 true, hitDistance, fraction, hitX, hitY, normalX, normalY, kind, id
+world.castRay(x, y, dx, dy, distance?, layerMask?, collideColliders?, collideTriggers?, results?)
+world.castRayToPoint(startX, startY, endX, endY, layerMask?, collideColliders?, collideTriggers?)
+```
+
+`castRay` 将去重后的数字碰撞体/触发器 ID 按由近到远追加到 `results`（省略时新建表）；`kind` 为 `'collider'` 或 `'trigger'`。默认无限距离、全部层、检测碰撞体、不检测触发器。支持 Circle、Polygon/Rectangle、Point、Line 与 Grid 实心单元格；Raycast 预设的 `ray_sensors` 脚本是完整示例。
+
+```lua
 -- 碰撞体与触发器
 world.getColliderBody(id) / getColliderShape(id) / getColliderShapeData(id)
 world.getColliderLocalPosition(id) / setColliderLocalPosition(id, x, y)
@@ -213,7 +227,7 @@ end
 ```
 
 内置示例：`scripts/kinematic_patrol.lua`、`scripts/event_logger.lua`、
-`scripts/custom_draw.lua`、`scripts/sleep_watch.lua`。
+`scripts/custom_draw.lua`、`scripts/sleep_watch.lua`、`scripts/ray_sensors.lua`。
 
 ## 说明与限制
 

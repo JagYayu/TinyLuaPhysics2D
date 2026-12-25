@@ -147,17 +147,36 @@ local function jointTypeLabel(T, jointType)
 	return tostring(jointType)
 end
 
+local JOINT_DRAFT_TYPES = { "Distance", "Revolute", "Weld", "Prismatic" }
+
+local function newJointDraft()
+	return {
+		typeName = "Distance",
+		bodyA = "",
+		bodyB = "",
+		anchor1X = "", anchor1Y = "",
+		anchor2X = "", anchor2Y = "",
+		collideConnected = false,
+		length = "", minLength = "", maxLength = "",
+		limitEnabled = false, lowerLimit = "0", upperLimit = "0",
+		motorEnabled = false, motorSpeed = "0", maxMotor = "0",
+		axisX = "1", axisY = "0",
+	}
+end
+
 function App.new(options)
 	options = options or {}
 	local self = setmetatable({}, App)
 	self.engineName = options.engine or "standard"
 	if self.engineName ~= "minified" and self.engineName ~= "native" then self.engineName = "standard" end
 	self.debug = copyPlainData(App.DEBUG_DEFAULTS)
-	self.tool = "move"
+	self.tool = "select"
 	self.rightTab = "inspector"
 	self.leftTab = "worlds"
 	self.leftScrollTabs = { worlds = 0, presets = 0, objects = 0 }
 	self.forceSettings = copyPlainData(App.TOOL_DEFAULTS)
+	self.jointDraft = newJointDraft()
+	self.jointCreatorOpen = false
 	self.mouseScreenX = nil
 	self.mouseScreenY = nil
 	self.forceHold = nil
@@ -688,6 +707,8 @@ function App:loadPreset(name)
 	for _, map in pairs(self.objectLayers) do for id in pairs(map) do map[id] = nil end end
 	if self.scriptMounts then for key in pairs(self.scriptMounts) do self.scriptMounts[key] = nil end end
 	if self.scriptRuntimes then for key in pairs(self.scriptRuntimes) do self.scriptRuntimes[key] = nil end end
+	self.jointDraft = newJointDraft()
+	self.jointCreatorOpen = false
 	local preset = self.presets[name] or self.presets[self.presetOrder[1]]
 	self.currentPreset = preset.name
 	self.presetNameInput = ""
@@ -701,13 +722,13 @@ function App:loadPreset(name)
 	self:applySettings(preset.settings or {})
 	preset.build(self)
 	self.camera.x, self.camera.y, self.camera.zoom = preset.camera.x, preset.camera.y, preset.camera.zoom
-	if preset.debug then
-		for key, value in pairs(preset.debug) do self.debug[key] = value end
-	end
 	self:syncBoundaryInputs()
 	self:refreshLists()
 	self:refreshStats()
 	self:storeActiveSession()
+	if preset.mounts then
+		for _, scriptName in ipairs(preset.mounts) do self:mountScript(scriptName, true) end
+	end
 	local displayName = preset.name == "Performance" and "Perf Test" or preset.name
 	self:addLog(I18n.t("Loaded preset '%s': %s", I18n.t(displayName), I18n.t(preset.description)), UI.theme.accent)
 end
@@ -1332,7 +1353,7 @@ end
 local VALID_TOOLS = { move = true, rotate = true, select = true, scale = true, push = true, torque = true }
 
 function App:setTool(tool)
-	if not VALID_TOOLS[tool] then tool = "move" end
+	if not VALID_TOOLS[tool] then tool = "select" end
 	self.tool = tool
 	self.drag = nil
 	self:addLog(I18n.t("Tool: %s", tool), UI.theme.muted)
@@ -1497,7 +1518,7 @@ function App:clearProfile()
 	self.profileLoaded = nil
 	for key, defaultValue in pairs(App.DEBUG_DEFAULTS) do self.debug[key] = defaultValue end
 	for key, defaultValue in pairs(App.TOOL_DEFAULTS) do self.forceSettings[key] = defaultValue end
-	self.tool = "move"
+	self.tool = "select"
 	self.rightTab = "inspector"
 	self:setLeftTab("worlds")
 	self.objectFilter = "all"
@@ -2301,6 +2322,235 @@ function App:restoreLayerStateData(data)
 			end
 		end
 	end
+end
+
+function App:setJointDraftType(typeName)
+	if not self.jointDraft then self.jointDraft = newJointDraft() end
+	for _, name in ipairs(JOINT_DRAFT_TYPES) do
+		if name == typeName then
+			self.jointDraft.typeName = typeName
+			return true
+		end
+	end
+	return false
+end
+
+function App:setJointDraftField(field, text)
+	if not self.jointDraft then self.jointDraft = newJointDraft() end
+	if field == "bodyA" or field == "bodyB" or field == "anchor1X" or field == "anchor1Y" or field == "anchor2X" or field == "anchor2Y"
+		or field == "length" or field == "minLength" or field == "maxLength"
+		or field == "lowerLimit" or field == "upperLimit" or field == "motorSpeed" or field == "maxMotor"
+		or field == "axisX" or field == "axisY" then
+		self.jointDraft[field] = trim(text or "")
+		return true
+	end
+	return false
+end
+
+function App:toggleJointCreator()
+	self.jointCreatorOpen = not self.jointCreatorOpen
+	return self.jointCreatorOpen
+end
+
+function App:toggleJointDraftField(field)
+	if not self.jointDraft then self.jointDraft = newJointDraft() end
+	if field == "collideConnected" or field == "limitEnabled" or field == "motorEnabled" then
+		self.jointDraft[field] = not self.jointDraft[field]
+		return true
+	end
+	return false
+end
+
+function App:pickJointDraftBody(slot)
+	if not self.jointDraft then self.jointDraft = newJointDraft() end
+	local bodyID = self:selectedBodyID()
+	if not bodyID then
+		self:addLog(I18n.t("Select a body first."), UI.theme.yellow)
+		return nil
+	end
+	if slot == "A" or slot == "a" or slot == 1 then
+		self.jointDraft.bodyA = tostring(bodyID)
+	else
+		self.jointDraft.bodyB = tostring(bodyID)
+	end
+	if self.ui then self.ui:beginFrame() end
+	return bodyID
+end
+
+function App:createJointFromDraft()
+	local T, W, w = self.T, self.T.World, self.worldID
+	local draft = self.jointDraft or newJointDraft()
+	local types = T and T.Joint and T.Joint.Type
+	local jointType = types and types[draft.typeName]
+	if not jointType then
+		self:addLog(I18n.t("Create joint failed: %s", I18n.t("Invalid joint type")), UI.theme.red)
+		return nil
+	end
+	local ok, result = pcall(function()
+		local function parseNumberField(text, label, default)
+			local raw = trim(text or "")
+			if raw == "" then return default end
+			local value = parseNumber(raw)
+			if not value then error(I18n.t("%s must be a finite number.", label)) end
+			return value
+		end
+		local function parseBodyField(text, label)
+			local raw = trim(text or "")
+			if raw == "" then return 0 end
+			local id = parseIntegerText(raw)
+			if not id or id < 0 then error(I18n.t("%s must be a non-negative integer body ID.", label)) end
+			if id > 0 and not W.hasBody(w, id) then error(I18n.t("%s body #%d does not exist.", label, id)) end
+			return id
+		end
+		local function parseAnchorPair(xText, yText, label)
+			local xs, ys = trim(xText or ""), trim(yText or "")
+			if xs == "" and ys == "" then return nil, nil end
+			if xs == "" or ys == "" then error(I18n.t("%s X and Y must both be filled or both left blank.", label)) end
+			local ax, ay = parseNumber(xs), parseNumber(ys)
+			if not ax or not ay then error(I18n.t("%s must contain finite coordinates.", label)) end
+			return ax, ay
+		end
+		local bodyID1 = parseBodyField(draft.bodyA, I18n.t("Body A"))
+		local bodyID2 = parseBodyField(draft.bodyB, I18n.t("Body B"))
+		if bodyID1 == 0 and bodyID2 == 0 then error(I18n.t("At least one endpoint must be a body.")) end
+		if bodyID1 ~= 0 and bodyID1 == bodyID2 then error(I18n.t("Body A and Body B must be different.")) end
+		local options = { collideConnected = draft.collideConnected == true }
+		local a1x, a1y = parseAnchorPair(draft.anchor1X, draft.anchor1Y, I18n.t("Anchor 1"))
+		local a2x, a2y = parseAnchorPair(draft.anchor2X, draft.anchor2Y, I18n.t("Anchor 2"))
+		if bodyID1 == 0 and not a1x then error(I18n.t("World endpoints require anchor coordinates.")) end
+		if bodyID2 == 0 and not a2x then error(I18n.t("World endpoints require anchor coordinates.")) end
+		if a1x then options.anchor1X, options.anchor1Y = a1x, a1y end
+		if a2x then options.anchor2X, options.anchor2Y = a2x, a2y end
+		if draft.typeName == "Distance" then
+			local lengthText, minText, maxText = trim(draft.length or ""), trim(draft.minLength or ""), trim(draft.maxLength or "")
+			if lengthText ~= "" and (minText ~= "" or maxText ~= "") then error(I18n.t("Use Length or Min/Max length, not both.")) end
+			if lengthText ~= "" then
+				local length = parseNumber(lengthText)
+				if not length then error(I18n.t("Length must be a finite number.")) end
+				options.length = length
+			else
+				local minLength = minText ~= "" and parseNumber(minText) or nil
+				local maxLength = maxText ~= "" and parseNumber(maxText) or nil
+				if minText ~= "" and not minLength then error(I18n.t("Min length must be a finite number.")) end
+				if maxText ~= "" and not maxLength then error(I18n.t("Max length must be a finite number.")) end
+				if minLength then options.minLength = minLength end
+				if maxLength then options.maxLength = maxLength end
+			end
+		elseif draft.typeName == "Revolute" or draft.typeName == "Prismatic" then
+			options.enableLimit = draft.limitEnabled == true
+			options.enableMotor = draft.motorEnabled == true
+			if draft.typeName == "Revolute" then
+				options.lowerAngle = parseNumberField(draft.lowerLimit, I18n.t("Lower limit"), 0)
+				options.upperAngle = parseNumberField(draft.upperLimit, I18n.t("Upper limit"), 0)
+				options.motorSpeed = parseNumberField(draft.motorSpeed, I18n.t("Motor speed"), 0)
+				options.maxMotorTorque = parseNumberField(draft.maxMotor, I18n.t("Max motor"), 0)
+			else
+				local ax = parseNumberField(draft.axisX, I18n.t("Axis X"), 1)
+				local ay = parseNumberField(draft.axisY, I18n.t("Axis Y"), 0)
+				if ax == 0 and ay == 0 then error(I18n.t("Prismatic axis must be non-zero.")) end
+				options.axisX, options.axisY = ax, ay
+				options.lowerTranslation = parseNumberField(draft.lowerLimit, I18n.t("Lower limit"), 0)
+				options.upperTranslation = parseNumberField(draft.upperLimit, I18n.t("Upper limit"), 0)
+				options.motorSpeed = parseNumberField(draft.motorSpeed, I18n.t("Motor speed"), 0)
+				options.maxMotorForce = parseNumberField(draft.maxMotor, I18n.t("Max motor"), 0)
+			end
+		end
+		return W.createJoint(w, jointType, bodyID1, bodyID2, options)
+	end)
+	if not ok then
+		self:addLog(I18n.t("Create joint failed: %s", tostring(result)), UI.theme.red)
+		return nil
+	end
+	local jointID = result
+	self:select("joint", jointID)
+	self:refreshLists()
+	self:refreshStats()
+	self:storeActiveSession()
+	local b1, b2 = W.getJointBodies(w, jointID)
+	self:addLog(I18n.t("Created %s joint #%d (B%d <-> B%d).", jointTypeLabel(T, jointType), jointID, b1 or 0, b2 or 0), UI.theme.accent)
+	return jointID
+end
+
+function App:cloneBody(bodyID)
+	local T, W, w = self.T, self.T.World, self.worldID
+	if not (w and W.exists(w)) or not W.hasBody(w, bodyID) then
+		self:addLog(I18n.t("Clone body failed: %s", I18n.t("Body not found")), UI.theme.red)
+		return nil
+	end
+	if not self.names then self.names = { body = {}, collider = {}, trigger = {}, joint = {} } end
+	if not self.userdata then self.userdata = { body = {}, collider = {}, trigger = {}, joint = {} } end
+	if not self.userdataSources then self.userdataSources = { body = {}, collider = {}, trigger = {}, joint = {} } end
+	local ok, result = pcall(function()
+		local bodyType = W.getBodyType(w, bodyID)
+		local x, y = W.getBodyPosition(w, bodyID)
+		local rotation = W.getBodyRotation(w, bodyID)
+		local newBodyID = self:makeBody(bodyType, x, y, rotation)
+		local vx, vy = W.getBodyVelocity(w, bodyID)
+		W.setBodyVelocity(w, newBodyID, vx, vy)
+		W.setBodyAngularVelocity(w, newBodyID, W.getBodyAngularVelocity(w, bodyID))
+		W.setBodyCCD(w, newBodyID, W.getBodyCCD(w, bodyID))
+		W.setBodySerializable(w, newBodyID, W.getBodySerializable(w, bodyID))
+		local function copyMeta(kind, sourceID, targetID)
+			if self.names[kind] and self.names[kind][sourceID] then self.names[kind][targetID] = self.names[kind][sourceID] end
+			if self.userdataSources[kind] and self.userdataSources[kind][sourceID] then
+				self.userdataSources[kind][targetID] = self.userdataSources[kind][sourceID]
+				self.userdata[kind] = self.userdata[kind] or {}
+				self.userdata[kind][targetID] = copyPlainData(self.userdata[kind][sourceID])
+			end
+		end
+		copyMeta("body", bodyID, newBodyID)
+		local sourceColliders, sourceTriggers = {}, {}
+		for cid in W.iterateColliderIDs(w) do
+			if W.getColliderBody(w, cid) == bodyID then sourceColliders[#sourceColliders + 1] = cid end
+		end
+		for tid in W.iterateTriggerIDs(w) do
+			if W.getTriggerBody(w, tid) == bodyID then sourceTriggers[#sourceTriggers + 1] = tid end
+		end
+		for _, cid in ipairs(sourceColliders) do
+			do
+				local shape = W.getColliderShape(w, cid)
+				local shapeData = W.getColliderShapeData(w, cid)
+				local lx, ly = W.getColliderLocalPosition(w, cid)
+				local lr = W.getColliderLocalRotation(w, cid)
+				local nc = W.createCollider(w)
+				W.setColliderBody(w, nc, newBodyID, lx, ly, lr)
+				W.setColliderShape(w, nc, shape, shapeData)
+				W.setColliderMaterial(w, nc, W.getColliderMaterial(w, cid))
+				W.setColliderLayerMask(w, nc, W.getColliderLayerMask(w, cid))
+				W.setColliderSerializable(w, nc, W.getColliderSerializable(w, cid))
+				self.objectLayers.collider[nc] = self:getObjectLayer("collider", cid)
+				copyMeta("collider", cid, nc)
+			end
+		end
+		for _, tid in ipairs(sourceTriggers) do
+			do
+				local shape = W.getTriggerShape(w, tid)
+				local shapeData = W.getTriggerShapeData(w, tid)
+				local lx, ly = W.getTriggerLocalPosition(w, tid)
+				local lr = W.getTriggerLocalRotation(w, tid)
+				local nt = W.createTrigger(w)
+				W.setTriggerBody(w, nt, newBodyID, lx, ly, lr)
+				W.setTriggerShape(w, nt, shape, shapeData)
+				W.setTriggerLayerMask(w, nt, W.getTriggerLayerMask(w, tid))
+				W.setTriggerSerializable(w, nt, W.getTriggerSerializable(w, tid))
+				self.objectLayers.trigger[nt] = self:getObjectLayer("trigger", tid)
+				copyMeta("trigger", tid, nt)
+			end
+		end
+		return newBodyID
+	end)
+	if not ok then
+		self:addLog(I18n.t("Clone body failed: %s", tostring(result)), UI.theme.red)
+		self:refreshLists(); self:refreshStats()
+		return nil
+	end
+	local newBodyID = result
+	self:select("body", newBodyID)
+	self:refreshLists()
+	self:refreshStats()
+	self:storeActiveSession()
+	self:addLog(I18n.t("Cloned body #%d as #%d", bodyID, newBodyID), UI.theme.accent)
+	return newBodyID
 end
 
 function App:deleteSelection()
@@ -3986,10 +4236,8 @@ function App:collectPresetSettings()
 		quietEvents = self.session and self.session.logQuiet == true or false,
 		tool = self.tool,
 		forceSettings = {},
-		debug = {},
 		stayEvents = W.getSleepingStayEvents(w),
 	}
-	for key, value in pairs(self.debug or {}) do settings.debug[key] = value == true end
 	for key, value in pairs(self.forceSettings or {}) do settings.forceSettings[key] = value end
 	return settings
 end
@@ -4063,7 +4311,6 @@ function App:saveCurrentAsPreset()
 		}
 	end)
 	if not ok then self:addLog(I18n.t("Save preset failed: %s", tostring(record)), UI.theme.red); return false end
-	for key, value in pairs(record.settings.debug or {}) do record.debug[key] = value end
 	local existingIds = {}
 	local ids = self:reloadCustomPresetIds()
 	for _, id in ipairs(ids) do existingIds[id] = true end
@@ -4198,12 +4445,9 @@ function App:applyCustomPreset(name)
 	end
 	local camera = record.camera or {}
 	self.camera.x, self.camera.y, self.camera.zoom = tonumber(camera.x) or 0, tonumber(camera.y) or 4, tonumber(camera.zoom) or 42
-	for key, value in pairs(record.debug or {}) do
-		if type(value) == "boolean" then self.debug[key] = value end
-	end
 	local settings = record.settings or {}
 	if self.session then self.session.logQuiet = settings.quietEvents == true end
-	if settings.tool and ({ move = true, rotate = true, push = true, torque = true, scale = true })[settings.tool] then self.tool = settings.tool end
+	if settings.tool and VALID_TOOLS[settings.tool] then self.tool = settings.tool end
 	if type(settings.forceSettings) == "table" then
 		for key, value in pairs(settings.forceSettings) do
 			if type(value) == "number" and value == value and value >= 0 then self.forceSettings[key] = value end
@@ -4386,7 +4630,6 @@ Presets.CCD = {
 	name = "CCD",
 	description = "Fast projectiles: CCD enabled on the left, disabled on the right.",
 	camera = { x = 0, y = 7.5, zoom = 32 },
-	debug = { ccd = true, velocities = true },
 	settings = { gravityX = 0, gravityY = 0, gridSize = 2, maximumCells = 4096, broadphase = "hybrid", velocityIterations = 8, fixedStep = 1 / 60, maxSubSteps = 8, sleepingEnabled = false, boundary = { -12, -2, 12, 17 } },
 	build = function(app)
 		local T, W, w = app.T, app.T.World, app.worldID
@@ -4436,6 +4679,34 @@ Presets.Grid = {
 		end
 	end,
 }
+Presets.Raycast = {
+	name = "Raycast",
+	description = "Raycast sensors: a kinematic probe sweeps rays across obstacles, a grid and a trigger.",
+	camera = { x = 0, y = 5.5, zoom = 38 },
+	mounts = { "ray_sensors" },
+	settings = { gravityX = 0, gravityY = -9.81, gridSize = 2, maximumCells = 4096, broadphase = "hybrid", velocityIterations = 8, positionIterations = 4, fixedStep = 1 / 60, maxSubSteps = 8, sleepingEnabled = true, boundary = { -14, -2, 14, 13 } },
+	build = function(app)
+		local T, W, w = app.T, app.T.World, app.worldID
+		local floor = app:makeBody(T.Body.Type.Static, 0, 0, 0)
+		app:attachCollider(floor, T.Shape.Type.Rectangle, { 36, 2 }, "Stone", 0, 0, 0, "World")
+		local pillar = app:makeBody(T.Body.Type.Static, -5, 3.6, 0)
+		app:attachCollider(pillar, T.Shape.Type.Circle, 1.2, "Stone", 0, 0, 0, "World")
+		local tilted = app:makeBody(T.Body.Type.Static, 0, 3.2, 0.22)
+		app:attachCollider(tilted, T.Shape.Type.Rectangle, { 3.6, 1.3 }, "Stone", 0, 0, 0, "World")
+		local grid = app:makeBody(T.Body.Type.Static, 6, 4.5, 0)
+		app:attachCollider(grid, T.Shape.Type.Grid, { width = 5, height = 3, rows = 3, cols = 5, cells = {
+			true, false, true, true, false,
+			true, true, true, false, true,
+			true, true, true, true, true,
+		} }, "Stone", 0, 0, 0, "World")
+		local probe = app:makeBody(T.Body.Type.Kinematic, -8, 7, 0)
+		app:attachCollider(probe, T.Shape.Type.Circle, 0.35, "Rubber", 0, 0, 0, "Default")
+		local target = app:makeBody(T.Body.Type.Dynamic, 9.5, 3, 0)
+		app:attachCollider(target, T.Shape.Type.Circle, 0.5, "Bouncy", 0, 0, 0, "Default")
+		local sensorBody = app:makeBody(T.Body.Type.Static, 8, 7.5, 0)
+		app:attachTrigger(sensorBody, T.Shape.Type.Rectangle, { 3, 2.4 }, 0, 0, 0, "Trigger")
+	end,
+}
 Presets.Performance = {
 	name = "Performance",
 	description = "240 dynamic circles and boxes rolling over a dense field of 10,000 static bodies.",
@@ -4480,8 +4751,8 @@ Presets.Performance = {
 		end
 	end,
 }
-App.builtinPresetOrder = { "Stack", "Pyramid", "Pile", "Bounce", "Joints", "Sensors", "CCD", "Grid", "Performance" }
-App.presetOrder = { "Stack", "Pyramid", "Pile", "Bounce", "Joints", "Sensors", "CCD", "Grid", "Performance" }
+App.builtinPresetOrder = { "Stack", "Pyramid", "Pile", "Bounce", "Joints", "Sensors", "CCD", "Grid", "Raycast", "Performance" }
+App.presetOrder = { "Stack", "Pyramid", "Pile", "Bounce", "Joints", "Sensors", "CCD", "Grid", "Raycast", "Performance" }
 App.presets = Presets
 
 return App

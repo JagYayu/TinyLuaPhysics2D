@@ -421,7 +421,7 @@ function SelfTest:run()
 	-- All presets: counts, settings and rendering with overlays.
 	local expectations = {
 		Stack = { 6, 6, 0 }, Pyramid = { 16, 16, 0 }, Pile = { 13, 13, 0 },
-		Bounce = { 11, 11, 0 }, Joints = { 7, 7, 0 }, Sensors = { 4, 4, 2 }, CCD = { 4, 4, 0 }, Grid = { 9, 9, 0 }, Performance = { 10240, 10240, 0 },
+		Bounce = { 11, 11, 0 }, Joints = { 7, 7, 0 }, Sensors = { 4, 4, 2 }, CCD = { 4, 4, 0 }, Grid = { 9, 9, 0 }, Raycast = { 7, 6, 1 }, Performance = { 10240, 10240, 0 },
 	}
 	for _, name in ipairs(app.presetOrder) do
 		app:loadPreset(name)
@@ -999,6 +999,7 @@ function SelfTest:run()
 		self:runV121()
 		self:runV122()
 	self:runV130()
+	self:runV140()
 
 		-- Localization catalogs, live language switch, CJK wrapping and unchanged hit names.
 		clickHit("tab_inspector")
@@ -3590,7 +3591,7 @@ function SelfTest:runV122()
 	check(app.debug.grid == false and app.forceSettings.pushX == 19 and app.leftTab == "objects", "profile Load button restores saved state")
 	clickHit("profile_clear"); yieldFrame()
 	check(Savedir.exists(profilePath) == false, "profile Clear button deletes profile file")
-	check(app.debug.grid == app.DEBUG_DEFAULTS.grid and app.forceSettings.pushX == app.TOOL_DEFAULTS.pushX and app.tool == "move" and app.leftTab == "worlds", "profile clear resets profile-managed UI state")
+	check(app.debug.grid == app.DEBUG_DEFAULTS.grid and app.forceSettings.pushX == app.TOOL_DEFAULTS.pushX and app.tool == "select" and app.leftTab == "worlds", "profile clear resets profile-managed UI state")
 	-- A profile written by saveProfile survives a fresh read and sanitizes invalid fields.
 	app.debug.grid = false; app:saveProfile(true)
 	local data = Profile.read()
@@ -3689,13 +3690,13 @@ function SelfTest:runV130()
 	app.leftTab = "worlds"; app.rightTab = "inspector"; app.rightScroll = 0; yieldFrame()
 	local panelsSrc = love.filesystem.read("panels.lua") or ""
 	local order = {}
-	for _, label in ipairs({ "Move", "Rotate", "Select", "Scale", "Drag", "Torque" }) do
+	for _, label in ipairs({ "Select", "Move", "Rotate", "Scale", "Drag", "Torque" }) do
 		local pos = panelsSrc:find('short("' .. label .. '"', 1, true)
 		order[#order + 1] = pos or 0
 	end
 	local ordered = true
 	for i = 2, #order do if order[i] == 0 or order[i] <= order[i - 1] then ordered = false end end
-	check(ordered, "toolbar order is Move, Rotate, Select, Scale, Drag, Torque")
+	check(ordered, "toolbar order is Select, Move, Rotate, Scale, Drag, Torque")
 	for _, hitName in ipairs({ "tool_move", "tool_rotate", "tool_select", "tool_scale", "tool_push", "tool_torque" }) do
 		check(visibleHit(hitName) ~= nil, "toolbar exposes " .. hitName)
 	end
@@ -3818,5 +3819,270 @@ function SelfTest:runV130()
 	yieldFrame()
 	return true
 end
+
+function SelfTest:runV140()
+	local app = self.app
+	local Profile = require("profile")
+	local I18n = require("i18n")
+	local Layout = require("layout")
+	local function check(c, m) self:check(c, m) end
+	local function yieldFrame() coroutine.yield("frame") end
+	local function syncWorld()
+		self.T = app.T; self.W = app.T.World; self.worldID = app.worldID
+	end
+	local function findHit(name)
+		for i = #app.ui.hits, 1, -1 do
+			if app.ui.hits[i].name == name then return app.ui.hits[i] end
+		end
+		return nil
+	end
+	local function visibleHit(name)
+		local hit = findHit(name)
+		if not hit then return nil end
+		if hit.clip then
+			local x1 = math.max(hit.x, hit.clip.x)
+			local y1 = math.max(hit.y, hit.clip.y)
+			local x2 = math.min(hit.x + hit.w, hit.clip.x + hit.clip.w)
+			local y2 = math.min(hit.y + hit.h, hit.clip.y + hit.clip.h)
+			if x2 <= x1 + 1 or y2 <= y1 + 1 then return nil end
+		end
+		return hit
+	end
+	local function clickHit(name)
+		if switchLeftTabForHit then switchLeftTabForHit(app, name, yieldFrame) end
+		local hit = visibleHit(name)
+		local width, height = love.graphics.getDimensions()
+		local layout = Layout.compute(width, height)
+		for _ = 1, 80 do
+			if hit then break end
+			local raw = findHit(name)
+			if not raw or not raw.clip then break end
+			local delta = 0
+			if raw.y + raw.h > raw.clip.y + raw.clip.h then delta = raw.y + raw.h - (raw.clip.y + raw.clip.h) + 4
+			elseif raw.y < raw.clip.y then delta = raw.y - raw.clip.y - 4 end
+			if delta == 0 then break end
+			if math.abs(raw.clip.x - math.floor(layout.right.x)) <= 2 then
+				app.rightScroll = math.max(0, math.min(app.rightScrollMax or 0, (app.rightScroll or 0) + delta))
+			elseif math.abs(raw.clip.x - math.floor(layout.left.x)) <= 2 then
+				app.leftScroll = math.max(0, math.min(app.leftScrollMax or 0, (app.leftScroll or 0) + delta))
+			else break end
+			yieldFrame()
+			hit = visibleHit(name)
+		end
+		check(hit ~= nil, "missing visible UI hit '" .. tostring(name) .. "'")
+		if not hit then return nil end
+		local x1, y1, x2, y2 = hit.x, hit.y, hit.x + hit.w, hit.y + hit.h
+		if hit.clip then
+			x1 = math.max(x1, hit.clip.x); y1 = math.max(y1, hit.clip.y)
+			x2 = math.min(x2, hit.clip.x + hit.clip.w); y2 = math.min(y2, hit.clip.y + hit.clip.h)
+		end
+		app:mousepressed((x1 + x2) * 0.5, (y1 + y2) * 0.5, 1)
+		yieldFrame()
+		return hit
+	end
+	local function setFieldViaUI(name, value)
+		clickHit(name)
+		local field = app.ui.activeField
+		if not field then check(false, "field became active for " .. tostring(name)); return end
+		for _ = 1, #field.text do app:keypressed("backspace") end
+		app:textinput(tostring(value))
+		app:keypressed("return")
+		yieldFrame()
+	end
+	local function hasLog(needle)
+		for i = #app.eventLog, 1, -1 do
+			local entry = app.eventLog[i]
+			local text = type(entry) == "table" and (entry.text or entry.message or "") or tostring(entry)
+			if tostring(text):find(needle, 1, true) then return true end
+		end
+		return false
+	end
+
+	-- Defaults and preset metadata.
+	check(Profile.defaultData().tool == "select", "v0.14 profile default tool is Select")
+	local rcIdx, perfIdx
+	for i, name in ipairs(app.presetOrder) do
+		if name == "Raycast" then rcIdx = i end
+		if name == "Performance" then perfIdx = i end
+	end
+	check(rcIdx ~= nil and perfIdx ~= nil and rcIdx < perfIdx, "Raycast preset is registered before Performance")
+	check(app.presets.CCD.debug == nil and app.presets.CCD.settings.debug == nil, "CCD preset no longer injects debug state")
+	local debugCopy = {}
+	for k, v in pairs(app.debug) do debugCopy[k] = v end
+	for k in pairs(debugCopy) do app.debug[k] = false end
+	app.debug.grid = true; app.debug.contacts = false; app.debug.ccd = true; app.debug.materials = true; app.debug.joints = false
+	for _, name in ipairs({ "CCD", "Raycast", "Grid", "Stack" }) do
+		app:loadPreset(name); yieldFrame(); syncWorld()
+		check(app.debug.grid == true and app.debug.contacts == false and app.debug.ccd == true and app.debug.materials == true and app.debug.joints == false, "loading preset " .. name .. " leaves debug overlays unchanged")
+	end
+
+	-- Raycast preset auto-mounts the sensor script, logs results and renders.
+	app:loadPreset("Raycast"); yieldFrame(); syncWorld()
+	check(#app.bodyList == 7 and #app.colliderList == 6 and #app.triggerList == 1, "Raycast preset scene counts")
+	local rayMounted = false
+	for _, scriptName in ipairs(app.scriptMounts or {}) do if scriptName == "ray_sensors" then rayMounted = true end end
+	check(rayMounted, "Raycast preset auto-mounts ray_sensors")
+	local rayRuntime = app.scriptRuntimes and app.scriptRuntimes.ray_sensors
+	check(rayRuntime ~= nil and rayRuntime.disabled ~= true, "ray_sensors runtime is active after loading Raycast preset")
+	app.running = true; app:storeActiveSession()
+	for _ = 1, 75 do app:update(1 / 60) end
+	yieldFrame()
+	check(hasLog("raycast sweep:"), "ray_sensors logs raycast results")
+	check(hasLog("hits"), "ray_sensors log reports hit count")
+	check(rayRuntime ~= nil and rayRuntime.disabled ~= true, "ray_sensors keeps running without script errors")
+	local W, w = app.T.World, app.worldID
+	check(W.testRay(w, 0, 5, 0, -1, 20, -1, true, true) == true, "raycast API is available in Raycast preset")
+	local hit, dist, fraction, hx, hy, nx, ny, kind, hitID = W.castRayClosest(w, 0, 5, 0, -1, 20)
+	check(hit == true and type(dist) == "number" and dist > 0 and kind ~= nil, "castRayClosest reports nearest raycast hit")
+	app.running = false; app:storeActiveSession()
+
+	-- Dynamic joint creator UI.
+	app:loadPreset("Stack"); yieldFrame(); syncWorld(); app.running = false; app:storeActiveSession()
+	W, w = app.T.World, app.worldID
+	app:setLeftTab("objects"); app.leftScroll = 0; app.rightTab = "inspector"; app.rightScroll = 0
+	app.debug.grid = true; yieldFrame()
+	check(findHit("joint_creator_toggle") ~= nil, "Objects tab has joint creator toggle")
+	check(findHit("joint_draft_body_a") == nil, "joint creator fields are collapsed by default")
+	clickHit("joint_creator_toggle")
+	check(app.jointCreatorOpen == true and findHit("joint_draft_body_a") ~= nil and findHit("joint_draft_create") ~= nil, "joint creator opens with fields and Create button")
+	local T = app.T
+	local jointsBefore = #app.jointList
+	clickHit("joint_draft_type_Distance")
+	setFieldViaUI("joint_draft_body_a", "2")
+	setFieldViaUI("joint_draft_body_b", "3")
+	setFieldViaUI("joint_draft_length", "1.5")
+	clickHit("joint_draft_create")
+	check(#app.jointList == jointsBefore + 1 and app.selection.kind == "joint", "joint creator creates a Distance joint and selects it")
+	local jid = app.selection.id
+	local minL, maxL = W.getDistanceJointLimits(w, jid)
+	check(W.getJointType(w, jid) == T.Joint.Type.Distance and math.abs(minL - 1.5) < 1e-9 and math.abs(maxL - 1.5) < 1e-9, "Distance joint honors created options")
+	-- World endpoint without anchor fails with a clear log and creates nothing.
+	setFieldViaUI("joint_draft_body_a", "0")
+	setFieldViaUI("joint_draft_body_b", "2")
+	setFieldViaUI("joint_draft_length", "")
+	local beforeFail = #app.jointList
+	clickHit("joint_draft_create")
+	check(#app.jointList == beforeFail and hasLog("Create joint failed"), "world endpoint without anchor is rejected")
+	setFieldViaUI("joint_draft_anchor1_x", "0")
+	setFieldViaUI("joint_draft_anchor1_y", "8")
+	clickHit("joint_draft_create")
+	check(#app.jointList == beforeFail + 1, "world endpoint joint is created once anchors are provided")
+	-- Pick buttons fill Body A/B from selection.
+	app:select("body", 2); app:setLeftTab("objects"); yieldFrame()
+	clickHit("joint_draft_pick_a")
+	app:select("body", 3); app:setLeftTab("objects"); yieldFrame()
+	clickHit("joint_draft_pick_b")
+	check(app.jointDraft.bodyA == "2" and app.jointDraft.bodyB == "3", "joint creator pick buttons copy selected body IDs")
+	-- Revolute limits and motor.
+	clickHit("joint_draft_type_Revolute")
+	setFieldViaUI("joint_draft_anchor1_x", ""); setFieldViaUI("joint_draft_anchor1_y", "")
+	clickHit("joint_draft_limit")
+	setFieldViaUI("joint_draft_lower_limit", "-0.5"); setFieldViaUI("joint_draft_upper_limit", "0.5")
+	clickHit("joint_draft_motor")
+	setFieldViaUI("joint_draft_motor_speed", "2"); setFieldViaUI("joint_draft_max_motor", "10")
+	clickHit("joint_draft_create")
+	local rj = app.selection.id
+	check(W.getJointType(w, rj) == T.Joint.Type.Revolute and W.getRevoluteJointLimitEnabled(w, rj) == true and W.getRevoluteJointMotorEnabled(w, rj) == true, "joint creator creates a Revolute joint with limits and motor")
+	local loA, upA = W.getRevoluteJointLimits(w, rj)
+	local ms, mt = W.getRevoluteJointMotor(w, rj)
+	check(math.abs(loA + 0.5) < 1e-9 and math.abs(upA - 0.5) < 1e-9 and math.abs(ms - 2) < 1e-9 and math.abs(mt - 10) < 1e-9, "Revolute creator options match values")
+	-- Prismatic axis, limits and motor.
+	clickHit("joint_draft_type_Prismatic")
+	setFieldViaUI("joint_draft_axis_x", "1"); setFieldViaUI("joint_draft_axis_y", "0")
+	if not app.jointDraft.limitEnabled then clickHit("joint_draft_limit") end
+	setFieldViaUI("joint_draft_lower_limit", "-1"); setFieldViaUI("joint_draft_upper_limit", "1")
+	if not app.jointDraft.motorEnabled then clickHit("joint_draft_motor") end
+	setFieldViaUI("joint_draft_motor_speed", "1.5"); setFieldViaUI("joint_draft_max_motor", "25")
+	clickHit("joint_draft_create")
+	local pj = app.selection.id
+	local ax, ay = W.getPrismaticJointAxis(w, pj)
+	check(W.getJointType(w, pj) == T.Joint.Type.Prismatic and W.getPrismaticJointLimitEnabled(w, pj) == true and W.getPrismaticJointMotorEnabled(w, pj) == true, "joint creator creates a Prismatic joint with axis, limits and motor")
+	local plo, pup = W.getPrismaticJointLimits(w, pj)
+	local pms, pmf = W.getPrismaticJointMotor(w, pj)
+	check(math.abs(plo + 1) < 1e-9 and math.abs(pup - 1) < 1e-9 and math.abs(pms - 1.5) < 1e-9 and math.abs(pmf - 25) < 1e-9 and math.abs(ax) > 0.5, "Prismatic creator options match values")
+	-- Weld creator using another pair.
+	clickHit("joint_draft_type_Weld")
+	setFieldViaUI("joint_draft_body_a", "4"); setFieldViaUI("joint_draft_body_b", "5")
+	setFieldViaUI("joint_draft_anchor1_x", ""); setFieldViaUI("joint_draft_anchor1_y", "")
+	clickHit("joint_draft_create")
+	check(W.getJointType(w, app.selection.id) == T.Joint.Type.Weld, "joint creator creates a Weld joint")
+	-- Duplicate bodies are rejected.
+	clickHit("joint_draft_type_Distance")
+	setFieldViaUI("joint_draft_body_a", "2"); setFieldViaUI("joint_draft_body_b", "2")
+	local beforeDup = #app.jointList
+	clickHit("joint_draft_create")
+	check(#app.jointList == beforeDup, "joint creator rejects identical body endpoints")
+	-- Closing the creator hides its fields.
+	app.leftScroll = 0; yieldFrame()
+	clickHit("joint_creator_toggle")
+	check(app.jointCreatorOpen == false and findHit("joint_draft_create") == nil, "joint creator toggle collapses the section")
+
+	-- Body clone with colliders, triggers, names, userdata and velocity.
+	app:loadPreset("Stack"); yieldFrame(); syncWorld(); app.running = false; app:storeActiveSession()
+	local W2, w2 = app.T.World, app.worldID
+	W2.setBodyVelocity(w2, 2, 1.5, -0.5)
+	W2.setBodyAngularVelocity(w2, 2, 0.7)
+	W2.setBodyCCD(w2, 2, true)
+	app:setObjectName("body", 2, "CloneSource")
+	app:setObjectUserdata("body", 2, "return { tag = 'orig', nested = { n = 2 } }")
+	app:setObjectName("collider", 2, "ColSrc")
+	local trigID = app:attachTrigger(2, app.T.Shape.Type.Rectangle, { 1.2, 0.8 }, 0, 0, 0, "Default")
+	app:setObjectName("trigger", trigID, "TrigSrc")
+	app:refreshLists(); app:refreshStats()
+	local bodiesBefore, collidersBefore, triggersBefore = #app.bodyList, #app.colliderList, #app.triggerList
+	app:select("body", 2); app.rightTab = "inspector"; app.rightScroll = 0; yieldFrame()
+	clickHit("clone_body")
+	local cloneID = app.selection.id
+	check(app.selection.kind == "body" and cloneID ~= nil and cloneID ~= 2, "Clone Body button selects the new body")
+	check(#app.bodyList == bodiesBefore + 1 and #app.colliderList == collidersBefore + 1 and #app.triggerList == triggersBefore + 1, "cloning duplicates body, collider and trigger")
+	local px1, py1 = W2.getBodyPosition(w2, 2)
+	local px2, py2 = W2.getBodyPosition(w2, cloneID)
+	local rot1, rot2 = W2.getBodyRotation(w2, 2), W2.getBodyRotation(w2, cloneID)
+	local vx1, vy1 = W2.getBodyVelocity(w2, 2); local vx2, vy2 = W2.getBodyVelocity(w2, cloneID)
+	local av1, av2 = W2.getBodyAngularVelocity(w2, 2), W2.getBodyAngularVelocity(w2, cloneID)
+	check(math.abs(px1-px2) < 1e-9 and math.abs(py1-py2) < 1e-9 and math.abs(rot1-rot2) < 1e-9, "clone keeps transform")
+	check(math.abs(vx1-vx2) < 1e-9 and math.abs(vy1-vy2) < 1e-9 and math.abs(av1-av2) < 1e-9, "clone keeps velocity")
+	check(W2.getBodyType(w2, cloneID) == W2.getBodyType(w2, 2) and W2.getBodyCCD(w2, cloneID) == true, "clone keeps body type and CCD")
+	check(#W2.getBodyJointIDs(w2, cloneID) == 0, "clone does not copy joints")
+	local cloneCol, origCol
+	for cid in W2.iterateColliderIDs(w2) do
+		if W2.getColliderBody(w2, cid) == cloneID then cloneCol = cid end
+		if cid == 2 then origCol = cid end
+	end
+	check(cloneCol ~= nil and W2.getColliderShape(w2, cloneCol) == W2.getColliderShape(w2, origCol), "clone copies collider shape")
+	local clx, cly = W2.getColliderLocalPosition(w2, cloneCol)
+	local olx, oly = W2.getColliderLocalPosition(w2, origCol)
+	check(math.abs(clx-olx) < 1e-9 and math.abs(cly-oly) < 1e-9 and W2.getColliderMaterial(w2, cloneCol) == W2.getColliderMaterial(w2, origCol) and W2.getColliderLayerMask(w2, cloneCol) == W2.getColliderLayerMask(w2, origCol), "clone copies collider local pose, material and mask")
+	check(app:getObjectName("collider", cloneCol) == "ColSrc" and app:getObjectName("body", cloneID) == "CloneSource", "clone copies body and collider names")
+	local cloneTrig
+	for tid in W2.iterateTriggerIDs(w2) do if W2.getTriggerBody(w2, tid) == cloneID then cloneTrig = tid end end
+	check(cloneTrig ~= nil and W2.getTriggerShape(w2, cloneTrig) == app.T.Shape.Type.Rectangle and app:getObjectName("trigger", cloneTrig) == "TrigSrc", "clone copies triggers, names and shape")
+	local ud = app.userdata.body[cloneID]
+	check(type(ud) == "table" and ud.tag == "orig" and ud.nested ~= nil and ud.nested.n == 2, "clone copies parsed userdata")
+	if type(ud) == "table" and ud.nested then ud.nested.n = 99 end
+	check(app.userdata.body[2].nested.n == 2, "cloned userdata is a deep copy")
+	check(app.debug and app.debug.grid == true, "clone does not wipe debug state")
+	-- Clone of a jointed body does not inherit joints; original keeps its own.
+	app:loadPreset("Joints"); yieldFrame(); syncWorld(); app.running = false; app:storeActiveSession()
+	local W3, w3 = app.T.World, app.worldID
+	local origJointCount = #W3.getBodyJointIDs(w3, 3)
+	check(origJointCount > 0, "Joints preset body 3 has a joint")
+	local clone2 = app:cloneBody(3)
+	check(clone2 ~= nil and #W3.getBodyJointIDs(w3, clone2) == 0 and #W3.getBodyJointIDs(w3, 3) == origJointCount, "cloning a jointed body leaves joints on the original only")
+	-- Locale keys used by the new UI exist in both catalogs.
+	for _, key in ipairs({ "Raycast", "JOINT CREATOR", "Create joint", "Clone Body", "Open joint creator" }) do
+		check(type(I18n.strings.en[key]) == "string" and type(I18n.strings.zh_cn[key]) == "string", "v0.14 localization key: " .. key)
+	end
+
+	-- Cleanup.
+	for k, v in pairs(debugCopy) do app.debug[k] = v end
+	app:setLanguage("en")
+	app:loadPreset("Stack"); yieldFrame(); syncWorld(); app.running = false; app:storeActiveSession()
+	app:setTool("select"); app:setLeftTab("worlds"); app.leftScroll = 0; app.rightTab = "inspector"; app.rightScroll = 0
+	app:select(nil, nil)
+	yieldFrame()
+	return true
+end
+
 
 return SelfTest

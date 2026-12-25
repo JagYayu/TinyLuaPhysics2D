@@ -6,10 +6,10 @@
 
 **轻量、零依赖、纯 Lua 实现的 2D 刚体物理引擎。**
 
-[![Version](https://img.shields.io/badge/version-0.13.0-2563eb.svg)](docs/CHANGELOG_ZhCn.md)
+[![Version](https://img.shields.io/badge/version-0.14.0-2563eb.svg)](docs/CHANGELOG_ZhCn.md)
 [![Lua](https://img.shields.io/badge/Lua-5.1%20%7C%205.2%20%7C%205.3%20%7C%205.4%20%7C%205.5%20%7C%20LuaJIT%20%7C%20Luau-2d79c7.svg)](#兼容性与验证)
 [![License](https://img.shields.io/badge/license-WTFPL-16a34a.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-5598%20passing-22c55e.svg)](#兼容性与验证)
+[![Tests](https://img.shields.io/badge/tests-5832%20passing-22c55e.svg)](#兼容性与验证)
 
 [English](README.md) · **简体中文**
 
@@ -17,25 +17,17 @@
 
 ---
 
-TinyLuaPhysics2D 以单个纯 Lua 文件交付，适合需要紧凑、易于嵌入的物理核心的游戏与模拟项目，也可以直接运行在 Crypt of the NecroDancer（WOS）模组的受限 Lua 沙箱中，并支持 LuaJIT、Lua 5.1–5.5 与 Luau。当前版本：**0.13.0**，基于 [WTFPL](LICENSE) 许可证发布。
+TinyLuaPhysics2D 以单个纯 Lua 文件交付，适合需要紧凑、易于嵌入的物理核心的游戏与模拟项目，也可以直接运行在 Crypt of the NecroDancer（WOS）模组的受限 Lua 沙箱中，并支持 LuaJIT、Lua 5.1–5.5 与 Luau。当前版本：**0.14.0**，基于 [WTFPL](LICENSE) 许可证发布。
 
 ## 先试试游乐场（推荐）
 
-最快体验引擎的方式是 **Windows 独立桌面应用**——它已经内置 LOVE 11.5 运行时，无需另外安装 LOVE：
+最快体验引擎的方式是 **Windows 独立桌面应用**——它已经内置 LOVE 11.5 运行时与可选的原生加速库，无需另外安装 LOVE：
 
 - [`dist/TinyLuaPhysics2D-Playground-win64.zip`](dist/TinyLuaPhysics2D-Playground-win64.zip) — 下载 Windows 独立文件夹压缩包，解压后运行 `TinyLuaPhysics2D-Playground.exe`。
 - 在本地运行 `python .tools/dev/tools/package_playground.py` 后，解压好的构建位于 `dist/TinyLuaPhysics2D-Playground-win64/`（生成产物，已被 git 忽略）。
 - macOS/Linux 可在仓库中使用 LOVE 11.5 运行 `love love-playground`。
 
-游乐场包含堆叠、关节、传感器、CCD 与 Performance 性能预设（10,000 个静态 + 240 个动态刚体，带视口裁剪和对象列表虚拟化）；Point/Line/Grid 形状编辑与 Grid 预设；HUD 显示鼠标世界坐标且 Awake 仅统计 Dynamic 刚体；可编辑的工具栏力度/弹簧/阻尼强度；带遮罩的 8 张图性能监测浮层（脚本回调、引擎物理、帧总耗时、FPS、Lua 内存、每帧增量、引擎分配与 GC 回收，支持最小/平均/最大/全部模式与采样间隔）；持久化 profile.json 配置档案（调试叠加、工具、标签页、会话、缩放与主题）；左侧世界/预设/对象标签页；碰撞体/触发器/关节检查器下方只读显示所属刚体信息；Kinematic 拖动写入速度（Static 为瞬移）；感知休眠的 stay 事件、bodyAwake/bodySleep 事件与 sleep_watch 示例脚本；Move / Rotate / Push / Torque / Scale 工具；按住持续施加力/力矩；自定义层与碰撞矩阵编辑器；带 `scripts/` 的沙盒脚本编辑器，支持 `update`、`render`、`colliderBegin`、`collider`、`colliderEnd`、`triggerBegin`、`trigger`、`triggerEnd` 回调；关节列表、筛选、视口拾取、检查器编辑、自定义名称与槽位持久化；自动创建缺失目录的存档/脚本文件夹打开按钮；英文/简体中文本地化；支持自定义字体与界面缩放的主题；以及可配置的存档目录（`--save-dir`、重定向、重置、删除存档槽位）。操作和细节见 [love-playground/README_ZhCn.md](love-playground/README_ZhCn.md)。如果要把库嵌入自己的游戏或模组，请使用下方的 Lua 引擎快速开始。
-
-## v0.13.0 更新要点
-
-- **HUD 与左侧标签页**：HUD 第三行仅显示相机/缩放；左侧面板拆分为世界、预设、对象三个标签页并各自记住滚动位置；Push 工具改名为拖拽，Performance 预设显示为性能测试。
-- **性能监测**：带遮罩的页内浮层升级为 8 张图（脚本回调、引擎物理、帧总耗时、FPS、Lua 内存 MB、每帧内存增量、引擎分配 MB/帧、GC 回收 MB/s），支持最小/平均/最大/全部曲线与采样间隔（0 为逐帧，大于 0 按时间采样），统一 MB 单位与 `~` 范围分隔符。
-- **配置档案**：`profile.json` 保存调试叠加、当前工具、右侧/左侧标签页、会话与运行状态、时间倍率、工具强度、主题、字体、语言及性能监测设置；每 60 秒与退出时自动保存，Save 标签页可手动保存、加载、清除或启用/禁用。
-- **默认值与检查器**：调试叠加、检查器工具强度、世界求解器设置均带重置默认值按钮；使用真正的 Noto Sans SC Bold 粗体标题，并用分割线区分当前对象、联动所属刚体与 BODY INFO。
-- **本地化与文档**：脚本编辑器全部控件（重新加载、卸载、挂载、新建脚本、打开脚本文件夹、脚本等）均有中英文；提示推荐使用 VS Code 等外部编辑器。游乐场更新日志移至 [love-playground/CHANGELOG_ZhCn.md](love-playground/CHANGELOG_ZhCn.md)，完整脚本参考见 [love-playground/SCRIPTING_ZhCn.md](love-playground/SCRIPTING_ZhCn.md)。
+游乐场包含堆叠、关节、传感器、CCD 与 Performance 性能预设（10,000 个静态 + 240 个动态刚体，带视口裁剪和对象列表虚拟化）；Point/Line/Grid 形状编辑与 Grid 预设；HUD 显示鼠标世界坐标且 Awake 仅统计 Dynamic 刚体；按工具显示的可编辑 Drag/Torque 弹簧与阻尼设置；带遮罩的 8 张图性能监测浮层（脚本回调、引擎物理、帧总耗时、FPS、Lua 内存、每帧增量、引擎分配与 GC 回收，支持最小/平均/最大/全部模式与采样间隔）；持久化 profile.json 配置档案（调试叠加、工具、标签页、会话、缩放与主题）；左侧世界/预设/对象标签页；碰撞体/触发器/关节检查器下方只读显示所属刚体信息；Kinematic 拖动写入速度（Static 为瞬移）；感知休眠的 stay 事件、bodyAwake/bodySleep 事件与 sleep_watch 示例脚本；带 ray_sensors 示例脚本的 Raycast 预设（在碰撞体与触发器之间投射可见射线传感器）；对象标签页中的动态关节创建与 Clone Body（克隆刚体）；不改变调试叠加状态的预设；默认 Select 的 Select / Move / Rotate / Scale / Drag / Torque 工具栏；按住持续施加力/力矩；自定义层与碰撞矩阵编辑器；带 `scripts/` 的沙盒脚本编辑器，支持 `update`、`render`、`colliderBegin`、`collider`、`colliderEnd`、`triggerBegin`、`trigger`、`triggerEnd` 回调；关节列表、筛选、视口拾取、检查器编辑、自定义名称与槽位持久化；自动创建缺失目录的存档/脚本文件夹打开按钮；英文/简体中文本地化；支持自定义字体与界面缩放的主题；以及可配置的存档目录（`--save-dir`、重定向、重置、删除存档槽位）。操作和细节见 [love-playground/README_ZhCn.md](love-playground/README_ZhCn.md)。如果要把库嵌入自己的游戏或模组，请使用下方的 Lua 引擎快速开始。
 
 ## 特点
 
@@ -44,6 +36,7 @@ TinyLuaPhysics2D 以单个纯 Lua 文件交付，适合需要紧凑、易于嵌�
 - **材质** —— 内置 8 种材质及自定义材质，支持密度、恢复系数、静/动摩擦、摩擦组合规则和线性/角阻力。两个材质接触时的恢复系数取**较大值**，因此高弹性球撞到低弹性地面仍会明显反弹。`Material.reset(true)` 让注册表从空开始；没有材质的 Dynamic 有形状碰撞体在查询质量、步进或序列化时会抛出明确错误。
 - **层** —— 命名层注册表：前 32 层使用整数位层，之后为命名层（混合掩码）。纯整数掩码走整数快速过滤路径；一旦使用混合掩码自动切换到混合路径。碰撞体与触发器各自拥有独立掩码。
 - **事件** —— 全局 `TLP2D.Event` 回调（`colliderBegin`、`collider`、`colliderEnd`、`triggerBegin`、`trigger`、`triggerEnd`，以及 Dynamic 状态转换的 `bodyAwake`/`bodySleep`），支持持久 begin/stay/end 检测、规范化碰撞体顺序、逐物理子步分发，以及在回调中安全修改世界。默认当一对对象中没有任何清醒的 Dynamic 刚体时跳过 stay 事件（`collider`/`trigger`），begin/end 照常触发；`World.setSleepingStayEvents(world, true)` 可按世界恢复旧的始终发送 stay 行为。
+- **射线检测** —— `World.testRay`、`World.castRayClosest`、`World.castRay` 与 `World.castRayToPoint` 复用宽相和每世界可重用工作区，对 Circle、Polygon、Point、Line 以及 Grid 实心单元格进行碰撞体与（可选）触发器射线查询。`testRay` 返回布尔值；`castRayClosest` 返回最近命中及距离、比例、命中点、表面法线、类型（`'collider'`/`'trigger'`）与 ID；`castRay` 将去重后的数字 ID 按由近到远追加到可选结果表且不清空原表；`castRayToPoint` 用于两点之间的有限线段。默认无限距离、全部层、检测碰撞体、不检测触发器；会校验方向、距离与层掩码。在提供 `collectgarbage` 的 Lua 运行时中，稳定状态调用不会创建每调用临时表。
 - **宽相** —— 世界在默认 `'hybrid'` 模式下组合使用 `DynAABBTree` 与 `SpatialHashMap`（Static 刚体放入哈希，Dynamic/Kinematic 刚体放入动态树），还可选择 `'hash'` 或 `'tree'` 模式。网格大小和最大单元数可按世界配置，也可通过公开的 `SpatialHashMap.DefaultGridSize` / `DefaultMaximumCells` 默认值修改。
 - **连续碰撞检测（CCD）** —— 逐刚体开关（`getBodyCCD`/`setBodyCCD`，Dynamic 与 Kinematic），使用扫掠 AABB 剪枝、精确保守推进/碰撞时间、旋转弧长子扫掠和感知层的查询；作用于刚体全部碰撞体，默认关闭。
 - **力与冲量** —— 逐物理步累积的力/力矩（`World.applyForce`、`applyTorque`、`applyForceAtPoint`、`getBodyForce`、`getBodyTorque`、`clearBodyForces`、`clearForces`），每个子步施加并在下一次实际推进的顶层 tick/step 后清零；另有立即生效的 `applyImpulse`、`applyAngularImpulse`、`applyImpulseAtPoint`。非零力会唤醒 Dynamic 刚体并阻止休眠。
@@ -60,7 +53,7 @@ TinyLuaPhysics2D 以单个纯 Lua 文件交付，适合需要紧凑、易于嵌�
 - **两套 API** —— 函数式 `TLP2D.World` 调用，以及 `WorldObject`、`BodyObject`、`ColliderObject`、`TriggerObject`、`JointObject` 包装器（运行时支持时带安全终结器）。
 - **沙箱安全** —— 自动检测运行环境；在 Lua 5.1–5.5、LuaJIT 2.0/2.1、Luau 与 WOS 默认 Mod 沙箱中零全局写入，仅读取沙箱白名单内的全局变量。
 - **注重性能** —— 缓存变换、质量与组合接触数据，数字接触缓存、暖启动、感知休眠的宽相查询、惰性分配的 CCD 状态、防御性 getter 与完整的 LuaLS 类型标注。
-- **物理游乐场** —— Windows 独立应用（推荐先试），提供 Grid 与 Performance 性能预设（10,000 个静态 + 240 个动态刚体）、Point/Line/Grid 形状编辑、独立性能监测浮层（脚本回调、引擎物理、帧总耗时、Lua 内存 MB、分配增量与 GC 回收）、可编辑的 Push/Torque 弹簧与阻尼强度、拖动 Kinematic 写入速度以推动 Dynamic 刚体（Static 仍为瞬移）、碰撞体/触发器/关节检查器内的只读刚体摘要、HUD 鼠标世界坐标、视口裁剪与对象列表虚拟化；独立应用（内置 LOVE 11.5，也可用 LOVE 11.5 从源码运行），提供关节预设与叠加显示、Move/Rotate/Push/Torque/Scale 五种编辑工具、可按住持续施力/力矩并支持键盘控制、层管理器与可编辑碰撞矩阵、沙盒脚本运行时与编辑器（`scripts/`，每个世界八个回调）、更大的 SemiBold 字体、支持字体/字号/主题界面缩放的亮/暗 JSON 主题与独立全局界面缩放、从 `fonts/` 自动发现字体、应用内主题编辑器与导出、英文/简体中文本地化、矢量图标、多世界会话并行步进、对象命名/搜索、带类型筛选的碰撞体/触发器列表、调试材质标签、可配置存档目录（`--save-dir`、重定向、重置、单槽位/批量删除）以及高精度物理计时器。详见 [love-playground/README_ZhCn.md](love-playground/README_ZhCn.md)。
+- **物理游乐场** —— Windows 独立应用（推荐先试），提供 Grid 与 Performance 性能预设（10,000 个静态 + 240 个动态刚体）、Point/Line/Grid 形状编辑、独立性能监测浮层（脚本回调、引擎物理、帧总耗时、Lua 内存 MB、分配增量与 GC 回收）、按工具显示的可编辑 Drag/Torque 弹簧与阻尼设置、拖动 Kinematic 写入速度以推动 Dynamic 刚体（Static 仍为瞬移）、碰撞体/触发器/关节检查器内的只读刚体摘要、HUD 鼠标世界坐标、视口裁剪与对象列表虚拟化；独立应用（内置 LOVE 11.5，也可用 LOVE 11.5 从源码运行），提供关节预设与叠加显示、带 ray_sensors 示例脚本的 Raycast 预设、对象标签页中的动态关节创建与 Clone Body、不改变调试叠加状态的预设、默认 Select 的 Select/Move/Rotate/Scale/Drag/Torque 六种编辑工具、可按住持续施力/力矩并支持键盘控制、层管理器与可编辑碰撞矩阵、沙盒脚本运行时与编辑器（`scripts/`，每个世界八个回调）、更大的 SemiBold/Bold 字体、支持字体/字号/主题界面缩放的亮/暗 JSON 主题与独立全局界面缩放、从 `fonts/` 自动发现字体、应用内主题编辑器与导出、英文/简体中文本地化、矢量图标、多世界会话并行步进、对象命名/搜索、带类型筛选的碰撞体/触发器列表、调试材质标签、可配置存档目录（`--save-dir`、重定向、重置、单槽位/批量删除）以及高精度物理计时器。详见 [love-playground/README_ZhCn.md](love-playground/README_ZhCn.md)。
 
 ## 文件说明
 
@@ -68,9 +61,10 @@ TinyLuaPhysics2D 以单个纯 Lua 文件交付，适合需要紧凑、易于嵌�
 | --- | --- |
 | [`dist/TinyLuaPhysics2D.lua`](dist/TinyLuaPhysics2D.lua) | 标准单文件引擎（UTF-8、LF、无 BOM）。通过 `dofile("dist/TinyLuaPhysics2D.lua")` 加载，或把 `dist/?.lua` 加入 `package.path` 后使用 `require("TinyLuaPhysics2D")`。也可直接作为 `TinyLuaPhysics2D.lua` 放入 NecroDancer/WOS 模组。 |
 | [`dist/TinyLuaPhysics2DMinified.lua`](dist/TinyLuaPhysics2DMinified.lua) | 构建步骤使用 VS Code Lua Minify 插件（`luamin`）生成的压缩版本。 |
+| [`dist/TinyLuaPhysics2DNative.dll`](dist/TinyLuaPhysics2DNative.dll) / [`dist/TinyLuaPhysics2DNative.lua`](dist/TinyLuaPhysics2DNative.lua) | 可选的 LuaJIT FFI 加速库（空间网格与碰撞内核）及其加载器；从 [`native/README.md`](native/README.md) 构建。 |
 | `dist/TinyLuaPhysics2D-Playground-win64/` | 本地生成的 Windows 独立游乐场（带应用图标的融合 LOVE 11.5 exe、DLL 与 README）；已被 git 忽略，使用 `python .tools/dev/tools/package_playground.py` 构建。 |
 | [`dist/TinyLuaPhysics2D-Playground-win64.zip`](dist/TinyLuaPhysics2D-Playground-win64.zip) | Windows 独立游乐场发布压缩包（随 git 跟踪）。 |
-| [`docs/API_ZhCn.md`](docs/API_ZhCn.md) | 0.13.0 完整 API 参考。 |
+| [`docs/API_ZhCn.md`](docs/API_ZhCn.md) | 0.14.0 完整 API 参考。 |
 | [`docs/BENCHMARKS_ZhCn.md`](docs/BENCHMARKS_ZhCn.md) | 八种运行时的完整基准测试表格。 |
 | [`docs/Banner.png`](docs/Banner.png) | 本 README 使用的项目横幅（与 [`docs/Icon.png`](docs/Icon.png) 一同重绘；原始图标保留为 [`docs/Icon-legacy.png`](docs/Icon-legacy.png)）。 |
 
@@ -260,8 +254,8 @@ TLP2D.World.destroy(world)
 ## 兼容性与验证
 
 - 支持 Lua 5.1、5.2、5.3、5.4、5.5、LuaJIT 2.0/2.1、Luau 以及严格的 WOS/NecroDancer 模组沙箱；环境检测自动完成且在受限沙箱中安全。
-- 通过 **5598 项测试**，覆盖 **34 个测试文件** 与 **18 种运行时配置**（标准版与压缩版分别运行在上述全部九种运行时上，包括通过 `luau-web` WASM 运行时测试的 Luau 和严格 WOS 沙箱），并对两个构建产物执行字节码审计，确保零全局写入、全局读取全部位于沙箱白名单内。
-- LOVE 11.5 Physics Playground 在标准版与压缩版上均通过 **45 项 smoke 检查**与 **2548 项 selftest 检查**，覆盖 JSON/主题往返与导出、主题字体与实时字号/界面缩放、字体发现、可重定向且安全写入的存档目录与单槽位/批量删除、Bounce 预设反弹、矢量图标、内置中日韩字形、英文/简体中文切换、对象重命名/搜索、名称存档、多世界会话并行步进与警告、调试材质标签、带力与旋转控件的 Joints 预设，以及复制会话时保留关节；DPI 感知、经过对比度验证的设计系统记录于 [`love-playground/DESIGN.md`](love-playground/DESIGN.md)。
+- 通过 **5832 项测试**，覆盖 **36 个测试文件** 与 **18 种运行时配置**（标准版与压缩版分别运行在上述全部九种运行时上，包括通过 `luau-web` WASM 运行时测试的 Luau 和严格 WOS 沙箱），并对两个构建产物执行字节码审计，确保零全局写入、全局读取全部位于沙箱白名单内。
+- LOVE 11.5 Physics Playground 在标准版、压缩版与原生加速版上均通过 **45 项 smoke 检查**与 **2687 项 selftest 检查**（原生加速版为 2689 项），覆盖 JSON/主题往返与导出、主题字体与实时字号/界面缩放、字体发现、可重定向且安全写入的存档目录与单槽位/批量删除、Bounce 预设反弹、矢量图标、内置中日韩字形、英文/简体中文切换、对象重命名/搜索、名称存档、多世界会话并行步进与警告、调试材质标签、带力与旋转控件的 Joints 预设，以及复制会话时保留关节；DPI 感知、经过对比度验证的设计系统记录于 [`love-playground/DESIGN.md`](love-playground/DESIGN.md)。
 - 标准版包含完整的 LuaLS 类型标注（sumneko.lua 3.19.4 在 Hint 级别检查下无任何诊断）。
 - 基准测试覆盖八种运行时上的堆叠稳定性/吞吐、群体、宽相模式、序列化、CCD、事件与层掩码；见 [BENCHMARKS_ZhCn.md](docs/BENCHMARKS_ZhCn.md)。
 - 注重性能：缓存变换、质量与组合接触数据，数字接触缓存，暖启动持久流形，感知休眠的宽相查询，惰性分配的 CCD 状态，防御性 getter 与安全终结器。

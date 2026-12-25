@@ -2,7 +2,7 @@
 
 [English](API.md) | **简体中文** · [README](../README_ZhCn.md) · [基准测试](BENCHMARKS_ZhCn.md) · [更新日志](CHANGELOG_ZhCn.md)
 
-本参考对应 TinyLuaPhysics2D **0.13.0**。本库是单文件纯 Lua 实现，无外部依赖。所有公开模块都挂在 `require` 返回的表上（直接加载文件时即全局 `TLP2D`）。
+本参考对应 TinyLuaPhysics2D **0.14.0**。本库是单文件纯 Lua 实现，无外部依赖。所有公开模块都挂在 `require` 返回的表上（直接加载文件时即全局 `TLP2D`）。
 
 ## 1. 约定与类型
 
@@ -556,6 +556,17 @@ Static 与 Kinematic 永远报告唤醒。通过活跃 Dynamic–Dynamic 接触�
 
 建议：实时游戏每帧调用一次 `World.tick(worldID, frameDeltaTime)`；确定性循环调用 `World.step`。`velocityIterations`（默认 8，堆叠推荐 8–12）在单个物理子步内对缓存接触迭代；`subSteps` 把一次推进分成多个完整物理子步（更昂贵，适合极端速度）。
 
+### 射线检测
+
+| 函数 | 返回 | 说明 |
+|---|---|---|
+| `World.testRay(worldID, x, y, directionX, directionY, distance?, layerMask?, collideColliders?, collideTriggers?)` | 布尔值 | 命中任意符合条件的碰撞体（当 `collideTriggers` 为 true 时也包括触发器）时返回 true。 |
+| `World.castRayClosest(worldID, x, y, directionX, directionY, distance?, layerMask?, collideColliders?, collideTriggers?)` | 未命中返回 `false`，否则 `true, hitDistance, fraction, hitX, hitY, normalX, normalY, kind, hitID` | 最近命中。`directionX, directionY` 无需是单位向量；`hitDistance` 沿归一化方向按世界单位计算。`fraction = hitDistance / distance`，省略 distance（无限）时为 0。`normalX, normalY` 为朝向射线起点的单位表面法线，`kind` 为 `'collider'` 或 `'trigger'`，`hitID` 为碰撞体/触发器 ID。 |
+| `World.castRay(worldID, x, y, directionX, directionY, distance?, layerMask?, collideColliders?, collideTriggers?, results?)` | `results` | 将所有不重复的命中 ID 按由近到远（同时命中时较小 ID 优先）追加到 `results`（省略时新建表），不清空原有内容。 |
+| `World.castRayToPoint(worldID, startX, startY, endX, endY, layerMask?, collideColliders?, collideTriggers?)` | 同 `castRayClosest` | 便捷的有限线段射线；零长度线段永不命中。 |
+
+默认：`distance` 为 nil 表示无限距离；`layerMask` 为 nil 表示全部层；`collideColliders` 默认 true；`collideTriggers` 默认 false。`layerMask` 支持整数位掩码或混合层掩码表，并采用引擎的对称层重叠规则。方向必须有限且非零，距离必须有限且非负，层掩码位必须是合法整数。支持 Circle、Rectangle/Polygon、Point、Line 与 Grid 实心单元格（Grid 仅检测实心单元格）。射线起点位于形状内部时命中距离为 0。查询使用世界宽相树（必要时回退到碰撞体 ID 遍历）与每世界可重用工作区；在提供 `collectgarbage` 的运行时中，稳定状态的 `testRay`、`castRayClosest`、`castRay` 不会创建每调用临时表。
+
 ### 接触调试访问
 
 | 函数 | 返回 | 说明 |
@@ -627,7 +638,7 @@ world:delete()
 
 ### WorldObject 公共方法
 
-显式转发到函数式 API（隐式 `self` 后传相同参数）：`tick`、`step`、`getID`、`exists`、`delete`、`clearBodies`、`getVelocityIterations`、`setVelocityIterations`、`getSubSteps`、`setSubSteps`、`getPositionIterations`、`setPositionIterations`、`getPositionCorrection`、`setPositionCorrection`、`getPenetrationSlop`、`setPenetrationSlop`、`getRestitutionThreshold`、`setRestitutionThreshold`、`setFixedStep`、`getFixedStep`、`getGravity`、`setGravity`、`getSleepingEnabled`、`setSleepingEnabled`、`getSleepSettings`、`setSleepSettings`、`getBoundary`、`setBoundary`、`getGridSize`、`setGridSize`、`getSpatialHashMapMaximumCells`、`setSpatialHashMapMaximumCells`、`getBroadphase`、`setBroadphase`、`getContactCount`、`getContacts`、`serialize`、`deserialize`、`getBodyCount`、`iterateBodies`、`getColliderCount`、`iterateColliders`、`getTriggerCount`、`iterateTriggers`、`newStaticBody`、`newKinematicBody`、`newDynamicBody`、`newCollider`、`newTrigger`、`createJoint`、`hasJoint`、`getJointCount`、`iterateJoints`、`clearForces`、`getSleepingStayEvents`、`setSleepingStayEvents`。
+显式转发到函数式 API（隐式 `self` 后传相同参数）：`tick`、`step`、`getID`、`exists`、`delete`、`clearBodies`、`getVelocityIterations`、`setVelocityIterations`、`getSubSteps`、`setSubSteps`、`getPositionIterations`、`setPositionIterations`、`getPositionCorrection`、`setPositionCorrection`、`getPenetrationSlop`、`setPenetrationSlop`、`getRestitutionThreshold`、`setRestitutionThreshold`、`setFixedStep`、`getFixedStep`、`getGravity`、`setGravity`、`getSleepingEnabled`、`setSleepingEnabled`、`getSleepSettings`、`setSleepSettings`、`getBoundary`、`setBoundary`、`getGridSize`、`setGridSize`、`getSpatialHashMapMaximumCells`、`setSpatialHashMapMaximumCells`、`getBroadphase`、`setBroadphase`、`getContactCount`、`getContacts`、`serialize`、`deserialize`、`getBodyCount`、`iterateBodies`、`getColliderCount`、`iterateColliders`、`getTriggerCount`、`iterateTriggers`、`newStaticBody`、`newKinematicBody`、`newDynamicBody`、`newCollider`、`newTrigger`、`createJoint`、`testRay`、`castRay`、`castRayClosest`、`castRayToPoint`、`hasJoint`、`getJointCount`、`iterateJoints`、`clearForces`、`getSleepingStayEvents`、`setSleepingStayEvents`。
 
 ### BodyObject 方法
 
@@ -664,6 +675,7 @@ TriggerObject：除材质方法外与 ColliderObject 相同：`getID`、`getWorl
 - 按刚体开启：`World.setBodyCCD(worldID, bodyID, true)`（默认 false）。对 Dynamic 与 Kinematic 及其全部附属有形状碰撞体生效；Static 永不扫掠。
 - 精确保守推进，分段处理：扫掠 AABB 剪枝，带符号距离/SAT 距离函数求最早碰撞时间，旋转用弧长细分处理（每个子扫掠最多 0.5 弧度，每阶段最多 128 次子扫掠）。遵守层掩码。涉及 Dynamic 的 TOI 对会停在极小重叠（skin），由常规离散求解器处理接触；不含 Dynamic 的对（Kinematic 撞 Static）停在正间隙。
 - CCD 支持所有形状：Circle、Polygon/Rectangle、Point、Line 与 Grid（Grid-Grid 逐实心单元对扫掠）。Point–Point、Point–Line 与 Line–Line 永不碰撞，也不会产生 TOI。CCD 可防止高速穿墙/穿杆，但不是所有旋转角落情形的完整解；极端角速度仍受子扫掠预算限制。关闭 CCD 只有一次标志检查的开销；启用 CCD 的刚体承担扫掠成本。
+- Grid 与凸多边形分离时使用精确的单元格到凸多边形距离；碰撞时刻会移除 Dynamic 刚体的向内法线速度分量，因此旋转方块撞到 Grid 角点会自然滚落，而不是卡死或速度无限增长。
 
 ### 运行时与沙箱兼容
 
@@ -683,7 +695,7 @@ TriggerObject：除材质方法外与 ColliderObject 相同：`getID`、`getWorl
 - 世界快照按名称保存材质，不内嵌材质/形状/层注册表；恢复前需确保这些注册表已有引用项。
 - `Serializer.Default` 仅支持有限数、布尔、字符串与表；任意 userdata/函数不能序列化。
 
-## 17. 迁移说明（0.6.x → 0.13.0）
+## 17. 迁移说明（0.6.x → 0.14.0）
 
 - 刚体不再携带形状或材质。创建碰撞体（`World.createCollider(worldID)`），设置形状/材质/层，再用 `World.setColliderBody(worldID, colliderID, bodyID, ...)` 绑定。刚体工厂只接收 `worldID` 并在 `(0, 0)` 创建；用 `setBodyPosition`/`setBodyRotation` 设置位姿。旧 `setBodyShape*`、`getBodyShape*`、`setBodyMaterial`、`getBodyMaterial`、`getBodyData`、`getBodyRadius`、`getBodyVertices`、`getBodyShapeRadiusOrVertices` 已移除。
 - `TLP2D.Body.DefaultMaterial` → `TLP2D.Collider.DefaultMaterial`。`Material.reset(true)` 移除内置材质并令默认材质为 nil（推进有形状 Dynamic 碰撞体前需先创建/注册材质）。
@@ -704,6 +716,7 @@ TriggerObject：除材质方法外与 ColliderObject 相同：`getID`、`getWorl
 
 - 0.12.0 引擎新增 **Grid** 形状（`Shape.Type.Grid = 6`），支持预定义/内联实心单元网格、碰撞体/触发器 setter 与 getter、OO/脚本门面与序列化（快照仍为 v3）；新增休眠事件 `Event.bodyAwake`/`Event.bodySleep`、按世界的 `get/setSleepingStayEvents`、只读刚体 getter（`getBodySleepTime`、`getBodyLinearDrag`、`getBodyAngularDrag`、`getBodyColliderIDs`、`getBodyTriggerIDs`、`getBodyJointIDs`）以及针对位姿/速度/力/关节/Static/Kinematic 编辑的受限岛屿唤醒。Line-多边形接触重写（严格支撑线分离、逐接触点深度与法线滞后）以消除角点/45° 抖动。Playground 新增 Grid 编辑/预设、只统计 Dynamic 的 Awake HUD、鼠标世界坐标、性能监测浮层、可编辑的工具力度/阻尼、Kinematic 拖动速度、碰撞体/触发器/关节检查器中的刚体摘要，以及默认跳过休眠 stay 事件与 sleep_watch 示例脚本。引擎测试：33 个文件共 5544 项。
 - 0.13.0 的引擎 API 与序列化格式不变；游乐场新增左侧世界/预设/对象标签页、带最小/平均/最大/全部模式与采样间隔的 8 图性能监测浮层、每 60 秒与退出时自动保存的 `profile.json` 配置档案、重置默认值按钮、粗体标题与更清晰的检查器分割线。`World.setSleepingStayEvents` 随世界快照保存且仅影响回调，不影响物理。脚本编辑器与脚本 API 参考见 `love-playground/SCRIPTING_ZhCn.md`。
+- 0.14.0 新增基于宽相的射线检测（`World.testRay`、`castRayClosest`、`castRay`、`castRayToPoint`）与每世界可重用工作区，修复 Grid 角点 CCD 冻结/速度失控，并将 Select 设为默认的第一个工具栏工具。序列化格式不变。预设不再改变调试叠加状态；游乐场新增带 `ray_sensors` 示例脚本的 Raycast 预设、对象标签页中的动态关节创建与 Clone Body。
 
 ### 当前 API 快速对照
 

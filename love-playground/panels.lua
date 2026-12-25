@@ -178,9 +178,9 @@ local function drawTop(app, layout)
 		entries[#entries + 1] = {
 			segment = true,
 			items = {
+				{ label = short("Select"), callback = function() app:setTool("select") end, opts = { variant = "segment", active = app.tool == "select", name = "tool_select", icon = "select", padX = pad } },
 				{ label = short("Move"), callback = function() app:setTool("move") end, opts = { variant = "segment", active = app.tool == "move", name = "tool_move", icon = "move", padX = pad } },
 				{ label = short("Rotate"), callback = function() app:setTool("rotate") end, opts = { variant = "segment", active = app.tool == "rotate", name = "tool_rotate", icon = "rotate", padX = pad } },
-				{ label = short("Select"), callback = function() app:setTool("select") end, opts = { variant = "segment", active = app.tool == "select", name = "tool_select", icon = "select", padX = pad } },
 				{ label = short("Scale"), callback = function() app:setTool("scale") end, opts = { variant = "segment", active = app.tool == "scale", name = "tool_scale", icon = "cube", padX = pad } },
 				{ label = short("Drag", "Drag"), callback = function() app:setTool("push") end, opts = { variant = "segment", active = app.tool == "push", name = "tool_push", icon = "bolt", padX = pad } },
 				{ label = short("Torque"), callback = function() app:setTool("torque") end, opts = { variant = "segment", active = app.tool == "torque", name = "tool_torque", icon = "rotate", padX = pad } },
@@ -298,6 +298,62 @@ local function drawTop(app, layout)
 	end
 end
 
+local function drawJointCreator(ui, app, x, y, w)
+	local d = app.jointDraft or {}
+	local labelW = UI.px(88)
+	local half = math.floor((w - UI.px(4)) / 2)
+	local gap = UI.px(4)
+	y = section(ui, "JOINT CREATOR", x, y)
+	ui:button(app.jointCreatorOpen and "Close joint creator" or "Open joint creator", x, y, w, size.controlSm, function() app:toggleJointCreator() end, { variant = "secondary", small = true, name = "joint_creator_toggle", padX = 4 })
+	y = y + size.controlSm + UI.px(4)
+	if not app.jointCreatorOpen then
+		return y + space.xs
+	end
+	local types = { "Distance", "Revolute", "Weld", "Prismatic" }
+	for i = 1, #types do
+		local name = types[i]
+		local col = (i - 1) % 2
+		local row = math.floor((i - 1) / 2)
+		ui:button(name, x + col * (half + gap), y + row * (size.controlSm + UI.px(4)), half, size.controlSm, function()
+			app:setJointDraftType(name)
+		end, { variant = "segment", active = d.typeName == name, small = true, name = "joint_draft_type_" .. name, padX = 2 })
+	end
+	y = y + 2 * (size.controlSm + UI.px(4)) + space.xs
+	y = addField(ui, "joint_draft_body_a", "Body A", d.bodyA or "", x, y, w, labelW, function(text) app:setJointDraftField("bodyA", text) end)
+	y = addField(ui, "joint_draft_body_b", "Body B", d.bodyB or "", x, y, w, labelW, function(text) app:setJointDraftField("bodyB", text) end)
+	ui:button("Use selection A", x, y, half, size.controlSm, function() app:pickJointDraftBody("A") end, { variant = "secondary", small = true, name = "joint_draft_pick_a", padX = 2 })
+	ui:button("Use selection B", x + half + gap, y, half, size.controlSm, function() app:pickJointDraftBody("B") end, { variant = "secondary", small = true, name = "joint_draft_pick_b", padX = 2 })
+	y = y + size.controlSm + UI.px(4)
+	y = addField(ui, "joint_draft_anchor1_x", "Anchor 1 X", d.anchor1X or "", x, y, w, labelW, function(text) app:setJointDraftField("anchor1X", text) end)
+	y = addField(ui, "joint_draft_anchor1_y", "Anchor 1 Y", d.anchor1Y or "", x, y, w, labelW, function(text) app:setJointDraftField("anchor1Y", text) end)
+	y = addField(ui, "joint_draft_anchor2_x", "Anchor 2 X", d.anchor2X or "", x, y, w, labelW, function(text) app:setJointDraftField("anchor2X", text) end)
+	y = addField(ui, "joint_draft_anchor2_y", "Anchor 2 Y", d.anchor2Y or "", x, y, w, labelW, function(text) app:setJointDraftField("anchor2Y", text) end)
+	y = ui:toggle("Collide connected", x, y, w, d.collideConnected == true, function() app:toggleJointDraftField("collideConnected") end, { small = true, name = "joint_draft_collide" }) + space.xs
+	if d.typeName == "Distance" then
+		y = addField(ui, "joint_draft_length", "Length", d.length or "", x, y, w, labelW, function(text) app:setJointDraftField("length", text) end)
+		y = addField(ui, "joint_draft_min_length", "Min length", d.minLength or "", x, y, w, labelW, function(text) app:setJointDraftField("minLength", text) end)
+		y = addField(ui, "joint_draft_max_length", "Max length", d.maxLength or "", x, y, w, labelW, function(text) app:setJointDraftField("maxLength", text) end)
+		y = ui:wrapText("Leave Length blank for the current anchor distance; fill Min/Max for a rope range.", x, y, w, theme.textMuted, "small") + space.xs
+	elseif d.typeName == "Revolute" or d.typeName == "Prismatic" then
+		if d.typeName == "Prismatic" then
+			y = addField(ui, "joint_draft_axis_x", "Axis X", d.axisX or "1", x, y, w, labelW, function(text) app:setJointDraftField("axisX", text) end)
+			y = addField(ui, "joint_draft_axis_y", "Axis Y", d.axisY or "0", x, y, w, labelW, function(text) app:setJointDraftField("axisY", text) end)
+		end
+		y = ui:toggle("Limit enabled", x, y, w, d.limitEnabled == true, function() app:toggleJointDraftField("limitEnabled") end, { small = true, name = "joint_draft_limit" }) + space.xs
+		y = addField(ui, "joint_draft_lower_limit", "Lower limit", d.lowerLimit or "0", x, y, w, labelW, function(text) app:setJointDraftField("lowerLimit", text) end)
+		y = addField(ui, "joint_draft_upper_limit", "Upper limit", d.upperLimit or "0", x, y, w, labelW, function(text) app:setJointDraftField("upperLimit", text) end)
+		y = ui:toggle("Motor enabled", x, y, w, d.motorEnabled == true, function() app:toggleJointDraftField("motorEnabled") end, { small = true, name = "joint_draft_motor" }) + space.xs
+		y = addField(ui, "joint_draft_motor_speed", "Motor speed", d.motorSpeed or "0", x, y, w, labelW, function(text) app:setJointDraftField("motorSpeed", text) end)
+		local maxLabel = d.typeName == "Revolute" and "Max torque" or "Max force"
+		y = addField(ui, "joint_draft_max_motor", maxLabel, d.maxMotor or "0", x, y, w, labelW, function(text) app:setJointDraftField("maxMotor", text) end)
+	else
+		y = ui:wrapText("A weld locks the relative position and angle of the two bodies.", x, y, w, theme.textMuted, "small") + space.xs
+	end
+	y = addButton(ui, "Create joint", x, y, w, size.controlSm, function() app:createJointFromDraft() end, { variant = "primary", small = true, name = "joint_draft_create" })
+	y = ui:wrapText("Anchors are world coordinates. Leave blank to use body centers; world endpoints require anchors. 0 or blank body means World.", x, y, w, theme.textMuted, "small") + space.md
+	return y
+end
+
 local function drawLeft(app, layout)
 	local ui, T, W, wid = app.ui, app.T, app.T.World, app.worldID
 	local left = layout.left
@@ -409,6 +465,7 @@ local function drawLeft(app, layout)
 		y = y + #rows * createStep
 		ui:button("Add Trigger", x, y, w, size.controlSm, function() app:addTriggerToSelectedBody() end, { variant = "subtle", small = true, name = "add_trigger" })
 		y = y + size.controlSm + space.md
+		y = drawJointCreator(ui, app, x, y, w)
 
 		ui:print("OBJECTS", x, y, theme.textMuted, "small")
 		y = y + ui.fonts.small:getHeight() + UI.px(2)
@@ -921,6 +978,7 @@ local function drawInspector(app, layout, x, y, w)
 		y = bigSection(ui, "ACTIONS", x, y, w)
 		y = addButton(ui, "Add Collider", x, y, w, size.controlSm, function() app:addColliderToSelectedBody() end, { variant = "secondary", small = true, name = "inspector_add_collider" })
 		y = addButton(ui, "Add Trigger", x, y, w, size.controlSm, function() app:addTriggerToSelectedBody() end, { variant = "secondary", small = true, name = "inspector_add_trigger" })
+		y = addButton(ui, "Clone Body", x, y, w, size.controlSm, function() app:cloneBody(id) end, { variant = "secondary", small = true, name = "clone_body" })
 		ui:button("Delete Body", x, y, w, size.controlSm, function() app:deleteSelection() end, { variant = "danger", small = true, name = "delete_body" })
 		y = y + size.controlSm + space.sm
 		y = divider(ui, x, y, w)

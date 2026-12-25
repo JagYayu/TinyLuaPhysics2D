@@ -418,6 +418,10 @@ local function makeWorldAPI(app, session, runtime)
 	function api.getJointBodies(id) check(); return W.getJointBodies(worldID, id) end
 	function api.getJointAnchor1(id) check(); return W.getJointAnchor1(worldID, id) end
 	function api.getJointAnchor2(id) check(); return W.getJointAnchor2(worldID, id) end
+	function api.testRay(x, y, dx, dy, dist, mask, cc, ct) check(); return W.testRay(worldID, x, y, dx, dy, dist, mask, cc, ct) end
+	function api.castRay(x, y, dx, dy, dist, mask, cc, ct, results) check(); return W.castRay(worldID, x, y, dx, dy, dist, mask, cc, ct, results) end
+	function api.castRayClosest(x, y, dx, dy, dist, mask, cc, ct) check(); return W.castRayClosest(worldID, x, y, dx, dy, dist, mask, cc, ct) end
+	function api.castRayToPoint(x1, y1, x2, y2, mask, cc, ct) check(); return W.castRayToPoint(worldID, x1, y1, x2, y2, mask, cc, ct) end
 	local function checkKind(kind)
 		if kind ~= "body" and kind ~= "collider" and kind ~= "trigger" and kind ~= "joint" then
 			error("unknown object kind: " .. tostring(kind), 0)

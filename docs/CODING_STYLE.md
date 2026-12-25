@@ -622,3 +622,13 @@ over recomputing values in hot loops.
 - `native/tlp_native.cpp` builds `dist/TinyLuaPhysics2DNative.dll` with `native/build_msvc.bat`; `dist/TinyLuaPhysics2DNative.lua` is the LuaJIT FFI wrapper. Other runtimes must fall back safely.
 - Native tests live in `.tools/dev/tests/test_native.lua`; wrappers keep the Lua engine API and never read missing globals in WOS sandboxes.
 - Standalone ZIP is unversioned `dist/TinyLuaPhysics2D-Playground-win64.zip` and includes every tracked Markdown file unchanged with relative paths.
+
+
+### Ray casting, Grid CCD and Playground v0.14.0
+
+- **Ray queries.** World ray APIs take `worldID` first; workspace tables live per world and reuse parallel hit arrays; do not allocate per call on the hot path. `castRay` appends unique numeric IDs nearest-first without clearing `results`; `castRayClosest` returns details in the order `true, hitDistance, fraction, hitX, hitY, normalX, normalY, kind, hitID` (or `false`). Triggers default off, colliders on, distance infinite, layer mask all; validate finite non-negative distance and non-zero direction.
+- **CCD Grid corners.** Keep exact cell-to-convex distance when separated and remove only the inward normal velocity component at TOI; do not reintroduce the old persistent corner overlap behavior. New CCD regression tests live in `test_ccd_grid.lua`.
+- **Playground tool defaults.** Select is first and the default tool (`App.tool = "select"`, profile default select, key `V`); toolbar order is Select, Move, Rotate, Scale, Drag, Torque. Preset loading, custom preset save/apply and reset paths must never modify debug overlay flags.
+- **Joint creator and cloning.** Joint drafts validate matching `World.createJoint` options; world anchors require anchor fields. `App:cloneBody` deep-copies colliders/triggers/shapes/materials/layers/masks/names/userdata/velocity/CCD and never copies joints; select the clone after creation.
+- **Raycast sample.** `love-playground/scripts/ray_sensors.lua` is auto-mounted by the Raycast preset, throttles logs and uses the script `world.castRayClosest` facade. Keep script callbacks non-blocking.
+- **Verification gates.** Engine suite 5832 tests across 18 configurations and 36 files; LOVE smoke 45 / selftest 2687 for standard and minified builds (native 2689) plus packaged/fused runs; globals audit GSET=0, only whitelisted GGET; StyLua check; README examples; rockspec lint.

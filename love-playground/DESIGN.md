@@ -371,7 +371,7 @@ text in secondary colour. Empty logs show a one-line explanation.
 | `fonts.lua`, `fonts/` | Font discovery from `.ttf`/`.otf`, bundled Noto Sans SC font + OFL license |
 | `savedir.lua` | Configurable save root, path validation, writability probes, atomic-write fallback, config |
 | `icons.lua`, `assets/` | Vector icons and app icon |
-| `selftest.lua`, `smoke.lua` | Automated LOVE checks; selftest 2548 checks across both engine builds |
+| `selftest.lua`, `smoke.lua` | Automated LOVE checks; selftest 2687 checks (native 2689) across engine builds |
 
 ## Verification
 
@@ -454,3 +454,14 @@ The engine tracks Dynamic and Kinematic bodies, shaped Static colliders, boundar
 - **Defaults and typography**: **Reset tool defaults** (Inspector), **Reset solver defaults** (World) and **Reset debug defaults** (Debug) restore `App.TOOL_DEFAULTS`, `App.SOLVER_DEFAULTS` and `App.DEBUG_DEFAULTS`. Title/subtitle/heading and BODY INFO headings use Noto Sans SC Bold via `Fonts.boldFor` / `UI:reloadFonts`; bold headings and dividers separate Tool Strength, the selected object, the linked body and BODY INFO.
 - **Localization and docs**: Script editor toolbar labels (Reload, Unload, Mount, New script, Open scripts folder, Scripts) are catalog entries; hints recommend VS Code or another external editor. Older highlights live in `CHANGELOG.md` / `CHANGELOG_ZhCn.md`; the script editor/API guide is `SCRIPTING.md` / `SCRIPTING_ZhCn.md`.
 - **Verification** — LOVE smoke 45 / selftest 2548 for standard, minified and packaged builds; engine suite 5544 tests across 18 configurations and 33 files.
+
+
+## v0.14.0 Select-first toolbar, Raycast preset, joint creator and Clone Body
+
+- **Toolbar order and default.** The top bar lists Select, Move, Rotate, Scale, Drag, Torque. Select is the default tool in `App.new`, profile defaults and reset paths; key `V` selects it. Select click-only styling keeps the cursor and viewport clean, while Move/Rotate/Scale drag bodies and Drag/Torque apply spring-damper forces. Tool Strength stays conditional (Drag spring/damping, Torque spin spring/damping).
+- **Preset isolation.** `App:loadPreset`, custom preset save/apply and profile/preset settings never read or write debug overlay flags; debug state belongs to the user/session/profile only.
+- **Raycast preset.** New built-in `Raycast` preset (before `Perf Test`) contains a circular pillar, tilted box, Grid platform, kinematic probe, dynamic target and trigger. It auto-mounts the bundled `ray_sensors` script: nine rays per 0.5 s sweep, hit/miss lines and dots in the viewport, throttled summary logs. The script editor recommends VS Code or another external editor; full API in SCRIPTING.md.
+- **Joint creator.** Objects tab collapsible panel with type segment, body slots/pick buttons, anchor fields, collision toggle, limits, motor and axis fields, and Create joint. Validation mirrors `World.createJoint`; errors are logged and the draft survives failures.
+- **Clone Body.** Selected body Actions adds Clone Body before Delete Body. It deep-copies pose, velocities, CCD, serializable flag, names/userdata and all colliders/triggers including local transforms, shapes, materials, masks and layer labels; joints are not copied and the clone is selected.
+- **Grid-corner CCD feedback.** Exact cell-to-convex distance avoids false early hits at cell corners and TOI velocity projection removes the inward normal component, preventing stuck corners and unbounded speed. Raycasting uses a per-world workspace and reuses broadphase queries; steady-state calls avoid per-call tables on runtimes with collectgarbage.
+- **Verification.** LOVE smoke 45 / selftest 2687 (native 2689) for standard, minified, native, packaged and fused builds; engine suite 5832 tests across 18 configurations and 36 files.

@@ -2,6 +2,14 @@
 
 Release highlights for versions before v0.12.2 were moved from [README.md](README.md).
 
+## v0.14.0 highlights
+
+- **Select-first toolbar**: order is Select (default) / Move / Rotate / Scale / Drag / Torque; Select only picks objects and clicking it never starts a drag. Presets and custom presets no longer change debug overlay states.
+- **Raycast preset**: new preset with a pillar, tilted box, Grid platform, kinematic probe, dynamic target and trigger, auto-mounting the bundled `ray_sensors` script which casts nine rays per update, logs hits and draws rays/hit dots. The engine adds `World.testRay`, `castRayClosest`, `castRay` and `castRayToPoint`.
+- **Joint creator and Clone Body**: Objects tab collapsible joint creator for Distance/Revolute/Weld/Prismatic with anchor/limit/motor/collision fields; selected body Actions adds **Clone Body** deep-copying colliders, triggers, shapes, materials, layers, masks, names, userdata, velocity and CCD without joints.
+- **Engine fixes**: Grid-corner CCD no longer freezes or accumulates runaway velocity; raycast queries reuse a per-world workspace.
+- **Verification**: LOVE smoke 45 / selftest 2687 (native 2689), engine suite 5832 tests across 18 configurations and 36 files.
+
 ## v0.13.0 highlights
 
 - **Toolbar and Tool Strength**: toolbar order is Move / Rotate / Select / Scale / Drag / Torque; Select only picks objects; Tool Strength shows only Drag spring/damping or Torque spring/damping for the active tool. Reset tool defaults lives inside that section.

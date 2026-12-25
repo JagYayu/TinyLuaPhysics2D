@@ -9,17 +9,22 @@ in-app theme designer, font/font-scale/UI-scale controls per theme and a global
 interface scale, font discovery from `fonts/`, bundled English and Simplified
 Chinese localization, a vector icon set, multi-world sessions, object renaming
 and search, a configurable save directory with slot deletion, debug material
-labels, Joints and Grid presets with overlays, five editing tools, hold-to-apply
-forces, editable tool strength/spring/damping fields, a layer/collision-matrix
-editor, a sandboxed script runtime and editor, a dimmed eight-chart Performance
-Monitor overlay with sampling and stat modes, a persistent profile.json, read-only body summaries for selected colliders/triggers/joints, a HUD
-with mouse world coordinates and Dynamic-only Awake counts, and sleeping-aware
-stay events with a sleep_watch sample script.
+labels, Joints, Grid and Raycast presets with overlays, six editing tools (Select
+default, Move, Rotate, Scale, Drag, Torque), hold-to-apply forces, tool-specific
+tool strength/spring/damping fields, a layer/collision-matrix editor, a sandboxed
+script runtime and editor, a dimmed eight-chart Performance Monitor overlay with
+sampling and stat modes, a persistent profile.json, read-only body summaries for
+selected colliders/triggers/joints, a HUD with mouse world coordinates and
+Dynamic-only Awake counts, sleeping-aware stay events with a sleep_watch sample
+script, a Raycast preset with the ray_sensors sample script, dynamic joint
+creation in the Objects tab, Clone Body, and presets that never change debug
+overlays.
 
 > **Recommended distribution:** download
 > [`../dist/TinyLuaPhysics2D-Playground-win64.zip`](../dist/TinyLuaPhysics2D-Playground-win64.zip),
 > extract it, and run `TinyLuaPhysics2D-Playground.exe`; it bundles the LOVE 11.5
-> runtime and both engine builds, so no LOVE installation is needed. Running
+> runtime, both engine builds and the optional native accelerator library, so no
+> LOVE installation is needed. Running
 > `python .tools/dev/tools/package_playground.py` locally generates the extracted
 > `../dist/TinyLuaPhysics2D-Playground-win64/` folder (ignored by git). The source
 > instructions below are for development and for macOS/Linux users.
@@ -65,8 +70,7 @@ not the repository layout, place a self-contained copy at
 `love-playground/engine/standard.lua` (or `minified.lua`) as a fallback.
 
 The window title is **TinyLuaPhysics2D - Playground**. The top bar shows the
-engine version and current build, and the **Build: standard/minified** button reloads the same scene
-with the other distribution so you can compare speed and behavior.
+engine version and current build; the **Build: standard/minified/native** button cycles the engine build (standard → minified → native → standard). `--engine=native` or `--native` selects the native accelerator when LuaJIT FFI is available; see [`../native/README.md`](../native/README.md).
 
 ## Design and high-DPI rendering
 
@@ -97,33 +101,35 @@ vector icon set in `icons.lua`.
 
 ## What is in the window?
 
-- **Top bar** — Run/Pause, Step, Reset scene, Move/Rotate/Drag/Torque/Scale tools,
-  time scale,
-  engine build switch, Fit view and the language toggle (EN / 中文).
+- **Top bar** — Run/Pause, Step, Reset scene, Select (default) / Move / Rotate / Scale / Drag / Torque tools, time scale, engine build switch, Fit view and the language toggle (EN / 中文).
 - **Left panel** — three tabs, each remembering its own scroll offset:
   - **Worlds** creates, duplicates, switches, renames, runs/pauses or closes
     sessions; a warning appears when more than two sessions are open or running.
   - **Presets** lists built-in presets (`Stack`, `Pyramid`, `Pile`, `Bounce`,
-    `Joints`, `Sensors`, `CCD`, `Grid`, `Perf Test`) plus custom preset
+    `Joints`, `Sensors`, `CCD`, `Grid`, `Raycast`, `Perf Test`) plus custom preset
     name/description fields, **Save preset** and **Delete preset**.
-  - **Objects** holds creation buttons, **Search objects**, the
+  - **Objects** holds creation buttons, a collapsible **Joint creator** (type,
+    bodies, anchors/axis, limits/motor and **Create joint**), **Search objects**, the
     All/Bodies/Colliders/Triggers/Joints filter chips and the
     body/collider/trigger/joint lists.
 - **Viewport** — live scene with optional overlays (grid, AABBs, contacts and
   normals, feature IDs, triggers, sleep markers, CCD sweeps, velocity arrows).
-  Drag objects directly when the Move or Rotate tool is active.
+  Select only picks objects; Move, Rotate and Scale drag directly (Kinematic Move/Rotate writes velocity and clears it on release so it pushes Dynamic bodies, while Static teleports); Drag and Torque apply spring-damper forces. Presets never alter debug overlay states.
 - **Right panel** — five tabs:
-  - **Inspector** — edit the selected body, collider or trigger: type, transform,
-    velocity, CCD and serializable flags, sleep state, shape, material, layer or
-    hybrid layer mask, local transform, and a custom **Name** (up to 48 UTF-8
-    characters). A selected Dynamic body also shows a **Forces** section: Force X/Y
-    and Torque fields plus hold-to-apply right/left/up/down force and spin buttons
-    (keyboard: arrow keys and `[` / `]`). **Tool Strength** fields at the top edit
-    Drag X/Y, Torque and drag/spin spring and damping strengths, plus a **Reset tool
-defaults** button. Selecting a collider, trigger or joint shows its editable
+  - **Inspector** — edit the selected body, collider, trigger or joint: type,
+    transform, velocity, CCD and serializable flags, sleep state, shape, material,
+    layer or hybrid layer mask, local transform, a custom **Name** (up to 48 UTF-8
+    characters) and **Userdata**. A selected Dynamic body shows **Clone Body** in
+    Actions (deep-copies the body, its colliders/triggers/shapes/materials/layers/
+    masks/names/userdata/velocity/CCD without joints and selects the clone) and a
+    **Forces** section: Force X/Y and Torque fields (bound to the Drag/Torque tool
+    settings) plus hold-to-apply right/left/up/down force and spin buttons
+    (keyboard: arrow keys and `[` / `]`). **Tool Strength** at the top appears only
+    for Drag (spring/damping) or Torque (spin spring/damping), with a **Reset tool
+    defaults** button. Selecting a collider, trigger or joint shows its editable
     linked body and a read-only **BODY INFO** summary below, separated by bold
-    headings and divider rules.
-    Shape choices include Grid with width, height, rows, cols and cells fields.
+    headings and divider rules. Shapes include Point, Line and Grid (width, height,
+    rows, cols, cells fields); the summary includes last-step Force/Torque.
   - **World** — solver and timestep tuning (gravity, velocity/position
     iterations, substeps, position correction, penetration slop, restitution
     threshold, fixed timestep, sleeping thresholds, boundary, broadphase mode,
@@ -164,8 +170,9 @@ defaults** button, a **Script editor** button and a
 | `S` | Single physics step |
 | `R` | Reload current preset |
 | `Delete` / `Backspace` | Delete selection |
+| `V` | Select tool (click-only selection) |
 | `M` / `E` (or `T`) | Move / rotate tool (direct transform) |
-| `P` / `H` / `X` | Push / Torque / Scale tool (physics interactions) |
+| `P` / `H` / `X` | Drag / Torque / Scale tool (physics interactions) |
 | Arrow keys, `[` / `]` | Apply force / torque to the selected Dynamic body while simulating |
 | `F` | Frame all bodies |
 | `G` | Toggle grid overlay |
@@ -176,7 +183,10 @@ defaults** button, a **Script editor** button and a
 Presets are designed to show specific engine features: stacking stability and
 sleeping (Stack/Pyramid/Pile), restitution (Bounce), Distance/Revolute/Prismatic/
 Weld joints with motors and limits (Joints), trigger begin/stay/end and
-kinematic overlap (Sensors), and CCD swept collisions through a thin wall (CCD).
+kinematic overlap (Sensors), CCD swept collisions through a thin wall (CCD), a
+Grid platform with solid/empty cells (Grid), and the Raycast preset, where the
+ray_sensors script sweeps nine rays per update against colliders and triggers and
+logs hit counts; its rays are drawn in the viewport while the preset runs.
 The Joints preset contains seven bodies and four joints: a pendulum circle on a
 Distance joint anchored to the ceiling, a motorized revolute wheel, a motorized
 prismatic slider, and a welded pair resting on the floor.
@@ -185,19 +195,19 @@ prismatic slider, and a welded pair resting on the floor.
 
 | File | Purpose |
 | --- | --- |
-| `main.lua`, `conf.lua` | LOVE entry point, window config, CLI flags (`--smoke`, `--selftest`, `--engine=standard|minified`) |
+| `main.lua`, `conf.lua` | LOVE entry point, window config, CLI flags (`--smoke`, `--selftest`, `--engine=standard|minified|native`) |
 | `dpi.lua`, `DESIGN.md` | DPI scale helper (logical to physical pixels) and the UI design system reference |
 | `engine.lua` | Resolves and loads the engine from `../dist/` (fallback `engine/<build>.lua`) |
 | `playground.lua` | App state, presets, editing tools/forces, scripting host, layers, save slots, profile/reset actions |
 | `profile.lua` | Validated `profile.json` UI/session preferences, 60-second autosave and exit save |
 | `performance.lua` | Performance Monitor ring buffers, 8 series, sampling/stat modes and overlay |
 | `layers.lua`, `scripts.lua` | Layer names/collision matrix persistence and sandboxed script runtime/storage |
-| `scripts/` | Bundled sample scripts (`kinematic_patrol`, `event_logger`, `custom_draw`, `sleep_watch`) |
+| `scripts/` | Bundled sample scripts (`kinematic_patrol`, `event_logger`, `custom_draw`, `sleep_watch`, `ray_sensors`) |
 | `panels.lua`, `layout.lua`, `ui.lua` | Panels (left tabs, bold headings, reset/profile controls), layout and immediate-mode widgets |
 | `json.lua`, `theme.lua`, `theme/*.json` | Pure-Lua JSON codec, validated light/dark theme files and theme typography/loading/export |
 | `i18n.lua`, `locale/*.json` | Startup-loaded interface catalogs (English, Simplified Chinese) |
 | `fonts.lua`, `fonts/` | Font discovery from `fonts/` (`.ttf`/`.otf`), bundled Noto Sans SC and OFL license |
-| `scripts/sleep_watch.lua` | Sleep-event sample script |
+| `scripts/sleep_watch.lua`, `scripts/ray_sensors.lua` | Sleep-event and raycast sensor sample scripts |
 | `savedir.lua`, `ui.lua` | Configurable save root with validation/writability/atomic writes; dynamic DPI/theme/global scale metrics |
 | `icons.lua`, `assets/` | Vector icon painters and app icon |
 | `render.lua` | World drawing, picking helpers and debug overlays |
@@ -205,7 +215,7 @@ prismatic slider, and a welded pair resting on the floor.
 
 ## Automated checks
 
-Both builds pass 45 smoke checks and **2548 selftest checks** (including JSON and
+Standard and minified builds pass 45 smoke checks and **2687 selftest checks** (native: **2689**), including JSON and
 theme round-trips/export, theme typography and live font/font-scale/UI-scale
 application, font discovery and fallback, configurable save directories with
 redirect/CLI-override/corrupt-config fallback, slot and bulk deletion, Bounce
@@ -216,7 +226,7 @@ stepping, session warnings, debug material labels, the Joints preset motion and
 joint overlay, held forces and tool physics, layer modal/adding/matrix/persistence,
 script sandbox/callbacks/error isolation/instruction budget/editor, script save slots,
 object filters, the fixed save-dir probe, left tabs, profile config, 8-series
-monitor sampling, reset defaults, bold fonts and standalone package runs).
+monitor sampling, reset defaults, bold fonts, Select-first toolbar and preset debug isolation, Raycast preset and ray_sensors callbacks/logs, dynamic joint creator fields and creation, Clone Body deep-copy checks, CCD Grid-corner settling, and standalone package runs).
 
 See [SCRIPTING.md](SCRIPTING.md) for the complete script editor, sandbox and
 API reference, and [CHANGELOG.md](CHANGELOG.md) for older release highlights.
@@ -228,6 +238,7 @@ Headless runs from the repository root (Windows commands shown):
 & ".tools\love\lovec.exe" love-playground --smoke --engine=minified
 & ".tools\love\lovec.exe" love-playground --selftest --engine=standard
 & ".tools\love\lovec.exe" love-playground --selftest --engine=minified
+& ".tools\love\lovec.exe" love-playground --selftest --engine=native
 ```
 
 If your environment blocks LOVE from creating its save directory (for example a

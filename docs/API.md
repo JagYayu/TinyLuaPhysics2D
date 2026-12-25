@@ -2,7 +2,7 @@
 
 **English** | [简体中文](API_ZhCn.md) · [README](../README.md) · [Benchmarks](BENCHMARKS.md) · [Changelog](CHANGELOG.md)
 
-Reference for TinyLuaPhysics2D **0.13.0**. The library is a single pure-Lua file with no external dependencies. Every public module lives on the table returned by `require` (or the global `TLP2D` when the file is loaded directly).
+Reference for TinyLuaPhysics2D **0.14.0**. The library is a single pure-Lua file with no external dependencies. Every public module lives on the table returned by `require` (or the global `TLP2D` when the file is loaded directly).
 
 ## 1. Conventions and types
 
@@ -556,6 +556,17 @@ Each physics substep runs: increment step index → gravity, drag and integratio
 
 Guidance: call `World.tick(worldID, frameDeltaTime)` once per frame for real time; call `World.step` for deterministic loops. `velocityIterations` (8 default, 8–12 for stacks) runs over cached contacts within one physics substep; `subSteps` splits an advance into multiple complete physics substeps (more expensive, useful for extreme velocities).
 
+### Ray casting
+
+| Function | Returns | Description |
+|---|---|---|
+| `World.testRay(worldID, x, y, directionX, directionY, distance?, layerMask?, collideColliders?, collideTriggers?)` | boolean | True when any eligible collider (or trigger when `collideTriggers` is true) is hit. |
+| `World.castRayClosest(worldID, x, y, directionX, directionY, distance?, layerMask?, collideColliders?, collideTriggers?)` | `false` on miss, else `true, hitDistance, fraction, hitX, hitY, normalX, normalY, kind, hitID` | Nearest hit. `directionX, directionY` need not be unit length; `hitDistance` is measured in world units along the normalized direction. `fraction = hitDistance / distance`, or 0 when `distance` is omitted (infinite). `normalX, normalY` is the unit surface normal facing the ray origin, `kind` is `'collider'` or `'trigger'`, and `hitID` is the collider/trigger ID. |
+| `World.castRay(worldID, x, y, directionX, directionY, distance?, layerMask?, collideColliders?, collideTriggers?, results?)` | `results` | Appends every unique eligible hit ID in nearest-first order (ties broken by smaller ID) to `results` (or a new table when omitted) without clearing existing entries. |
+| `World.castRayToPoint(worldID, startX, startY, endX, endY, layerMask?, collideColliders?, collideTriggers?)` | same as `castRayClosest` | Convenience finite segment cast from start to end; zero-length segments always miss. |
+
+Defaults: `distance` nil means infinite; `layerMask` nil means all layers; `collideColliders` defaults to true; `collideTriggers` defaults to false. `layerMask` accepts an integer bit mask or a hybrid layer mask table and uses the engine's symmetric layer-overlap rule. Directions must be finite and non-zero, distance finite and non-negative, and layer bits valid integers. Circle, Rectangle/Polygon, Point, Line and Grid solid cells are supported (Grid uses its solid cells only). A ray starting inside a shape hits at distance 0. Queries use the world broadphase tree (with a collider-ID fallback) and a reusable per-world workspace; steady-state `testRay` / `castRayClosest` / `castRay` calls allocate no per-call tables on runtimes with `collectgarbage`.
+
 ### Contact debug access
 
 | Function | Returns | Description |
@@ -627,7 +638,7 @@ world:delete()
 
 ### Shared WorldObject methods
 
-Bound explicitly to the functional API (same arguments after the implicit `self`): `tick`, `step`, `getID`, `exists`, `delete`, `clearBodies`, `getVelocityIterations`, `setVelocityIterations`, `getSubSteps`, `setSubSteps`, `getPositionIterations`, `setPositionIterations`, `getPositionCorrection`, `setPositionCorrection`, `getPenetrationSlop`, `setPenetrationSlop`, `getRestitutionThreshold`, `setRestitutionThreshold`, `setFixedStep`, `getFixedStep`, `getGravity`, `setGravity`, `getSleepingEnabled`, `setSleepingEnabled`, `getSleepSettings`, `setSleepSettings`, `getBoundary`, `setBoundary`, `getGridSize`, `setGridSize`, `getSpatialHashMapMaximumCells`, `setSpatialHashMapMaximumCells`, `getBroadphase`, `setBroadphase`, `getContactCount`, `getContacts`, `serialize`, `deserialize`, `getBodyCount`, `iterateBodies`, `getColliderCount`, `iterateColliders`, `getTriggerCount`, `iterateTriggers`, `newStaticBody`, `newKinematicBody`, `newDynamicBody`, `newCollider`, `newTrigger`, `createJoint`, `hasJoint`, `getJointCount`, `iterateJoints`, `clearForces`, `getSleepingStayEvents`, `setSleepingStayEvents`.
+Bound explicitly to the functional API (same arguments after the implicit `self`): `tick`, `step`, `getID`, `exists`, `delete`, `clearBodies`, `getVelocityIterations`, `setVelocityIterations`, `getSubSteps`, `setSubSteps`, `getPositionIterations`, `setPositionIterations`, `getPositionCorrection`, `setPositionCorrection`, `getPenetrationSlop`, `setPenetrationSlop`, `getRestitutionThreshold`, `setRestitutionThreshold`, `setFixedStep`, `getFixedStep`, `getGravity`, `setGravity`, `getSleepingEnabled`, `setSleepingEnabled`, `getSleepSettings`, `setSleepSettings`, `getBoundary`, `setBoundary`, `getGridSize`, `setGridSize`, `getSpatialHashMapMaximumCells`, `setSpatialHashMapMaximumCells`, `getBroadphase`, `setBroadphase`, `getContactCount`, `getContacts`, `serialize`, `deserialize`, `getBodyCount`, `iterateBodies`, `getColliderCount`, `iterateColliders`, `getTriggerCount`, `iterateTriggers`, `newStaticBody`, `newKinematicBody`, `newDynamicBody`, `newCollider`, `newTrigger`, `createJoint`, `testRay`, `castRay`, `castRayClosest`, `castRayToPoint`, `hasJoint`, `getJointCount`, `iterateJoints`, `clearForces`, `getSleepingStayEvents`, `setSleepingStayEvents`.
 
 ### BodyObject methods
 
@@ -664,6 +675,7 @@ TriggerObject: the same except material methods: `getID`, `getWorld`, `exists`, 
 - Enable per body: `World.setBodyCCD(worldID, bodyID, true)` (default false). Applies to Dynamic and Kinematic bodies and all attached shaped colliders. Static bodies never sweep.
 - Exact conservative advancement over piecewise phases: swept AABBs prune pairs, signed-distance/SAT distance functions drive earliest time-of-impact, and rotation is handled with arc-length substeps (maximum 0.5 rad arc per sub-sweep, capped at 128 sub-sweeps per phase). Layers are respected. Dynamic-involved TOI pairs stop with a tiny overlap (skin) so the regular discrete solver resolves the contact; pairs without a Dynamic body (Kinematic moving into Static) stop at a positive gap.
 - CCD supports every shape: Circle, Polygon/Rectangle, Point, Line and Grid (Grid-vs-Grid sweeps each solid cell pair). Point/Point, Point/Line and Line/Line pairs never collide and never generate a TOI. CCD can prevent high-speed tunnelling through walls and rods, but it is not a full solution for every rotational corner case; extreme angular velocities remain capped by the sub-sweep budget. CCD-off costs nothing beyond one flag check; CCD-enabled bodies pay the sweep cost.
+- Grid corner sweeps use an exact cell-to-convex distance when separated, and at a time of impact the inward normal velocity component of a Dynamic body is removed, so a rotated box hitting a Grid corner rolls off instead of freezing or accumulating unbounded velocity.
 
 ### Runtime and sandbox compatibility
 
@@ -684,8 +696,9 @@ TriggerObject: the same except material methods: `getID`, `getWorld`, `exists`, 
 - Serializer.Default encodes finite numbers/booleans/strings/tables only; arbitrary userdata/functions cannot be serialized.
 
 - 0.13.0 leaves World/Shape/Event APIs and the serialized format unchanged; adds an optional native accelerator (LuaJIT FFI `TLP2D.Native`: spatial grid and collision kernels) and Playground `--engine=native`.
+- 0.14.0 adds broadphase ray casting (`World.testRay`, `castRayClosest`, `castRay`, `castRayToPoint`) with a reusable per-world workspace, fixes Grid-corner CCD freeze/runaway velocity, and makes Select the default first Playground tool. The serialized format is unchanged. Presets no longer change debug overlay states; the Playground adds a Raycast preset with the `ray_sensors` sample script, dynamic joint creation in the Objects tab and Clone Body.
 
-## 17. Migration notes (0.6.x → 0.13.0)
+## 17. Migration notes (0.6.x → 0.14.0)
 
 - Bodies no longer carry shapes or materials. Create a collider (`World.createCollider(worldID)`), set its shape/material/layer, and attach it with `World.setColliderBody(worldID, colliderID, bodyID, ...)`. Body factories take only `worldID` and create the body at `(0, 0)`; set pose via `setBodyPosition`/`setBodyRotation`. Old `setBodyShape*`, `getBodyShape*`, `setBodyMaterial`, `getBodyMaterial`, `getBodyData`, `getBodyRadius`, `getBodyVertices`, `getBodyShapeRadiusOrVertices` were removed.
 - `TLP2D.Body.DefaultMaterial` → `TLP2D.Collider.DefaultMaterial`. `Material.reset(true)` removes built-in materials and makes the default material nil (create/register materials before stepping shaped Dynamic colliders).

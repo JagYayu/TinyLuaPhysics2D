@@ -53,7 +53,7 @@ function Profile.defaultData()
 		language = "en",
 		themeId = "light",
 		font = nil,
-		tool = "move",
+		tool = "select",
 		rightTab = "inspector",
 		leftTab = "worlds",
 		objectFilter = "all",

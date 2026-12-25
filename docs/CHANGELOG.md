@@ -1,5 +1,27 @@
 # TinyLuaPhysics2D Changelog
 
+## 0.14.0
+
+### Added
+
+- **Broadphase ray casting.** `World.testRay`, `World.castRayClosest`, `World.castRay` and `World.castRayToPoint` support Circle, Rectangle/Polygon, Point, Line and Grid solid cells, optional triggers, layer masks and unique nearest-first hit IDs with a reusable per-world workspace. OO `WorldObject` delegates and the script `world` facade expose the same functions.
+- **Playground Raycast preset.** A new Raycast preset combines a pillar, tilted box, Grid platform, kinematic probe, dynamic target and trigger; its bundled `ray_sensors` script casts nine rays per update, logs hit summaries and draws rays/hit dots.
+- **Joint creator and Clone Body.** The Objects tab can create Distance/Revolute/Weld/Prismatic joints from two bodies (or world anchors), with anchors, limits, motor and collision options; the selected body Inspector Actions adds **Clone Body**, which deep-copies the body, its colliders/triggers/shapes/materials/layers/masks/names/userdata/velocity and CCD without joints.
+
+### Changed
+
+- **Toolbar and presets.** The Playground toolbar order is now Select (default), Move, Rotate, Scale, Drag, Torque; presets never change debug overlay states (custom presets no longer store debug settings).
+
+### Fixed
+
+- **Grid-corner CCD.** Grid vs polygon sweeps now use an exact cell-to-convex distance when separated, and at a time of impact the inward normal velocity component of a Dynamic body is removed. A 45-degree rotated box hitting a Grid cell corner rolls off instead of freezing while velocity grows without bound.
+- Raycast tests guard the allocation assertion on runtimes without `collectgarbage` (Luau).
+
+### Tests
+
+- Engine suite **5832 passed / 0 failed** across 18 runtime/build configurations and 36 test files (adds `test_ccd_grid.lua` and `test_raycast.lua`).
+- LOVE smoke 45 and selftest **2687** on standard/minified builds (**2689** with the native accelerator).
+
 ## 0.13.0
 
 - Engine stays 0.13.0 API/serialization compatible. New C++17 native accelerator `dist/TinyLuaPhysics2DNative.dll` + LuaJIT FFI wrapper `dist/TinyLuaPhysics2DNative.lua` (native spatial grid, circle-circle/circle-AABB/convex SAT/AABB-pair kernels); LOVE Playground gains `--engine=native`, with safe fallback on non-LuaJIT runtimes. World orchestration, solver and callbacks remain Lua in this release.

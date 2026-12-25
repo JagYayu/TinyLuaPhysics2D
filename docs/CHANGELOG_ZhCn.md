@@ -1,5 +1,27 @@
 # TinyLuaPhysics2D 更新日志
 
+## 0.14.0
+
+### 新增
+
+- **基于宽相的射线检测。** `World.testRay`、`World.castRayClosest`、`World.castRay` 与 `World.castRayToPoint` 支持 Circle、Rectangle/Polygon、Point、Line 与 Grid 实心单元格，可选检测触发器、层掩码，`castRay` 按由近到远追加去重 ID，并使用每世界可重用工作区；OO `WorldObject` 与脚本 `world` 接口同步提供。
+- **Playground Raycast 预设。** 新预设包含圆柱、倾斜方块、Grid 平台、运动学探针、动态目标与触发器；内置 `ray_sensors` 脚本每次 update 投射 9 条射线，记录命中摘要并绘制射线与命中点。
+- **关节创建器与 Clone Body。** 对象标签页可基于两个刚体（或世界锚点）创建 Distance/Revolute/Weld/Prismatic 关节，支持锚点、限制、马达与碰撞选项；选中刚体的检查器 Actions 新增 **Clone Body**，深拷贝刚体及其碰撞体/触发器/形状/材质/层/掩码/名称/用户数据/速度与 CCD，不复制关节。
+
+### 变更
+
+- **工具栏与预设。** Playground 工具栏顺序改为选择（默认）、移动、旋转、缩放、拖拽、力矩；预设不再改变调试叠加状态（自定义预设不再保存调试设置）。
+
+### 修复
+
+- **Grid 角点 CCD。** Grid 与凸多边形分离时使用精确的单元格到凸多边形距离；碰撞时刻移除 Dynamic 刚体沿法线向内的速度分量。45 度旋转方块撞到 Grid 单元格角点会自然滚落，不再卡死且速度无限增长。
+- 射线检测分配测试在无 `collectgarbage` 的运行时（Luau）上跳过。
+
+### 测试
+
+- 引擎测试 **5832 通过 / 0 失败**，覆盖 18 种运行时/构建配置与 36 个测试文件（新增 `test_ccd_grid.lua` 与 `test_raycast.lua`）。
+- LOVE smoke 45，selftest 标准/压缩版 **2687**（原生加速版 **2689**）。
+
 ## 0.13.0
 
 - 引擎版本 0.13.0，API 与序列化格式不变；新增 C++17 原生加速库 `dist/TinyLuaPhysics2DNative.dll` 与 LuaJIT FFI 包装 `dist/TinyLuaPhysics2DNative.lua`（空间哈希网格、圆-圆/圆-AABB/凸多边形 SAT/AABB 对内核），Playground 支持 `--engine=native`，其余运行时自动回退。

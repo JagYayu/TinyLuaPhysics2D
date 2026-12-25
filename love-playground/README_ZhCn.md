@@ -6,13 +6,15 @@ TinyLuaPhysics2D：查看与编辑实体、拖动刚体、调节求解器与固�
 同时提供更大的默认字号、亮/暗 JSON 主题、应用内主题编辑器与导出、每个主题的
 字体/字号缩放/界面缩放与独立全局界面缩放、从 `fonts/` 自动发现字体、内置英文/
 简体中文本地化、矢量图标、多世界会话、对象重命名与搜索、可配置存档目录与槽位
-删除、调试材质标签、Joints 与 Grid 预设及叠加显示、五种编辑工具、按住持续施力、
-可编辑的工具栏力度/弹簧/阻尼强度、层与碰撞矩阵编辑器、沙盒脚本运行时与编辑器、
-独立的性能监测浮层、选中碰撞体/触发器/关节时的只读所属刚体摘要、显示鼠标世界
-坐标和仅统计 Dynamic 的 Awake HUD，以及感知休眠的 stay 事件与 sleep_watch 示例脚本。
+删除、调试材质标签、Joints/Grid/Raycast 预设及叠加显示、六种编辑工具（默认 Select、
+Move、Rotate、Scale、Drag、Torque）、按住持续施力、按工具显示的弹簧/阻尼设置、层与碰撞矩阵
+编辑器、沙盒脚本运行时与编辑器、独立的性能监测浮层、选中碰撞体/触发器/关节时的只读
+所属刚体摘要、显示鼠标世界坐标和仅统计 Dynamic 的 Awake HUD，以及感知休眠的 stay 事件与
+sleep_watch 示例脚本；另含带 ray_sensors 示例脚本的 Raycast 预设、对象标签页中的动态关节
+创建、Clone Body 与“预设不改变调试叠加状态”。
 
 > **推荐使用方式：** 下载 [`../dist/TinyLuaPhysics2D-Playground-win64.zip`](../dist/TinyLuaPhysics2D-Playground-win64.zip)，
-> 解压后运行 `TinyLuaPhysics2D-Playground.exe` 即可；它已内置 LOVE 11.5 运行时与两份引擎构建，
+> 解压后运行 `TinyLuaPhysics2D-Playground.exe` 即可；它已内置 LOVE 11.5 运行时、引擎构建与原生加速库，
 > 无需安装 LOVE。在本地运行 `python .tools/dev/tools/package_playground.py` 会生成解压好的
 > `../dist/TinyLuaPhysics2D-Playground-win64/` 文件夹（已被 git 忽略）。下方的源码启动方式
 > 供开发以及 macOS/Linux 用户使用。
@@ -54,10 +56,10 @@ Windows 默认安装路径示例：
 `love-playground/engine/standard.lua`（或 `minified.lua`）作为回退。
 
 窗口标题为 **TinyLuaPhysics2D - Playground**；顶栏显示引擎版本与当前构建，点击
-**Build: standard/minified** 会用另一份分发文件重新载入当前场景，便于比较性能和行为。
+**Build: standard/minified/native** 会循环切换引擎构建（standard → minified → native → standard），便于比较性能和行为；`--engine=native` 或 `--native` 在 LuaJIT FFI 可用时加载原生加速库（说明见 [`../native/README.md`](../native/README.md)）。
 
 Windows 用户也可以直接运行 `dist/TinyLuaPhysics2D-Playground-win64/TinyLuaPhysics2D-Playground.exe`，
-该独立包已内置 LOVE 11.5 与两份引擎构建，无需安装 LOVE。
+该独立包已内置 LOVE 11.5、引擎构建与原生加速库，无需安装 LOVE。
 
 ## 设计与高 DPI 渲染
 
@@ -81,16 +83,16 @@ danger 等变体，并提供焦点环与非颜色状态提示（开关滑块位�
 
 ## 界面说明
 
-- **顶栏**：运行/暂停、单步、重置场景、移动/旋转/拖拽/扭矩/缩放工具、时间倍率、构建切换、适配视图、语言切换（EN / 中文）。
+- **顶栏**：运行/暂停、单步、重置场景、选择（默认）/移动/旋转/缩放/拖拽/扭矩工具、时间倍率、构建切换、适配视图、语言切换（EN / 中文）。
 - **左侧面板**：三个标签页，各自保留滚动位置：
   - **世界**：新建、复制、切换、重命名、运行/暂停或关闭会话；打开或运行的会话超过两个时显示警告。
-  - **预设**：内置预设（`Stack`、`Pyramid`、`Pile`、`Bounce`、`Joints`、`Sensors`、`CCD`、`Grid`、`性能测试`）与自定义预设名称/描述、**保存预设**、**删除预设**按钮。
-  - **对象**：新建按钮、**搜索对象**、全部/刚体/碰撞体/触发器/关节筛选与各类对象列表。
+- **预设**：内置预设（`Stack`、`Pyramid`、`Pile`、`Bounce`、`Joints`、`Sensors`、`CCD`、`Grid`、`Raycast`、`性能测试`）与自定义预设名称/描述、**保存预设**、**删除预设**按钮。
+- **对象**：新建按钮、可折叠的**关节创建器**（类型、刚体、锚点/轴、限制/马达与**创建关节**）、**搜索对象**、全部/刚体/碰撞体/触发器/关节筛选与各类对象列表。
 - **视口**：实时场景与叠加显示（网格、AABB、接触点/法线、特征 ID、触发器、睡眠标记、
-  CCD 扫掠、速度箭头）。在 Move 或 Rotate 工具下可直接拖拽对象。
+选择工具仅选中对象；Move/Rotate/Scale 直接编辑（Kinematic 的 Move/Rotate 写入速度并在释放时清零以推动 Dynamic，Static 为瞬移）；Drag/Torque 施加弹簧阻尼力。预设不会改变调试叠加状态。
 - **右侧面板**：五个标签页：
-  - **Inspector（检查器）**：顶部可编辑工具强度（拖拽 X/Y、扭矩、拖拽/旋转弹簧与阻尼）并带**重置工具默认值**；编辑选中刚体/碰撞体/触发器的类型、位姿、速度、CCD 与可序列化
-    标记、睡眠状态、形状、材质、层或混合层掩码、局部变换，以及自定义 **名称**（最多 48 个 UTF-8 字符）与用户数据；选中碰撞体/触发器/关节时在下方联动显示可编辑的所属刚体与只读 **BODY INFO** 摘要。
+- **Inspector（检查器）**：编辑选中刚体、碰撞体、触发器或关节的类型、位姿、速度、CCD 与可序列化标记、睡眠状态、形状、材质、层或混合层掩码、局部变换、自定义 **名称**（最多 48 个 UTF-8 字符）与用户数据；形状包含 Point、Line 与 Grid（宽、高、行、列、单元格字段）。
+检查器顶部仅在选择 Drag（弹簧/阻尼）或 Torque（旋转弹簧/阻尼）时显示对应的**工具强度**及**重置工具默认值**；选中刚体时 Actions 提供 **Clone Body**（深拷贝刚体及其碰撞体/触发器/形状/材质/层/掩码/名称/用户数据/速度/CCD，不复制关节并选中副本）。选中碰撞体/触发器/关节时在下方联动显示可编辑的所属刚体与只读 **BODY INFO** 摘要（含最后一步力/力矩）。
   - **World（世界）**：求解器与时间步调参（重力、速度/位置迭代、子步、位置修正、穿透容差、
     恢复系数阈值、固定步长、睡眠阈值、边界、宽相模式、网格大小、哈希单元上限、全部唤醒/睡眠）、**重置求解器默认值**、**脚本编辑器**与层/碰撞矩阵入口。
   - **Debug（调试）**：叠加开关（含**材质**标签与 **Joints**）、休眠时仍发送 stay 事件开关（说明其由快照序列化且仅影响回调）、**打开性能监测**、性能数据、事件计数器、**重置调试默认值**与重置事件计数器。性能监测浮层显示脚本回调、引擎物理、帧总耗时、FPS、Lua 内存 MB、每帧内存增量、引擎分配 MB/帧与 GC 回收 MB/s 共 8 张图，支持最小/平均/最大/全部曲线、采样间隔（0 为逐帧）、暂停与清空。
@@ -105,13 +107,14 @@ danger 等变体，并提供焦点环与非颜色状态提示（开关滑块位�
 
 | 输入 | 功能 |
 | --- | --- |
-| 鼠标左键 | 选择/拖动碰撞体或触发器 |
+| 鼠标左键 | 选择/拖动碰撞体、触发器或关节（选择工具仅单击选中） |
 | 鼠标右键/中键拖动 | 平移视角 |
 | 滚轮 | 缩放 |
 | `Space` | 运行/暂停模拟 |
 | `S` | 单步物理更新 |
 | `R` | 重新载入当前预设 |
 | `Delete` / `Backspace` | 删除选中对象 |
+| `V` | 选择工具（仅单击选中） |
 | `M` / `E`（或 `T`） / `P` / `H` / `X` | 移动 / 旋转 / 拖拽 / 扭矩 / 缩放工具 |
 | `F` | 聚焦显示全部刚体 |
 | `G` | 切换网格叠加 |
@@ -121,19 +124,20 @@ danger 等变体，并提供焦点环与非颜色状态提示（开关滑块位�
 
 预设分别演示：堆叠稳定性与睡眠（Stack/Pyramid/Pile）、恢复系数（Bounce）、带马达
 与限制的距离/铰链/滑动/焊接关节（Joints）、触发器 begin/stay/end 与运动学重叠
-（Sensors）、高速物体穿过薄墙时的 CCD 扫掠（CCD）。Joints 预设包含 7 个刚体与
-4 个关节：天花板距离关节摆球、马达铰链轮、马达滑块以及放在地面上的焊接刚体对。
+（Sensors）、高速物体穿过薄墙时的 CCD 扫掠（CCD）、带实心/空心单元格的 Grid 平台（Grid），
+以及 Raycast 预设：其 ray_sensors 脚本每次 update 向碰撞体与触发器投射 9 条射线并记录命中数，射线在视口中可见。
+Joints 预设包含 7 个刚体与 4 个关节：天花板距离关节摆球、马达铰链轮、马达滑块以及放在地面上的焊接刚体对。
 
 ## 文件说明
 
 | 文件 | 作用 |
 | --- | --- |
-| `main.lua`、`conf.lua` | LOVE 入口、窗口配置、命令行参数（`--smoke`、`--selftest`、`--engine=standard|minified`） |
+| `main.lua`、`conf.lua` | LOVE 入口、窗口配置、命令行参数（`--smoke`、`--selftest`、`--engine=standard|minified|native`） |
 | `dpi.lua`、`DESIGN.md` | DPI 缩放辅助（逻辑像素到物理像素）与界面设计系统参考 |
 | `engine.lua` | 从 `../dist/` 定位并加载引擎（失败时回退 `engine/<build>.lua`） |
 | `playground.lua` | 应用状态、预设、编辑工具/力、脚本宿主、层配置与存档槽位 |
 | `layers.lua`、`scripts.lua` | 层名称/碰撞矩阵持久化，以及沙盒脚本运行时与存储 |
-| `scripts/` | 内置示例脚本（`kinematic_patrol`、`event_logger`、`custom_draw`） |
+| `scripts/` | 内置示例脚本（`kinematic_patrol`、`event_logger`、`custom_draw`、`sleep_watch`、`ray_sensors`） |
 | `profile.lua` | 经过校验的 `profile.json` 界面/会话配置、每 60 秒与退出自动保存 |
 | `panels.lua`、`layout.lua`、`ui.lua` | 面板（左侧标签页、粗体标题、重置与配置档案控件）、布局与即时模式控件 |
 | `json.lua`、`theme.lua`、`theme/*.json` | 纯 Lua JSON 编解码器、经过校验的亮/暗主题文件与主题字体排版/加载/导出 |
@@ -146,13 +150,15 @@ danger 等变体，并提供焦点环与非颜色状态提示（开关滑块位�
 
 ## 自动检查
 
-两种构建均通过 45 项 smoke 检查与 **2548 项 selftest 检查**（包含 JSON 与主题往返/导出、
+标准版与压缩版均通过 45 项 smoke 检查与 **2687 项 selftest 检查**（原生加速版通过 **2689 项**），覆盖 JSON 与主题往返/导出、
 主题字体与实时字体/字号/界面缩放应用、字体发现与回退、可配置存档目录及其重定向/命令行
 覆盖/损坏配置回退、槽位与批量删除、Bounce 反弹、全部图标绘制检查、拉丁与中日韩字形
 覆盖、主题实时切换、语言切换与 UTF-8 文本适配、打开存档目录、对象重命名/搜索、名称存档、
 多世界会话与并行步进、会话警告、调试材质标签、Joints 预设运动与关节叠加、
 检查器施力/旋转、按住施力与工具物理、层窗口/添加/矩阵/保存、脚本沙盒/回调/错误隔离/指令预算/编辑器、
-脚本存档、对象筛选、修复后的存档目录探测、左侧标签页、配置档案、8 系列性能采样、重置默认值、粗体字体与独立包运行）。
+脚本存档、对象筛选、修复后的存档目录探测、左侧标签页、配置档案、8 系列性能采样、重置默认值、粗体字体、
+默认 Select 与预设不改变调试叠加、Raycast 预设与 ray_sensors 回调/日志、动态关节创建、Clone Body 深拷贝检查、
+CCD Grid 角点稳定以及独立包运行）
 
 完整脚本编辑器、沙盒与 API 参考见 [SCRIPTING_ZhCn.md](SCRIPTING_ZhCn.md)，历史版本更新见 [CHANGELOG_ZhCn.md](CHANGELOG_ZhCn.md)。
 
@@ -163,6 +169,7 @@ danger 等变体，并提供焦点环与非颜色状态提示（开关滑块位�
 & ".tools\love\lovec.exe" love-playground --smoke --engine=minified
 & ".tools\love\lovec.exe" love-playground --selftest --engine=standard
 & ".tools\love\lovec.exe" love-playground --selftest --engine=minified
+& ".tools\love\lovec.exe" love-playground --selftest --engine=native
 ```
 
 如果运行环境禁止 LOVE 写入默认存档目录（例如受限 CI），请在运行 Save 页自测前把

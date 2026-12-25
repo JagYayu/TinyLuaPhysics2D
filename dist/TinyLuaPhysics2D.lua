@@ -1,4 +1,4 @@
--- TinyLuaPhysics2D v0.13.0
+-- TinyLuaPhysics2D v0.14.0
 -- A tiny 2D physics engine written in pure Lua, licensed under WTFPL.
 -- Original v0.3 by JagYayu; hardening and completion of unfinished modules.
 --
@@ -19,7 +19,7 @@ local physicsInternal = {}
 
 --- Semantic version of the library.
 ---@type string
-TLP2D.version = "0.13.0"
+TLP2D.version = "0.14.0"
 
 --#region Public type definitions
 
@@ -13119,7 +13119,7 @@ function worldInternal.updateSleep(worldData, deltaTime)
 end
 
 --#region Continuous collision detection (exact swept distance, conservative advancement)
-do
+(function()
 	local HIT_TOL = 1e-4
 	local MAX_ITER = 96
 	local MAX_ARC_STEP = 0.5
@@ -13138,6 +13138,7 @@ do
 	local startX, startY, startRot = {}, {}, {}
 	local deltaX, deltaY, deltaRot = {}, {}, {}
 	local fraction, bodyRMax, preparedStamp, moverStamp = {}, {}, {}, {}
+	local hitNX, hitNY = {}, {}
 	local stampCounter = 0
 
 	local function colliderRMax(colliderData)
@@ -13200,6 +13201,7 @@ do
 		deltaY[bodyID] = dy
 		deltaRot[bodyID] = dr
 		fraction[bodyID] = 1
+		hitNX[bodyID], hitNY[bodyID] = 0, 0
 		local rmax = 0
 		local colliderIDs = bodyCache.colliderIDs
 		local collidersData = worldData.collidersData
@@ -13532,6 +13534,66 @@ do
 		return convexDistance(gA, gB)
 	end
 
+	local function exactConvexDistance(gA, gB)
+		local minX, maxX, minY, maxY = gA.x[1], gA.x[1], gA.y[1], gA.y[1]
+		for i = 2, gA.count do
+			if gA.x[i] < minX then
+				minX = gA.x[i]
+			end
+			if gA.x[i] > maxX then
+				maxX = gA.x[i]
+			end
+			if gA.y[i] < minY then
+				minY = gA.y[i]
+			end
+			if gA.y[i] > maxY then
+				maxY = gA.y[i]
+			end
+		end
+		local best2 = math_huge
+		local bnx, bny = 0, 1
+		for i = 1, gB.count do
+			local px, py = gB.x[i], gB.y[i]
+			local cx = px < minX and minX or (px > maxX and maxX or px)
+			local cy = py < minY and minY or (py > maxY and maxY or py)
+			local dx, dy = px - cx, py - cy
+			local d2 = dx * dx + dy * dy
+			if d2 > 0 and d2 < best2 then
+				local d = math_sqrt(d2)
+				best2, bnx, bny = d2, dx / d, dy / d
+			end
+		end
+		for i = 1, gA.count do
+			local px, py = gA.x[i], gA.y[i]
+			for j = 1, gB.count do
+				local j2 = j == gB.count and 1 or j + 1
+				local ax, ay = gB.x[j], gB.y[j]
+				local ex, ey = gB.x[j2] - ax, gB.y[j2] - ay
+				local len2 = ex * ex + ey * ey
+				local t = 0
+				if len2 > 0 then
+					t = ((px - ax) * ex + (py - ay) * ey) / len2
+					if t < 0 then
+						t = 0
+					elseif t > 1 then
+						t = 1
+					end
+				end
+				local qx, qy = ax + ex * t, ay + ey * t
+				local dx, dy = qx - px, qy - py
+				local d2 = dx * dx + dy * dy
+				if d2 > 0 and d2 < best2 then
+					local d = math_sqrt(d2)
+					best2, bnx, bny = d2, dx / d, dy / d
+				end
+			end
+		end
+		if best2 == math_huge then
+			return 0, 0, 1
+		end
+		return math_sqrt(best2), bnx, bny
+	end
+
 	local function gridToNonGrid(grid, other)
 		local cell = cellGeomA
 		local best = math_huge
@@ -13547,6 +13609,11 @@ do
 					if other.kind == K_CIRCLE then
 						local cd, cnx, cny = circlePolygonDistance(other, cell)
 						d, nx, ny = cd, -cnx, -cny
+					elseif other.kind == K_POLYGON then
+						d, nx, ny = convexDistance(cell, other)
+						if d > 0 then
+							d, nx, ny = exactConvexDistance(cell, other)
+						end
 					else
 						d, nx, ny = convexDistance(cell, other)
 					end
@@ -13576,6 +13643,9 @@ do
 							if cellsB[baseB + colB + 1] then
 								fillGridCellPolygon(gridB, rowB, colB, cellB)
 								local d, nx, ny = convexDistance(cellA, cellB)
+								if d > 0 then
+									d, nx, ny = exactConvexDistance(cellA, cellB)
+								end
 								if d < best then
 									best, bestNx, bestNy = d, nx, ny
 								end
@@ -13691,15 +13761,15 @@ do
 		local s = 0
 		local dist, nx, ny = evaluateDistance(colliderDataA, motionA, colliderDataB, motionB, 0)
 		if dist <= 0 then
-			-- Already overlapping at the start of the phase. Ignore resting contact
-			-- and tangential sliding, but stop fast motion that drives deeper into
-			-- the other shape (otherwise an existing slop overlap would skip CCD).
+			-- Already overlapping or resting in the slop band. Let the contact
+			-- solver resolve it; only extreme approach motion is clamped by CCD.
 			local closing = closingRate(motionA, motionB, 0, nx, ny)
-			if closing > math_max(skin * 8, HIT_TOL * 16) then
-				return 0
+			if closing > math_max(0.5, skin * 8) then
+				return 0, nx, ny
 			end
 			return nil
 		end
+
 		local contact = dist <= HIT_TOL * 2
 		local iter = 0
 		while not contact and iter < MAX_ITER do
@@ -13743,10 +13813,10 @@ do
 					return nil
 				end
 			end
-			return s
+			return s, nx, ny
 		end
 		if dist <= 0 then
-			return s
+			return s, nx, ny
 		end
 		local closing = closingRate(motionA, motionB, s, nx, ny)
 		if closing <= 1e-12 then
@@ -13771,7 +13841,7 @@ do
 			end
 			if nextS >= 1 then
 				if d2 <= 0 then
-					return nextS
+					return nextS, n2x, n2y
 				end
 				return nil
 			end
@@ -13780,13 +13850,13 @@ do
 			closing = closingRate(motionA, motionB, curS, curNx, curNy)
 			if closing <= 1e-12 then
 				if curDist <= 0 then
-					return curS
+					return curS, curNx, curNy
 				end
 				return nil
 			end
 		end
 		if curDist <= 0 then
-			return curS
+			return curS, curNx, curNy
 		end
 		return nil
 	end
@@ -13845,9 +13915,9 @@ do
 					local subG1 = g0 + (g1 - g0) * (sub + 1) / subCount
 					setMotion(motionA, bodyIDA, subG0, subG1, fA)
 					setMotion(motionB, bodyIDB, subG0, subG1, fB)
-					local s = sweepPhase(colliderDataA, colliderDataB, skin)
+					local s, hnx, hny = sweepPhase(colliderDataA, colliderDataB, skin)
 					if s then
-						return subG0 + (subG1 - subG0) * s
+						return subG0 + (subG1 - subG0) * s, hnx, hny
 					end
 				end
 			end
@@ -13976,7 +14046,7 @@ do
 																== TLP2D_Body_Type_Dynamic
 															or bodiesData[bodyIDB][BODY_DATA_TYPE]
 																== TLP2D_Body_Type_Dynamic
-														local hit = sweepBodies(
+														local hit, hnx, hny = sweepBodies(
 															colliderDataA,
 															bodyIDA,
 															colliderDataB,
@@ -13986,10 +14056,13 @@ do
 														if hit then
 															if hit < fraction[bodyIDA] then
 																fraction[bodyIDA] = hit
+																hitNX[bodyIDA], hitNY[bodyIDA] = hnx or 0, hny or 0
 																changed = true
 															end
 															if otherIsMover and hit < fraction[bodyIDB] then
 																fraction[bodyIDB] = hit
+																hitNX[bodyIDB], hitNY[bodyIDB] =
+																	-(hnx or 0), -(hny or 0)
 																changed = true
 															end
 														end
@@ -14017,13 +14090,24 @@ do
 				bodyData[BODY_DATA_POSITION_X] = startX[bodyID] + deltaX[bodyID] * f
 				bodyData[BODY_DATA_POSITION_Y] = startY[bodyID] + deltaY[bodyID] * f
 				bodyData[BODY_DATA_ROTATION] = startRot[bodyID] + deltaRot[bodyID] * f
+				if bodyData[BODY_DATA_TYPE] == TLP2D_Body_Type_Dynamic then
+					local nx, ny = hitNX[bodyID], hitNY[bodyID]
+					if nx ~= 0 or ny ~= 0 then
+						local vx, vy = bodyData[BODY_DATA_LINEAR_VELOCITY_X], bodyData[BODY_DATA_LINEAR_VELOCITY_Y]
+						local closing = vx * nx + vy * ny
+						if closing > 0 then
+							bodyData[BODY_DATA_LINEAR_VELOCITY_X] = vx - nx * closing
+							bodyData[BODY_DATA_LINEAR_VELOCITY_Y] = vy - ny * closing
+						end
+					end
+				end
 				physicsInternal.markBodyChildrenDirty(bodyCache)
 			end
 		end
 	end
 
 	physicsInternal.ccdStep = step
-end
+end)()
 --#endregion
 
 function worldInternal.physicsStep(worldData, deltaTime)
@@ -15509,6 +15593,718 @@ do
 	end
 end
 --#endregion
+--#region Raycast queries
+
+(function()
+	local math_abs, math_cos, math_sin, math_sqrt, math_huge, math_min, math_max =
+		math.abs, math.cos, math.sin, math.sqrt, math.huge, math.min, math.max
+	local layerMaskOverlap = physicsInternal.layerMaskOverlap
+	local layerNormalizeMask = physicsInternal.layerNormalizeMask
+	local colliderEnsureTransform = physicsInternal.colliderEnsureTransform
+	local triggerEnsureTransform = physicsInternal.triggerEnsureTransform
+	local dynTreeQueryInto = physicsInternal.dynTreeQueryInto
+
+	local function newWorkspace()
+		return {
+			inUse = false,
+			stack = {},
+			results = {},
+			hitIDs = {},
+			hitFracs = {},
+			hitKinds = {},
+			hitCount = 0,
+		}
+	end
+
+	local function workspaceFor(worldData)
+		local ws = worldData.rayWorkspace
+		if not ws then
+			ws = newWorkspace()
+			worldData.rayWorkspace = ws
+		end
+		if ws.inUse then
+			ws = newWorkspace()
+		end
+		ws.inUse = true
+		return ws
+	end
+
+	local function resetWorkspace(ws)
+		for i = 1, ws.hitCount do
+			ws.hitIDs[i] = nil
+			ws.hitFracs[i] = nil
+			ws.hitKinds[i] = nil
+		end
+		ws.hitCount = 0
+	end
+
+	local function rayCircle(ox, oy, dx, dy, maxT, cx, cy, radius)
+		local mx, my = ox - cx, oy - cy
+		local c = mx * mx + my * my - radius * radius
+		if c <= 0 then
+			local l = math_sqrt(mx * mx + my * my)
+			if l > 1e-12 then
+				return 0, mx / l, my / l
+			end
+			return 0, -dx, -dy
+		end
+		local b = mx * dx + my * dy
+		local disc = b * b - c
+		if disc < 0 then
+			return nil
+		end
+		local t = -b - math_sqrt(disc)
+		if t < 0 or t > maxT then
+			return nil
+		end
+		local hx, hy = ox + dx * t, oy + dy * t
+		local l = math_sqrt((hx - cx) * (hx - cx) + (hy - cy) * (hy - cy))
+		if l <= 1e-12 then
+			return nil
+		end
+		return t, (hx - cx) / l, (hy - cy) / l
+	end
+
+	local function rayConvexPolygon(ox, oy, dx, dy, maxT, vertices, count)
+		local tEnter, tExit = 0, maxT
+		local nx, ny = 0, 0
+		local inside = true
+		for i = 1, count do
+			local a = vertices[i]
+			local b = vertices[i == count and 1 or i + 1]
+			local ex, ey = b[1] - a[1], b[2] - a[2]
+			-- CCW edges keep the interior on the left: cross(edge, p-a) >= 0.
+			local s0 = ex * (oy - a[2]) - ey * (ox - a[1])
+			if s0 < 0 then
+				inside = false
+			end
+			local sd = ex * dy - ey * dx
+			if math_abs(sd) <= 1e-14 then
+				if s0 < -1e-9 then
+					return nil
+				end
+			else
+				local t = -s0 / sd
+				if sd > 0 then
+					if t > tEnter then
+						tEnter = t
+						local l = math_sqrt(ex * ex + ey * ey)
+						nx, ny = ey / l, -ex / l
+					end
+				else
+					if t < tExit then
+						tExit = t
+					end
+				end
+				if tEnter > tExit + 1e-12 then
+					return nil
+				end
+			end
+		end
+		if inside then
+			return 0, -dx, -dy
+		end
+		if nx == 0 and ny == 0 then
+			return nil
+		end
+		if tEnter < 0 then
+			tEnter = 0
+		end
+		if tEnter > maxT or tEnter > tExit + 1e-9 then
+			return nil
+		end
+		return tEnter, nx, ny
+	end
+
+	local function raySegment(ox, oy, dx, dy, maxT, x1, y1, x2, y2)
+		local sx, sy = x2 - x1, y2 - y1
+		local den = dx * sy - dy * sx
+		if math_abs(den) <= 1e-14 then
+			-- Collinear overlap: report the nearest point on the segment.
+			local cross = sx * (oy - y1) - sy * (ox - x1)
+			if math_abs(cross) > 1e-9 * math_max(1, math_sqrt(sx * sx + sy * sy)) then
+				return nil
+			end
+			local t = (x1 - ox) * dx + (y1 - oy) * dy
+			local t2 = (x2 - ox) * dx + (y2 - oy) * dy
+			local lo, hi = math_min(t, t2), math_max(t, t2)
+			if hi < 0 or lo > maxT then
+				return nil
+			end
+			if lo < 0 then
+				lo = 0
+			end
+			return lo, -dx, -dy
+		end
+		local qx, qy = x1 - ox, y1 - oy
+		local t = (qx * sy - qy * sx) / den
+		local u = (qx * dy - qy * dx) / den
+		if t < 0 or t > maxT or u < -1e-9 or u > 1 + 1e-9 then
+			return nil
+		end
+		local l = math_sqrt(sx * sx + sy * sy)
+		if l <= 1e-12 then
+			return nil
+		end
+		-- Face the ray origin for stable double-sided line queries.
+		local nx, ny = -sy / l, sx / l
+		if nx * dx + ny * dy > 0 then
+			nx, ny = -nx, -ny
+		end
+		return t, nx, ny
+	end
+
+	local function slabRay(ox, oy, dx, dy, maxT, minX, minY, maxX, maxY)
+		local tEnter, tExit = 0, maxT
+		local nx, ny = 0, 0
+		if math_abs(dx) <= 1e-14 then
+			if ox < minX or ox > maxX then
+				return nil
+			end
+		else
+			local t1, t2 = (minX - ox) / dx, (maxX - ox) / dx
+			if t1 > t2 then
+				t1, t2 = t2, t1
+			end
+			if t1 > tEnter then
+				tEnter = t1
+				nx, ny = dx > 0 and -1 or 1, 0
+			end
+			if t2 < tExit then
+				tExit = t2
+			end
+			if tEnter > tExit + 1e-12 then
+				return nil
+			end
+		end
+		if math_abs(dy) <= 1e-14 then
+			if oy < minY or oy > maxY then
+				return nil
+			end
+		else
+			local t1, t2 = (minY - oy) / dy, (maxY - oy) / dy
+			if t1 > t2 then
+				t1, t2 = t2, t1
+			end
+			if t1 > tEnter then
+				tEnter = t1
+				nx, ny = 0, dy > 0 and -1 or 1
+			end
+			if t2 < tExit then
+				tExit = t2
+			end
+			if tEnter > tExit + 1e-12 then
+				return nil
+			end
+		end
+		if tEnter < 0 then
+			tEnter = 0
+		end
+		if tEnter > maxT or tExit < 0 then
+			return nil
+		end
+		if nx == 0 and ny == 0 then
+			nx, ny = -dx, -dy
+		end
+		return tEnter, nx, ny
+	end
+
+	local function rayGrid(shapeData, cache, ox, oy, dx, dy, maxT)
+		local width, height = shapeData.width, shapeData.height
+		local rows, cols, cells = shapeData.rows, shapeData.cols, shapeData.cells
+		local cosR, sinR = math_cos(cache.worldRotation), math_sin(cache.worldRotation)
+		local rx, ry = ox - cache.worldX, oy - cache.worldY
+		local lox, loy = rx * cosR + ry * sinR, -rx * sinR + ry * cosR
+		local ldx, ldy = dx * cosR + dy * sinR, -dx * sinR + dy * cosR
+		local halfW, halfH = width * 0.5, height * 0.5
+		local gridHit = slabRay(lox, loy, ldx, ldy, maxT, -halfW, -halfH, halfW, halfH)
+		if not gridHit then
+			return nil
+		end
+		-- Limit the candidate window to the part of the ray inside the grid AABB.
+		local gx = lox + ldx * maxT
+		local gy = loy + ldy * maxT
+		if maxT == math_huge then
+			-- Compute the exit t from the slab bounds for an unbounded ray.
+			local tx = math_huge
+			local ty = math_huge
+			if math_abs(ldx) > 1e-14 then
+				tx = (ldx > 0 and halfW or -halfW) - lox
+				tx = tx / ldx
+			end
+			if math_abs(ldy) > 1e-14 then
+				ty = (ldy > 0 and halfH or -halfH) - loy
+				ty = ty / ldy
+			end
+			local endT = math_min(tx, ty)
+			if endT < 0 then
+				endT = 0
+			end
+			if endT == math_huge then
+				endT = 0
+			end
+			gx, gy = lox + ldx * endT, loy + ldy * endT
+		end
+		local minX, maxX = math_min(lox, gx), math_max(lox, gx)
+		local minY, maxY = math_min(loy, gy), math_max(loy, gy)
+		local cw, ch = width / cols, height / rows
+		local c0 = math_max(0, math.floor((minX + halfW) / cw))
+		local c1 = math_min(cols - 1, math.floor((maxX + halfW) / cw))
+		local topY, bottomY = halfH - minY, halfH - maxY
+		local r0 = math_max(0, math.floor(bottomY / ch))
+		local r1 = math_min(rows - 1, math.floor(topY / ch))
+		if c1 < c0 or r1 < r0 then
+			return nil
+		end
+		local bestT, bestNX, bestNY = nil, nil, nil
+		local bestLX, bestLY = nil, nil
+		for r = r0, r1 do
+			local cellTop = halfH - r * ch
+			local cellBottom = cellTop - ch
+			for c = c0, c1 do
+				if cells[r * cols + c + 1] then
+					local cellLeft = -halfW + c * cw
+					local cellRight = cellLeft + cw
+					local t, nx, ny = slabRay(lox, loy, ldx, ldy, maxT, cellLeft, cellBottom, cellRight, cellTop)
+					if t and (not bestT or t < bestT - 1e-12) then
+						bestT, bestNX, bestNY = t, nx, ny
+						bestLX, bestLY = lox + ldx * t, loy + ldy * t
+						if t <= 0 then
+							break
+						end
+					end
+				end
+			end
+			if bestT and bestT <= 0 then
+				break
+			end
+		end
+		if not bestT then
+			return nil
+		end
+		local wnx = bestNX * cosR - bestNY * sinR
+		local wny = bestNX * sinR + bestNY * cosR
+		local wx = cache.worldX + bestLX * cosR - bestLY * sinR
+		local wy = cache.worldY + bestLX * sinR + bestLY * cosR
+		return bestT, wnx, wny, wx, wy
+	end
+
+	local function rayShape(shape, shapeData, cache, ox, oy, dx, dy, maxT)
+		local shapeType = TLP2D.Shape.Type
+		if shape == shapeType.Circle then
+			if type(shapeData) ~= "number" or shapeData <= 0 then
+				return nil
+			end
+			local t, nx, ny = rayCircle(ox, oy, dx, dy, maxT, cache.worldX, cache.worldY, shapeData)
+			if not t then
+				return nil
+			end
+			return t, nx, ny, ox + dx * t, oy + dy * t
+		elseif shape == shapeType.Point then
+			local px, py = cache.worldX, cache.worldY
+			local vx, vy = px - ox, py - oy
+			local t = vx * dx + vy * dy
+			if t < 0 or t > maxT then
+				return nil
+			end
+			local cross = math_abs(vx * dy - vy * dx)
+			if cross > 1e-9 * math_max(1, t) then
+				return nil
+			end
+			return t, -dx, -dy, px, py
+		elseif shape == shapeType.Line then
+			local v = cache.transformedVertices
+			if not v[1] or not v[2] then
+				return nil
+			end
+			local t, nx, ny = raySegment(ox, oy, dx, dy, maxT, v[1][1], v[1][2], v[2][1], v[2][2])
+			if not t then
+				return nil
+			end
+			return t, nx, ny, ox + dx * t, oy + dy * t
+		elseif shape == shapeType.Rectangle or shape == shapeType.Polygon then
+			local v = cache.transformedVertices
+			local count = #v
+			if count < 3 then
+				return nil
+			end
+			local t, nx, ny = rayConvexPolygon(ox, oy, dx, dy, maxT, v, count)
+			if not t then
+				return nil
+			end
+			return t, nx, ny, ox + dx * t, oy + dy * t
+		elseif shape == shapeType.Grid then
+			if type(shapeData) ~= "table" then
+				return nil
+			end
+			return rayGrid(shapeData, cache, ox, oy, dx, dy, maxT)
+		end
+		return nil
+	end
+
+	local function maskAllows(queryMask, queryAll, targetMask)
+		if queryAll then
+			return true
+		end
+		return layerMaskOverlap(queryMask, targetMask)
+	end
+
+	local function rayConsider(ws, t, nx, ny, hx, hy, kind, id, needAll)
+		if t == nil then
+			return
+		end
+		if needAll then
+			local n = ws.hitCount + 1
+			ws.hitCount = n
+			ws.hitIDs[n] = id
+			ws.hitFracs[n] = t
+			ws.hitKinds[n] = kind
+		end
+		if not ws.bestT or t < ws.bestT - 1e-12 then
+			ws.bestT, ws.bestNX, ws.bestNY, ws.bestHX, ws.bestHY, ws.bestKind, ws.bestID = t, nx, ny, hx, hy, kind, id
+		end
+	end
+
+	-- The implementation above is split into query engine functions to keep
+	-- each helper small and avoid temporary per-hit tables.
+	local function queryRay(
+		worldData,
+		ox,
+		oy,
+		dx,
+		dy,
+		maxT,
+		queryMask,
+		collideColliders,
+		collideTriggers,
+		needAll,
+		wantDetails
+	)
+		local queryAll = queryMask == -1
+		local queryT = maxT == math_huge and 1e30 or maxT
+		local ws = workspaceFor(worldData)
+		resetWorkspace(ws)
+		ws.bestT, ws.bestNX, ws.bestNY, ws.bestHX, ws.bestHY, ws.bestKind, ws.bestID = nil, nil, nil, nil, nil, nil, nil
+
+		if collideColliders then
+			local tree = worldData.broadphaseTree
+			local ex, ey = ox + dx * queryT, oy + dy * queryT
+			local minX, maxX = math_min(ox, ex), math_max(ox, ex)
+			local minY, maxY = math_min(oy, ey), math_max(oy, ey)
+			local count = 0
+			if tree then
+				count = dynTreeQueryInto(tree, minX, minY, maxX, maxY, ws.stack, ws.results)
+			end
+			if count > 0 then
+				for i = 1, count do
+					local element = ws.results[i]
+					ws.results[i] = nil
+					local colliderID = element.customData
+					local colliderData = worldData.collidersData[colliderID]
+					if colliderData then
+						local bodyID = colliderData[COLLIDER_DATA_BODY]
+						local shape = colliderData[COLLIDER_DATA_SHAPE]
+						if
+							bodyID ~= 0
+							and shape ~= TLP2D.Shape.Type.None
+							and maskAllows(queryMask, queryAll, colliderData[COLLIDER_DATA_LAYER_MASK])
+						then
+							local cache = worldData.colliderCaches[colliderID]
+							if cache then
+								colliderEnsureTransform(colliderData, cache)
+								local hit, nx, ny, hx, hy =
+									rayShape(shape, colliderData[COLLIDER_DATA_SHAPE_DATA], cache, ox, oy, dx, dy, maxT)
+								if hit then
+									rayConsider(ws, hit, nx, ny, hx, hy, "collider", colliderID, needAll)
+									if not needAll and ws.bestT and ws.bestT <= 0 then
+										break
+									end
+								end
+							end
+						end
+					end
+				end
+			else
+				-- Worlds without a populated tree fall back to collider IDs.
+				local colliderIDs = worldData.colliderIDs
+				for i = 1, #colliderIDs do
+					local colliderID = colliderIDs[i]
+					local colliderData = worldData.collidersData[colliderID]
+					if
+						colliderData
+						and colliderData[COLLIDER_DATA_BODY] ~= 0
+						and colliderData[COLLIDER_DATA_SHAPE] ~= TLP2D.Shape.Type.None
+						and maskAllows(queryMask, queryAll, colliderData[COLLIDER_DATA_LAYER_MASK])
+					then
+						local cache = worldData.colliderCaches[colliderID]
+						if cache then
+							colliderEnsureTransform(colliderData, cache)
+							local aabb = cache.transformedAABB
+							if aabb[3] >= minX and aabb[1] <= maxX and aabb[4] >= minY and aabb[2] <= maxY then
+								local hit, nx, ny, hx, hy = rayShape(
+									colliderData[COLLIDER_DATA_SHAPE],
+									colliderData[COLLIDER_DATA_SHAPE_DATA],
+									cache,
+									ox,
+									oy,
+									dx,
+									dy,
+									maxT
+								)
+								if hit then
+									rayConsider(ws, hit, nx, ny, hx, hy, "collider", colliderID, needAll)
+									if not needAll and ws.bestT and ws.bestT <= 0 then
+										break
+									end
+								end
+							end
+						end
+					end
+				end
+			end
+		end
+
+		if collideTriggers and (needAll or not ws.bestT or ws.bestT > 0) then
+			local triggerIDs = worldData.triggerIDs
+			for i = 1, #triggerIDs do
+				local triggerID = triggerIDs[i]
+				local triggerData = worldData.triggersData[triggerID]
+				if
+					triggerData
+					and triggerData[TRIGGER_DATA_BODY] ~= 0
+					and triggerData[TRIGGER_DATA_SHAPE] ~= TLP2D.Shape.Type.None
+					and maskAllows(queryMask, queryAll, triggerData[TRIGGER_DATA_LAYER_MASK])
+				then
+					local cache = worldData.triggerCaches[triggerID]
+					if cache then
+						triggerEnsureTransform(triggerData, cache)
+						local aabb = cache.transformedAABB
+						local ex, ey = ox + dx * queryT, oy + dy * queryT
+						local minX, maxX = math_min(ox, ex), math_max(ox, ex)
+						local minY, maxY = math_min(oy, ey), math_max(oy, ey)
+						if aabb[3] >= minX and aabb[1] <= maxX and aabb[4] >= minY and aabb[2] <= maxY then
+							local hit, nx, ny, hx, hy = rayShape(
+								triggerData[TRIGGER_DATA_SHAPE],
+								triggerData[TRIGGER_DATA_SHAPE_DATA],
+								cache,
+								ox,
+								oy,
+								dx,
+								dy,
+								maxT
+							)
+							if hit then
+								rayConsider(ws, hit, nx, ny, hx, hy, "trigger", triggerID, needAll)
+							end
+						end
+					end
+				end
+			end
+		end
+
+		ws.inUse = false
+		return ws, ws.bestT, ws.bestNX, ws.bestNY, ws.bestHX, ws.bestHY, ws.bestKind, ws.bestID
+	end
+
+	local function validateQuery(
+		worldID,
+		x,
+		y,
+		directionX,
+		directionY,
+		distance,
+		layerMask,
+		collideColliders,
+		collideTriggers,
+		argOffset
+	)
+		local worldData = worldInternal.getDataOrError(worldID)
+		assertFiniteNumber(x, 2 + argOffset, "x")
+		assertFiniteNumber(y, 3 + argOffset, "y")
+		assertFiniteNumber(directionX, 4 + argOffset, "directionX")
+		assertFiniteNumber(directionY, 5 + argOffset, "directionY")
+		local length = math_sqrt(directionX * directionX + directionY * directionY)
+		if length <= 1e-15 then
+			error("bad argument #4 'directionX': nonzero direction vector expected", 3)
+		end
+		if distance == nil then
+			distance = math_huge
+		end
+		if
+			type(distance) ~= "number"
+			or distance ~= distance
+			or distance < 0
+			or (distance ~= math_huge and distance == -math_huge)
+		then
+			error("bad argument #6 'distance': non-negative number or math.huge expected", 3)
+		end
+		if layerMask == nil then
+			layerMask = -1
+		end
+		local queryMask = layerMask
+		if queryMask ~= -1 then
+			queryMask = layerNormalizeMask(layerMask, 7 + argOffset, "layerMask", 2)
+		end
+		if collideColliders == nil then
+			collideColliders = true
+		end
+		if collideTriggers == nil then
+			collideTriggers = false
+		end
+		if type(collideColliders) ~= "boolean" then
+			error("bad argument #8 'collideColliders': boolean expected", 3)
+		end
+		if type(collideTriggers) ~= "boolean" then
+			error("bad argument #9 'collideTriggers': boolean expected", 3)
+		end
+		return worldData,
+			x,
+			y,
+			directionX / length,
+			directionY / length,
+			distance,
+			queryMask,
+			collideColliders,
+			collideTriggers
+	end
+
+	function TLP2D.World.testRay(
+		worldID,
+		x,
+		y,
+		directionX,
+		directionY,
+		distance,
+		layerMask,
+		collideColliders,
+		collideTriggers
+	)
+		local worldData, ox, oy, dx, dy, maxT, queryMask, cc, ct = validateQuery(
+			worldID,
+			x,
+			y,
+			directionX,
+			directionY,
+			distance,
+			layerMask,
+			collideColliders,
+			collideTriggers,
+			0
+		)
+		local ws, bestT = queryRay(worldData, ox, oy, dx, dy, maxT, queryMask, cc, ct, false, false)
+		resetWorkspace(ws)
+		return bestT ~= nil
+	end
+
+	function TLP2D.World.castRayClosest(
+		worldID,
+		x,
+		y,
+		directionX,
+		directionY,
+		distance,
+		layerMask,
+		collideColliders,
+		collideTriggers
+	)
+		local worldData, ox, oy, dx, dy, maxT, queryMask, cc, ct = validateQuery(
+			worldID,
+			x,
+			y,
+			directionX,
+			directionY,
+			distance,
+			layerMask,
+			collideColliders,
+			collideTriggers,
+			0
+		)
+		local ws, bestT, nx, ny, hx, hy, kind, id =
+			queryRay(worldData, ox, oy, dx, dy, maxT, queryMask, cc, ct, false, true)
+		resetWorkspace(ws)
+		if not bestT then
+			return false
+		end
+		local fraction = maxT == math_huge and 0 or bestT / maxT
+		return true, bestT, fraction, hx, hy, nx, ny, kind, id
+	end
+
+	function TLP2D.World.castRay(
+		worldID,
+		x,
+		y,
+		directionX,
+		directionY,
+		distance,
+		layerMask,
+		collideColliders,
+		collideTriggers,
+		results
+	)
+		if results ~= nil and type(results) ~= "table" then
+			error("bad argument #10 'results': table expected", 2)
+		end
+		local worldData, ox, oy, dx, dy, maxT, queryMask, cc, ct = validateQuery(
+			worldID,
+			x,
+			y,
+			directionX,
+			directionY,
+			distance,
+			layerMask,
+			collideColliders,
+			collideTriggers,
+			0
+		)
+		if results == nil then
+			results = {}
+		end
+		local ws = queryRay(worldData, ox, oy, dx, dy, maxT, queryMask, cc, ct, true, false)
+		local n = ws.hitCount
+		-- Insertion sort numeric parallel arrays; n is normally small.
+		for i = 2, n do
+			local id, frac, kind = ws.hitIDs[i], ws.hitFracs[i], ws.hitKinds[i]
+			local j = i - 1
+			while j >= 1 and (ws.hitFracs[j] > frac or (ws.hitFracs[j] == frac and ws.hitIDs[j] > id)) do
+				ws.hitIDs[j + 1], ws.hitFracs[j + 1], ws.hitKinds[j + 1] = ws.hitIDs[j], ws.hitFracs[j], ws.hitKinds[j]
+				j = j - 1
+			end
+			ws.hitIDs[j + 1], ws.hitFracs[j + 1], ws.hitKinds[j + 1] = id, frac, kind
+		end
+		for i = 1, n do
+			results[#results + 1] = ws.hitIDs[i]
+		end
+		resetWorkspace(ws)
+		return results
+	end
+
+	function TLP2D.World.castRayToPoint(
+		worldID,
+		startX,
+		startY,
+		endX,
+		endY,
+		layerMask,
+		collideColliders,
+		collideTriggers
+	)
+		local dx, dy = endX - startX, endY - startY
+		local distance = math_sqrt(dx * dx + dy * dy)
+		return TLP2D.World.castRayClosest(
+			worldID,
+			startX,
+			startY,
+			dx,
+			dy,
+			distance,
+			layerMask,
+			collideColliders,
+			collideTriggers
+		)
+	end
+end)()
+
+--#endregion
 --#region Object Oriented
 
 local OBJECT_SENTINEL_KEY = {}
@@ -15792,6 +16588,89 @@ if setObjectMetatable then
 
 	function TLP2D.WorldObject:getID()
 		return self._worldID
+	end
+	function TLP2D.WorldObject:testRay(
+		x,
+		y,
+		directionX,
+		directionY,
+		distance,
+		layerMask,
+		collideColliders,
+		collideTriggers
+	)
+		return TLP2D.World.testRay(
+			self._worldID,
+			x,
+			y,
+			directionX,
+			directionY,
+			distance,
+			layerMask,
+			collideColliders,
+			collideTriggers
+		)
+	end
+
+	function TLP2D.WorldObject:castRay(
+		x,
+		y,
+		directionX,
+		directionY,
+		distance,
+		layerMask,
+		collideColliders,
+		collideTriggers,
+		results
+	)
+		return TLP2D.World.castRay(
+			self._worldID,
+			x,
+			y,
+			directionX,
+			directionY,
+			distance,
+			layerMask,
+			collideColliders,
+			collideTriggers,
+			results
+		)
+	end
+
+	function TLP2D.WorldObject:castRayClosest(
+		x,
+		y,
+		directionX,
+		directionY,
+		distance,
+		layerMask,
+		collideColliders,
+		collideTriggers
+	)
+		return TLP2D.World.castRayClosest(
+			self._worldID,
+			x,
+			y,
+			directionX,
+			directionY,
+			distance,
+			layerMask,
+			collideColliders,
+			collideTriggers
+		)
+	end
+
+	function TLP2D.WorldObject:castRayToPoint(startX, startY, endX, endY, layerMask, collideColliders, collideTriggers)
+		return TLP2D.World.castRayToPoint(
+			self._worldID,
+			startX,
+			startY,
+			endX,
+			endY,
+			layerMask,
+			collideColliders,
+			collideTriggers
+		)
 	end
 	function TLP2D.WorldObject:exists()
 		local worldID = self._worldID
