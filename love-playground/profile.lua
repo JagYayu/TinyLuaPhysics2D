@@ -56,6 +56,7 @@ function Profile.defaultData()
 		language = "en",
 		themeId = "light",
 		font = nil,
+		jitEnabled = true,
 		tool = "select",
 		rightTab = "inspector",
 		leftTab = "worlds",
@@ -85,6 +86,7 @@ function Profile.sanitize(data)
 	if data.language == "en" or data.language == "zh_cn" then out.language = data.language end
 	if type(data.themeId) == "string" and data.themeId ~= "" then out.themeId = data.themeId end
 	if type(data.font) == "string" and data.font ~= "" then out.font = data.font end
+	if type(data.jitEnabled) == "boolean" then out.jitEnabled = data.jitEnabled end
 	if TOOL_IDS[data.tool] then out.tool = data.tool end
 	if TAB_IDS[data.rightTab] then out.rightTab = data.rightTab end
 	if LEFT_TABS[data.leftTab] then out.leftTab = data.leftTab end

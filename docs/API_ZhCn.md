@@ -2,7 +2,7 @@
 
 [English](API.md) | **简体中文** · [README](../README_ZhCn.md) · [基准测试](BENCHMARKS_ZhCn.md) · [更新日志](CHANGELOG_ZhCn.md)
 
-本参考对应 TinyLuaPhysics2D **1.0.2**。本库是单文件纯 Lua 实现，无外部依赖。所有公开模块都挂在 `require` 返回的表上（直接加载文件时即全局 `TLP2D`）。
+本参考对应 TinyLuaPhysics2D **1.0.3**。本库是单文件纯 Lua 实现，无外部依赖。所有公开模块都挂在 `require` 返回的表上（直接加载文件时即全局 `TLP2D`）。
 
 ## 1. 约定与类型
 
@@ -697,8 +697,9 @@ TriggerObject：除材质方法外与 ColliderObject 相同：`getID`、`getWorl
 - 世界快照按名称保存材质，不内嵌材质/形状/层注册表；恢复前需确保这些注册表已有引用项。
 - `Serializer.Default` 仅支持有限数、布尔、字符串与表；任意 userdata/函数不能序列化。
 
-## 17. 迁移说明（0.6.x → 1.0.2）
+## 17. 迁移说明（0.6.x → 1.0.3）
 
+- **1.0.3 Playground JIT 开关。** 引擎库 API 不变。LOVE Playground 在 **调试 → 性能** 中新增 **JIT 编译** 开关，可立即开启/关闭 LuaJIT 编译并刷新已编译的跟踪记录；选择以 `jitEnabled` 保存在 `profile.json` 中并在启动时恢复。非 LuaJIT 运行环境会显示提示。
 - **1.0.2 性能修复。** 无公共 API 变化。运行时活跃列表（清醒动态刚体、运动学运动刚体、待处理力刚体）、每个碰撞体的接触邻接表以及活跃/求解接触与关节记录列表，使每步开销随清醒刚体和运动学刚体数量增长，而不是随全部刚体/接触数量增长。休眠刚体不再参与积分、CCD、岛屿、求解器迭代、事件 stay 与力矩清除；唤醒/休眠辅助函数及销毁/恢复会同步维护这些列表。事件投递和序列化输出保持不变。`DynAABBTree` 在插入时会做局部 AVL 式旋转，避免重复降序更新导致树退化并触发频繁整树重建。详见 `docs/CHANGELOG_ZhCn.md` 与 `benchmarks/RESULTS.md`。
 - **1.0.1 性能修复。** 新增 `World.getContactsInto` / `WorldObject:getContactsInto` 以复用接触快照表。Playground 渲染器复用每帧布局的视口表（避免每次 `worldToScreen` 都调用 `Layout.compute` 分配新表）、复用多边形临时数组与接触快照；引擎热路径让普通接触跳过仅 Grid 需要的单元格字段处理，并在步与步之间复用 CCD 临时存储。引擎 API 语义与序列化格式保持不变。
 - **1.0.0 审查发布。** 引擎 API 与 0.14.1 向后兼容。新增：`World.castRayHits` / `WorldObject:castRayHits`；`World.deserialize` 额外返回生效的标志位掩码（忽略多余返回值的旧调用不受影响）。行为加固：对 Static 刚体调用 `World.setBodyCCD(worldID, bodyID, true)` 现在会报错而非静默忽略；`Shape.deserialize` 在提交前完整校验所有多边形与 Grid 记录；OO `Distance` 的限制查询报告为启用，`setLimitEnabled` 提示改用 `setLimits`，Weld 则报告没有限制/马达；Grid-Grid 接触特征 ID 现包含单元格元组以保持稳定匹配；射线检测对全部宽相结果去重，预热后除 `castRayHits` 的结果表外不再为每次调用分配内存。序列化快照仍为 v3，`WorldFlags` 不变。仓库源码现在位于 `src/`，测试位于 `tests/`，工具位于 `tools/`，基准数据位于 `benchmarks/`（原先隐藏在 `.tools/dev/`）。详见 [CHANGELOG_ZhCn.md](CHANGELOG_ZhCn.md) 与 [AUDIT_ZhCn.md](AUDIT_ZhCn.md)。

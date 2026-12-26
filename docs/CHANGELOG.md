@@ -1,5 +1,15 @@
 # TinyLuaPhysics2D Changelog
 
+## 1.0.3
+
+### Added
+
+- **Playground JIT compiler switch.** The LOVE Playground Debug → Performance section now has a **JIT compiler** toggle. It calls LuaJIT `jit.off()` / `jit.on()` immediately and flushes compiled traces so interpreter-vs-JIT comparisons and JIT-specific diagnostics work without restarting. The switch state is stored as `jitEnabled` in `profile.json` and restored on startup; runtimes without LuaJIT show a notice instead. The engine library and its public API are unchanged from 1.0.2.
+
+### Tests
+
+- Engine suite unchanged from 1.0.2: **6192 passed / 0 failed** across 18 runtime configurations x 38 test files. LOVE 11.5 smoke **45** and selftest **2771** checks on standard and minified builds (new JIT toggle/profile checks); packaged .love and fused standalone executable re-verified.
+
 ## 1.0.2
 
 ### Changed

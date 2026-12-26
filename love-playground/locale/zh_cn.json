@@ -641,5 +641,11 @@
   "a script with that name already exists": "已存在同名脚本",
   "invalid script name": "无效的脚本名称",
   "script is not saved": "脚本尚未保存",
-  "file not found": "文件不存在"
+  "file not found": "文件不存在",
+  "JIT compiler": "JIT 编译",
+  "Turns LuaJIT compilation on or off immediately and flushes compiled traces. Disable it to compare interpreter performance or diagnose JIT-specific issues.": "立即开启或关闭 LuaJIT 编译并刷新已编译的跟踪记录。关闭后可对比解释器性能或诊断 JIT 相关问题。",
+  "LuaJIT compiler enabled": "LuaJIT 编译器已启用",
+  "LuaJIT compiler disabled": "LuaJIT 编译器已停用",
+  "JIT change failed: %s": "JIT 切换失败：%s",
+  "JIT compiler is not available in this runtime.": "当前运行环境不支持 JIT 编译器。"
 }

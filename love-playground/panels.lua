@@ -1184,6 +1184,17 @@ local function drawDebugTab(app, layout, x, y, w)
 	y = y + size.toggle + space.sm
 	y = ui:wrapText("By default collider stay and trigger stay callbacks only fire for pairs containing an awake Dynamic body. Enable this to keep emitting them while both bodies sleep. This flag is stored in world snapshots with World.setSleepingStayEvents and affects event callbacks only, not physics. Begin/end and bodyAwake/bodySleep events are always emitted; scripts can poll sleeping bodies manually in update().", x, y, w, theme.textMuted, "small") + space.md
 	y = bigSection(ui, "PERFORMANCE", x, y, w)
+	local jitAvailable = app.isJitAvailable and app:isJitAvailable() == true
+	if jitAvailable then
+		ui:toggle("JIT compiler", x, y, w, app:isJitEnabled(), function()
+			app:setJitEnabled(not app:isJitEnabled())
+		end, { name = "jit_toggle" })
+		y = y + size.toggle + space.sm
+		y = ui:wrapText(t("Turns LuaJIT compilation on or off immediately and flushes compiled traces. Disable it to compare interpreter performance or diagnose JIT-specific issues."), x, y, w, theme.textMuted, "small") + space.md
+	else
+		ui:print(t("JIT compiler is not available in this runtime."), x, y, w, theme.textMuted, "small")
+		y = y + ui.fonts.small:getHeight() + UI.px(6)
+	end
 	ui:button("Open performance monitor", x, y, w, size.controlSm, function() app:openPerformanceMonitor() end, { variant = "secondary", small = true, name = "perf_open_debug", icon = "bolt" })
 	y = y + size.controlSm + UI.px(6)
 	local stats = app.stats

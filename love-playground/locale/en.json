@@ -641,5 +641,11 @@
   "a script with that name already exists": "a script with that name already exists",
   "invalid script name": "invalid script name",
   "script is not saved": "script is not saved",
-  "file not found": "file not found"
+  "file not found": "file not found",
+  "JIT compiler": "JIT compiler",
+  "Turns LuaJIT compilation on or off immediately and flushes compiled traces. Disable it to compare interpreter performance or diagnose JIT-specific issues.": "Turns LuaJIT compilation on or off immediately and flushes compiled traces. Disable it to compare interpreter performance or diagnose JIT-specific issues.",
+  "LuaJIT compiler enabled": "LuaJIT compiler enabled",
+  "LuaJIT compiler disabled": "LuaJIT compiler disabled",
+  "JIT change failed: %s": "JIT change failed: %s",
+  "JIT compiler is not available in this runtime.": "JIT compiler is not available in this runtime."
 }

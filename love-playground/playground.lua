@@ -17,6 +17,11 @@ local PresetStore = require("presetstore")
 local Profile = require("profile")
 local Utf8 = require("utf8util")
 
+local jitOk, jitLib = pcall(require, "jit")
+if not jitOk or type(jitLib) ~= "table" or type(jitLib.status) ~= "function" or type(jitLib.on) ~= "function" or type(jitLib.off) ~= "function" then
+	jitLib = nil
+end
+
 local App = {}
 App.__index = App
 App.SESSION_WARNING_THRESHOLD = 2
@@ -1476,6 +1481,7 @@ function App:applyProfileState(data)
 		self.performance.paused = perf.paused == true
 	end
 	if clean.timeScale and self.session then self.session.timeScale = clean.timeScale; self.timeScale = clean.timeScale end
+	if type(clean.jitEnabled) == "boolean" and self:isJitAvailable() and self:isJitEnabled() ~= clean.jitEnabled then self:setJitEnabled(clean.jitEnabled) end
 	if self.ui then self.ui:beginFrame() end
 	return true
 end
@@ -1493,6 +1499,7 @@ function App:collectProfile()
 		language = I18n.code(),
 		themeId = Theme.activeId or "light",
 		font = UI.fontFile,
+		jitEnabled = self:isJitEnabled(),
 		tool = self.tool,
 		rightTab = self.rightTab,
 		leftTab = self.leftTab,
@@ -1750,6 +1757,32 @@ end
 
 function App:toggleDebug(key)
 	self.debug[key] = not self.debug[key]
+end
+
+function App:isJitAvailable()
+	return jitLib ~= nil
+end
+
+function App:isJitEnabled()
+	if not jitLib then return false end
+	local ok, enabled = pcall(jitLib.status)
+	if not ok then return false end
+	return enabled == true
+end
+
+function App:setJitEnabled(enabled)
+	if type(enabled) ~= "boolean" then return false end
+	if not jitLib then return false end
+	local ok, err = pcall(function()
+		if enabled then jitLib.on() else jitLib.off() end
+		if type(jitLib.flush) == "function" then jitLib.flush() end
+	end)
+	if not ok then
+		self:addLog(I18n.t("JIT change failed: %s", tostring(err)), UI.theme.red)
+		return false
+	end
+	self:addLog(I18n.t(enabled and "LuaJIT compiler enabled" or "LuaJIT compiler disabled"), UI.theme.muted)
+	return true
 end
 
 function App:selectTheme(id)

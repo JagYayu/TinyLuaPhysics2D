@@ -371,7 +371,7 @@ text in secondary colour. Empty logs show a one-line explanation.
 | `fonts.lua`, `fonts/` | Font discovery from `.ttf`/`.otf`, bundled Noto Sans SC font + OFL license |
 | `savedir.lua` | Configurable save root, path validation, writability probes, atomic-write fallback, config |
 | `icons.lua`, `assets/` | Vector icons and app icon |
-| `selftest.lua`, `smoke.lua` | Automated LOVE checks; selftest 2745 checks across standard/minified pure-Lua builds |
+| `selftest.lua`, `smoke.lua` | Automated LOVE checks; selftest 2771 checks across standard/minified pure-Lua builds |
 
 ## Verification
 
@@ -481,6 +481,10 @@ The engine tracks Dynamic and Kinematic bodies, shaped Static colliders, boundar
 - Playground event logging formats strings only when a session is not quiet; script dispatch returns before timing checks when no scripts are mounted; `App:refreshLists` caches body types for the awake counter and invalidates that cache after deserialize/restore.
 - Verification: engine suite 5976 tests / 37 files / 18 configurations; LOVE smoke 45 / selftest 2745 on standard, minified, packaged `.love` and fused exe.
 
+
+## v1.0.3 — Playground JIT switch
+
+The Debug → Performance section exposes a **JIT compiler** switch (`jit_toggle`) when the runtime provides LuaJIT. It calls `jit.off()` / `jit.on()` immediately and flushes compiled traces. The state is persisted as `jitEnabled` in `profile.json` and applied when the profile loads. Runtimes without LuaJIT show an unavailable notice instead. No engine API or layout tokens changed in this release.
 
 ## v1.0.2 active-cache engine optimization
 

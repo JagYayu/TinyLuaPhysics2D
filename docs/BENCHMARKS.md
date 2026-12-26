@@ -1,6 +1,6 @@
 # TinyLuaPhysics2D Benchmark Results
 
-Version: **1.0.2**  
+Version: **1.0.3**  
 **English** | [简体中文](BENCHMARKS_ZhCn.md) · [README](../README.md)
 
 Benchmarks were generated on **2026-12-26T02:57:49+08:00** (Windows host, CPU **Intel Core i5-10400F**) by embedding Lua 5.1, 5.2, 5.3, 5.4, 5.5 and LuaJIT 2.0/2.1 through Lupa 2.8, plus Luau through the `luau-web` WASM runtime in Node.js. All timings are Lua `os.clock()` CPU time measured inside each runtime process. Use these numbers to compare solver iteration counts, body counts, broadphase modes and runtimes relative to each other on one machine — they are not absolute hardware scores. Deterministic simulation metrics (steps to sleep, drift, tilt, penetration depth, contact counts and serialized byte sizes) should match across runtimes for the same deterministic workload; the full tables are preserved below.
@@ -52,7 +52,7 @@ Benchmarks were generated on **2026-12-26T02:57:49+08:00** (Windows host, CPU **
 
 ## Full results
 
-### Runtime `lua51` — TLP2D 1.0.2, serializer `Default`
+### Runtime `lua51` — TLP2D 1.0.3, serializer `Default`
 
 Stack stability — friction boxes on a static floor, gravity -10, sleeping enabled, 60 Hz `World.step`, 600-step cap. Times include the per-step sleep check.
 
@@ -146,7 +146,7 @@ Active caches -- v1.0.2 incremental awake/contact/joint caches. Frictionless zer
 | 10k sleeping + 100 awake | 10102 | 10000 | 100 | 0 | 4.4333 | yes |
 | 10k sleeping + 300 awake | 10302 | 10000 | 300 | 0 | 13.3000 | yes |
 
-### Runtime `lua52` — TLP2D 1.0.2, serializer `Default`
+### Runtime `lua52` — TLP2D 1.0.3, serializer `Default`
 
 Stack stability — friction boxes on a static floor, gravity -10, sleeping enabled, 60 Hz `World.step`, 600-step cap. Times include the per-step sleep check.
 
@@ -240,7 +240,7 @@ Active caches -- v1.0.2 incremental awake/contact/joint caches. Frictionless zer
 | 10k sleeping + 100 awake | 10102 | 10000 | 100 | 0 | 5.0083 | yes |
 | 10k sleeping + 300 awake | 10302 | 10000 | 300 | 0 | 15.8000 | yes |
 
-### Runtime `lua53` — TLP2D 1.0.2, serializer `Default`
+### Runtime `lua53` — TLP2D 1.0.3, serializer `Default`
 
 Stack stability — friction boxes on a static floor, gravity -10, sleeping enabled, 60 Hz `World.step`, 600-step cap. Times include the per-step sleep check.
 
@@ -334,7 +334,7 @@ Active caches -- v1.0.2 incremental awake/contact/joint caches. Frictionless zer
 | 10k sleeping + 100 awake | 10102 | 10000 | 100 | 0 | 3.9667 | yes |
 | 10k sleeping + 300 awake | 10302 | 10000 | 300 | 0 | 11.8500 | yes |
 
-### Runtime `lua54` — TLP2D 1.0.2, serializer `Default`
+### Runtime `lua54` — TLP2D 1.0.3, serializer `Default`
 
 Stack stability — friction boxes on a static floor, gravity -10, sleeping enabled, 60 Hz `World.step`, 600-step cap. Times include the per-step sleep check.
 
@@ -428,7 +428,7 @@ Active caches -- v1.0.2 incremental awake/contact/joint caches. Frictionless zer
 | 10k sleeping + 100 awake | 10102 | 10000 | 100 | 0 | 2.8917 | yes |
 | 10k sleeping + 300 awake | 10302 | 10000 | 300 | 0 | 8.5833 | yes |
 
-### Runtime `lua55` — TLP2D 1.0.2, serializer `Default`
+### Runtime `lua55` — TLP2D 1.0.3, serializer `Default`
 
 Stack stability — friction boxes on a static floor, gravity -10, sleeping enabled, 60 Hz `World.step`, 600-step cap. Times include the per-step sleep check.
 
@@ -522,7 +522,7 @@ Active caches -- v1.0.2 incremental awake/contact/joint caches. Frictionless zer
 | 10k sleeping + 100 awake | 10102 | 10000 | 100 | 0 | 3.0083 | yes |
 | 10k sleeping + 300 awake | 10302 | 10000 | 300 | 0 | 8.9500 | yes |
 
-### Runtime `luajit20` — TLP2D 1.0.2, serializer `Default`
+### Runtime `luajit20` — TLP2D 1.0.3, serializer `Default`
 
 Stack stability — friction boxes on a static floor, gravity -10, sleeping enabled, 60 Hz `World.step`, 600-step cap. Times include the per-step sleep check.
 
@@ -616,7 +616,7 @@ Active caches -- v1.0.2 incremental awake/contact/joint caches. Frictionless zer
 | 10k sleeping + 100 awake | 10102 | 10000 | 100 | 0 | 0.7083 | yes |
 | 10k sleeping + 300 awake | 10302 | 10000 | 300 | 0 | 2.2167 | yes |
 
-### Runtime `luajit21` — TLP2D 1.0.2, serializer `LJBuffer`
+### Runtime `luajit21` — TLP2D 1.0.3, serializer `LJBuffer`
 
 Stack stability — friction boxes on a static floor, gravity -10, sleeping enabled, 60 Hz `World.step`, 600-step cap. Times include the per-step sleep check.
 
@@ -710,7 +710,7 @@ Active caches -- v1.0.2 incremental awake/contact/joint caches. Frictionless zer
 | 10k sleeping + 100 awake | 10102 | 10000 | 100 | 0 | 0.8500 | yes |
 | 10k sleeping + 300 awake | 10302 | 10000 | 300 | 0 | 1.8667 | yes |
 
-### Runtime `luau` — TLP2D 1.0.2, serializer `Default`
+### Runtime `luau` — TLP2D 1.0.3, serializer `Default`
 
 Stack stability — friction boxes on a static floor, gravity -10, sleeping enabled, 60 Hz `World.step`, 600-step cap. Times include the per-step sleep check.
 

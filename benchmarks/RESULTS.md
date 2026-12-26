@@ -6,7 +6,7 @@ CPU: Intel Core i5-10400F
 Command: `python tools/benchmark.py --runtime lua51 --runtime lua52 --runtime lua53 --runtime lua54 --runtime lua55 --runtime luajit20 --runtime luajit21 --runtime luau`
 
 Times are Lua `os.clock()` CPU time inside each runtime process: Lua 5.1–5.5 and LuaJIT 2.0/2.1 are embedded through Lupa 2.8, and Luau runs in the `luau-web` WASM runtime inside Node.js. They are only comparable within one runtime on one machine. Peak drift/tilt are measured in a second deterministic run so metric collection does not pollute the timed run. Use these tables to compare solver iteration counts, body counts, broadphase modes and runtimes, not as absolute hardware scores. Results depend on the host CPU (default label `Intel Core i5-10400F`) and the bundled runtime versions.
-### Runtime `lua51` — TLP2D 1.0.2, serializer `Default`
+### Runtime `lua51` — TLP2D 1.0.3, serializer `Default`
 
 Stack stability — friction boxes on a floor, gravity -10, sleeping enabled, 60 Hz World.step, 600-step cap. Times include the per-step sleep check.
 
@@ -101,7 +101,7 @@ Active caches — v1.0.2 incremental awake/contact/joint caches. Boxes use a fri
 | 10k sleeping + 300 awake | 10302 | 10000 | 300 | 0 | 13.3000 | yes |
 
 
-### Runtime `lua52` — TLP2D 1.0.2, serializer `Default`
+### Runtime `lua52` — TLP2D 1.0.3, serializer `Default`
 
 Stack stability — friction boxes on a floor, gravity -10, sleeping enabled, 60 Hz World.step, 600-step cap. Times include the per-step sleep check.
 
@@ -196,7 +196,7 @@ Active caches — v1.0.2 incremental awake/contact/joint caches. Boxes use a fri
 | 10k sleeping + 300 awake | 10302 | 10000 | 300 | 0 | 15.8000 | yes |
 
 
-### Runtime `lua53` — TLP2D 1.0.2, serializer `Default`
+### Runtime `lua53` — TLP2D 1.0.3, serializer `Default`
 
 Stack stability — friction boxes on a floor, gravity -10, sleeping enabled, 60 Hz World.step, 600-step cap. Times include the per-step sleep check.
 
@@ -291,7 +291,7 @@ Active caches — v1.0.2 incremental awake/contact/joint caches. Boxes use a fri
 | 10k sleeping + 300 awake | 10302 | 10000 | 300 | 0 | 11.8500 | yes |
 
 
-### Runtime `lua54` — TLP2D 1.0.2, serializer `Default`
+### Runtime `lua54` — TLP2D 1.0.3, serializer `Default`
 
 Stack stability — friction boxes on a floor, gravity -10, sleeping enabled, 60 Hz World.step, 600-step cap. Times include the per-step sleep check.
 
@@ -386,7 +386,7 @@ Active caches — v1.0.2 incremental awake/contact/joint caches. Boxes use a fri
 | 10k sleeping + 300 awake | 10302 | 10000 | 300 | 0 | 8.5833 | yes |
 
 
-### Runtime `lua55` — TLP2D 1.0.2, serializer `Default`
+### Runtime `lua55` — TLP2D 1.0.3, serializer `Default`
 
 Stack stability — friction boxes on a floor, gravity -10, sleeping enabled, 60 Hz World.step, 600-step cap. Times include the per-step sleep check.
 
@@ -481,7 +481,7 @@ Active caches — v1.0.2 incremental awake/contact/joint caches. Boxes use a fri
 | 10k sleeping + 300 awake | 10302 | 10000 | 300 | 0 | 8.9500 | yes |
 
 
-### Runtime `luajit20` — TLP2D 1.0.2, serializer `Default`
+### Runtime `luajit20` — TLP2D 1.0.3, serializer `Default`
 
 Stack stability — friction boxes on a floor, gravity -10, sleeping enabled, 60 Hz World.step, 600-step cap. Times include the per-step sleep check.
 
@@ -576,7 +576,7 @@ Active caches — v1.0.2 incremental awake/contact/joint caches. Boxes use a fri
 | 10k sleeping + 300 awake | 10302 | 10000 | 300 | 0 | 2.2167 | yes |
 
 
-### Runtime `luajit21` — TLP2D 1.0.2, serializer `LJBuffer`
+### Runtime `luajit21` — TLP2D 1.0.3, serializer `LJBuffer`
 
 Stack stability — friction boxes on a floor, gravity -10, sleeping enabled, 60 Hz World.step, 600-step cap. Times include the per-step sleep check.
 
@@ -671,7 +671,7 @@ Active caches — v1.0.2 incremental awake/contact/joint caches. Boxes use a fri
 | 10k sleeping + 300 awake | 10302 | 10000 | 300 | 0 | 1.8667 | yes |
 
 
-### Runtime `luau` — TLP2D 1.0.2, serializer `Default`
+### Runtime `luau` — TLP2D 1.0.3, serializer `Default`
 
 Stack stability — friction boxes on a floor, gravity -10, sleeping enabled, 60 Hz World.step, 600-step cap. Times include the per-step sleep check.
 

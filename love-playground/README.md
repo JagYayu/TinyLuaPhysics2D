@@ -136,7 +136,7 @@ vector icon set in `icons.lua`.
     grid size, maximum hash cells, Wake all / Sleep all), a **Reset solver
 defaults** button, a **Script editor** button and a
     **Layers & collision matrix** button.
-  - **Debug** — overlay toggles (including **Joints**, which draws joint anchors and
+  - **Debug** — includes a **JIT compiler** switch (immediate LuaJIT on/off with trace flush, persisted in `profile.json`), overlay toggles (including **Joints**, which draws joint anchors and
     type markers, and **Materials**, which labels every collider with its material
     name), a stay-events-while-sleeping toggle (explained as a snapshot-serialized,
     callback-only setting), an **Open Performance Monitor** button, performance
@@ -215,7 +215,7 @@ prismatic slider, and a welded pair resting on the floor.
 
 ## Automated checks
 
-Standard and minified builds pass 45 smoke checks and **2745 selftest checks**, including JSON and
+Standard and minified builds pass 45 smoke checks and **2771 selftest checks**, including JSON and
 theme round-trips/export, theme typography and live font/font-scale/UI-scale
 application, font discovery and fallback, configurable save directories with
 redirect/CLI-override/corrupt-config fallback, slot and bulk deletion, Bounce

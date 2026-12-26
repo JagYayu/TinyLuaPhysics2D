@@ -1000,6 +1000,7 @@ function SelfTest:run()
 		self:runV122()
 	self:runV130()
 	self:runV140()
+		self:runV103()
 		self:runV100()
 
 		-- Localization catalogs, live language switch, CJK wrapping and unchanged hit names.
@@ -4098,6 +4099,103 @@ function SelfTest:runV140()
 end
 
 
+
+function SelfTest:runV103()
+	local app = self.app
+	local Profile = require("profile")
+	local Layout = require("layout")
+	local function check(c, m) self:check(c, m) end
+	local function yieldFrame() coroutine.yield("frame") end
+	local function findHit(name)
+		for i = #app.ui.hits, 1, -1 do
+			if app.ui.hits[i].name == name then return app.ui.hits[i] end
+		end
+		return nil
+	end
+	local function visibleHit(name)
+		local hit = findHit(name)
+		if not hit then return nil end
+		if hit.clip then
+			local x1 = math.max(hit.x, hit.clip.x)
+			local y1 = math.max(hit.y, hit.clip.y)
+			local x2 = math.min(hit.x + hit.w, hit.clip.x + hit.clip.w)
+			local y2 = math.min(hit.y + hit.h, hit.clip.y + hit.clip.h)
+			if x2 <= x1 + 1 or y2 <= y1 + 1 then return nil end
+		end
+		return hit
+	end
+	local function clickHit(name)
+		local hit = visibleHit(name)
+		local width, height = love.graphics.getDimensions()
+		local layout = Layout.compute(width, height)
+		for _ = 1, 80 do
+			if hit then break end
+			local raw = findHit(name)
+			if not raw or not raw.clip then break end
+			local delta = 0
+			if raw.y + raw.h > raw.clip.y + raw.clip.h then delta = raw.y + raw.h - (raw.clip.y + raw.clip.h) + 4
+			elseif raw.y < raw.clip.y then delta = raw.y - raw.clip.y - 4 end
+			if delta == 0 then break end
+			if math.abs(raw.clip.x - math.floor(layout.right.x)) <= 2 then
+				app.rightScroll = math.max(0, math.min(app.rightScrollMax or 0, (app.rightScroll or 0) + delta))
+			elseif math.abs(raw.clip.x - math.floor(layout.left.x)) <= 2 then
+				app.leftScroll = math.max(0, math.min(app.leftScrollMax or 0, (app.leftScroll or 0) + delta))
+			else break end
+			yieldFrame()
+			hit = visibleHit(name)
+		end
+		check(hit ~= nil, "missing visible UI hit '" .. tostring(name) .. "'")
+		if not hit then return nil end
+		local x1, y1, x2, y2 = hit.x, hit.y, hit.x + hit.w, hit.y + hit.h
+		if hit.clip then
+			x1 = math.max(x1, hit.clip.x); y1 = math.max(y1, hit.clip.y)
+			x2 = math.min(x2, hit.clip.x + hit.clip.w); y2 = math.min(y2, hit.clip.y + hit.clip.h)
+		end
+		app:mousepressed((x1 + x2) * 0.5, (y1 + y2) * 0.5, 1)
+		yieldFrame()
+		return hit
+	end
+
+	app:setLanguage("en")
+	app:loadPreset("Stack")
+	yieldFrame()
+	app.running = false
+	app:storeActiveSession()
+	local okJit, jitLib = pcall(require, "jit")
+	local hasJit = okJit and type(jitLib) == "table" and type(jitLib.status) == "function" and type(jitLib.on) == "function" and type(jitLib.off) == "function"
+	check(app:isJitAvailable() == hasJit, "JIT availability reported")
+	check(Profile.sanitize({ jitEnabled = false }).jitEnabled == false, "profile sanitizes jitEnabled false")
+	check(Profile.sanitize({ jitEnabled = true }).jitEnabled == true, "profile sanitizes jitEnabled true")
+	check(Profile.sanitize({ jitEnabled = "bad" }).jitEnabled == true, "profile defaults invalid jitEnabled")
+	clickHit("tab_debug")
+	yieldFrame()
+	if hasJit then
+		local enabledBefore = app:isJitEnabled()
+		check(enabledBefore == true, "JIT defaults to enabled under LuaJIT")
+		check(app:setJitEnabled("no") == false and app:isJitEnabled() == true, "JIT setter rejects non-boolean")
+		check(app:collectProfile().jitEnabled == true, "collected profile records JIT enabled")
+		check(findHit("jit_toggle") ~= nil, "JIT toggle exists in Debug tab")
+		clickHit("jit_toggle")
+		check(app:isJitEnabled() == false, "JIT toggle disables compiler")
+		check(jitLib.status() == false, "LuaJIT status reports disabled")
+		local w = app.worldID
+		local x0, y0 = app.T.World.getBodyPosition(w, 2)
+		app.T.World.step(w, 1 / 60)
+		local x1, y1 = app.T.World.getBodyPosition(w, 2)
+		check(type(x0) == "number" and type(y0) == "number" and x1 == x1 and y1 == y1, "physics remains finite with JIT disabled")
+		check(app:collectProfile().jitEnabled == false, "collected profile records JIT disabled")
+		clickHit("jit_toggle")
+		check(app:isJitEnabled() == true, "JIT toggle re-enables compiler")
+		check(jitLib.status() == true, "LuaJIT status reports enabled")
+		check(app:collectProfile().jitEnabled == true, "collected profile records JIT re-enabled")
+		if enabledBefore ~= app:isJitEnabled() then app:setJitEnabled(enabledBefore) end
+	end
+	check(app:isJitEnabled() == (hasJit and true or false), "JIT state restored to default")
+	clickHit("tab_inspector")
+	yieldFrame()
+	app:loadPreset("Stack")
+	yieldFrame()
+end
 function SelfTest:runV100()
 	local app = self.app
 	local Profile = require("profile")

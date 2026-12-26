@@ -5,7 +5,7 @@ local T = ...
 T.suite('Initialization')
 T.test('module table exposes version and modules', function()
 	T.assertEqual(type(TLP2D), 'table')
-T.assertEqual(TLP2D.version, '1.0.2')
+T.assertEqual(TLP2D.version, '1.0.3')
 	for _, name in ipairs({ 'Vector', 'Utils', 'DynAABBTree', 'SpatialHashMap', 'Collision', 'Material', 'Shape', 'Layer', 'Body', 'Collider', 'Trigger', 'Serializer', 'World' }) do
 		T.assertEqual(type(TLP2D[name]), 'table', 'module ' .. name)
 	end
