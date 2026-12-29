@@ -637,6 +637,7 @@ function worldInternal.restoreWorld(worldData, envelope, flags)
 	worldData.stepIndex = 0
 	worldData.contacts = {}
 	worldData.contactCache = {}
+	worldData.freeContacts = {}
 	worldData.event = physicsInternal.eventNewState()
 	worldData.scratchManifold = {
 		normalX = 0,

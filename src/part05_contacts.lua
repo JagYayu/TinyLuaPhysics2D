@@ -4,90 +4,97 @@ function worldInternal.createContactRecord(worldData, lowerID, higherID)
 	local higherData = worldData.collidersData[higherID]
 	local lowerBodyID = lowerData[COLLIDER_DATA_BODY]
 	local higherBodyID = higherData[COLLIDER_DATA_BODY]
-	local contact = {
-		colliderID1 = lowerID,
-		colliderID2 = higherID,
-		colliderData1 = lowerData,
-		colliderData2 = higherData,
-		colliderCache1 = worldData.colliderCaches[lowerID],
-		colliderCache2 = worldData.colliderCaches[higherID],
-		bodyID1 = lowerBodyID,
-		bodyID2 = higherBodyID,
-		bodyData1 = worldData.bodiesData[lowerBodyID],
-		bodyData2 = worldData.bodiesData[higherBodyID],
-		cache1 = worldData.bodyCaches[lowerBodyID],
-		cache2 = worldData.bodyCaches[higherBodyID],
-		active = false,
-		seenStep = 0,
-		lastSolvedStep = -1,
-		solve = false,
-		gridContact = false,
-		isCircle1 = false,
-		isCircle2 = false,
-		normalX = 0,
-		normalY = 0,
-		tangentX = 0,
-		tangentY = 0,
-		depth = 0,
-		pointCount = 0,
-		referenceSide = 0,
-		referenceEdge = 0,
-		incidentEdge = 0,
-		staticFriction = 0,
-		dynamicFriction = 0,
-		restitution = 0,
-		invMass1 = 0,
-		invMass2 = 0,
-		invAngularMass1 = 0,
-		invAngularMass2 = 0,
-		contactIndex = nil,
-		points = {
-			{
-				x = 0,
-				y = 0,
-				depth = 0,
-				featureID = 0,
-				gridCellA = 0,
-				gridCellB = 0,
-				gridLocal = 0,
-				normalImpulse = 0,
-				tangentImpulse = 0,
-				normalMass = 0,
-				tangentMass = 0,
-				velocityBias = 0,
-				rx1 = 0,
-				ry1 = 0,
-				rx2 = 0,
-				ry2 = 0,
-				anchor1X = 0,
-				anchor1Y = 0,
-				anchor2X = 0,
-				anchor2Y = 0,
+	local free = worldData.freeContacts
+	local count = #free
+	local contact = free[count]
+	if contact then
+		free[count] = nil
+	else
+		contact = {
+			active = false,
+			seenStep = 0,
+			lastSolvedStep = -1,
+			solve = false,
+			gridContact = false,
+			isCircle1 = false,
+			isCircle2 = false,
+			normalX = 0,
+			normalY = 0,
+			tangentX = 0,
+			tangentY = 0,
+			depth = 0,
+			pointCount = 0,
+			referenceSide = 0,
+			referenceEdge = 0,
+			incidentEdge = 0,
+			staticFriction = 0,
+			dynamicFriction = 0,
+			restitution = 0,
+			invMass1 = 0,
+			invMass2 = 0,
+			invAngularMass1 = 0,
+			invAngularMass2 = 0,
+			contactIndex = nil,
+			points = {
+				{
+					x = 0,
+					y = 0,
+					depth = 0,
+					featureID = 0,
+					gridCellA = 0,
+					gridCellB = 0,
+					gridLocal = 0,
+					normalImpulse = 0,
+					tangentImpulse = 0,
+					normalMass = 0,
+					tangentMass = 0,
+					velocityBias = 0,
+					rx1 = 0,
+					ry1 = 0,
+					rx2 = 0,
+					ry2 = 0,
+					anchor1X = 0,
+					anchor1Y = 0,
+					anchor2X = 0,
+					anchor2Y = 0,
+				},
+				{
+					x = 0,
+					y = 0,
+					depth = 0,
+					featureID = 0,
+					gridCellA = 0,
+					gridCellB = 0,
+					gridLocal = 0,
+					normalImpulse = 0,
+					tangentImpulse = 0,
+					normalMass = 0,
+					tangentMass = 0,
+					velocityBias = 0,
+					rx1 = 0,
+					ry1 = 0,
+					rx2 = 0,
+					ry2 = 0,
+					anchor1X = 0,
+					anchor1Y = 0,
+					anchor2X = 0,
+					anchor2Y = 0,
+				},
 			},
-			{
-				x = 0,
-				y = 0,
-				depth = 0,
-				featureID = 0,
-				gridCellA = 0,
-				gridCellB = 0,
-				gridLocal = 0,
-				normalImpulse = 0,
-				tangentImpulse = 0,
-				normalMass = 0,
-				tangentMass = 0,
-				velocityBias = 0,
-				rx1 = 0,
-				ry1 = 0,
-				rx2 = 0,
-				ry2 = 0,
-				anchor1X = 0,
-				anchor1Y = 0,
-				anchor2X = 0,
-				anchor2Y = 0,
-			},
-		},
-	}
+		}
+	end
+	contact.colliderID1 = lowerID
+	contact.colliderID2 = higherID
+	contact.colliderData1 = lowerData
+	contact.colliderData2 = higherData
+	contact.colliderCache1 = worldData.colliderCaches[lowerID]
+	contact.colliderCache2 = worldData.colliderCaches[higherID]
+	contact.bodyID1 = lowerBodyID
+	contact.bodyID2 = higherBodyID
+	contact.bodyData1 = worldData.bodiesData[lowerBodyID]
+	contact.bodyData2 = worldData.bodiesData[higherBodyID]
+	contact.cache1 = worldData.bodyCaches[lowerBodyID]
+	contact.cache2 = worldData.bodyCaches[higherBodyID]
 	local cache = worldData.contactCache
 	local lowerCache = cache[lowerID]
 	if not lowerCache then
@@ -214,6 +221,20 @@ function worldInternal.deactivateContact(worldData, contact)
 		local point = points[i]
 		point.normalImpulse = 0
 		point.tangentImpulse = 0
+		point.gridCellA, point.gridCellB, point.gridLocal = 0, 0, 0
+	end
+	-- End events own a separate pair snapshot. Do not retain a body's data
+	-- or carry warm-start state to another pair. Bound the idle storage even
+	-- when a large pile separates in one step.
+	local free = worldData.freeContacts
+	if #free < 128 then
+		contact.colliderData1, contact.colliderData2 = nil, nil
+		contact.colliderCache1, contact.colliderCache2 = nil, nil
+		contact.bodyData1, contact.bodyData2 = nil, nil
+		contact.cache1, contact.cache2 = nil, nil
+		contact.contactActiveStamp = nil
+		contact.seenStep = 0
+		free[#free + 1] = contact
 	end
 end
 
@@ -322,8 +343,7 @@ function worldInternal.buildManifold(contact, manifold, colliderData1, colliderC
 	local wasGridContact = contact.gridContact == true
 	local isGridContact = shape1 == shapeType.Grid or shape2 == shapeType.Grid
 	contact.gridContact = isGridContact
-	physicsInternal.colliderEnsureTransform(colliderData1, colliderCache1)
-	physicsInternal.colliderEnsureTransform(colliderData2, colliderCache2)
+	-- tryPair already synchronized both transforms for the AABB test.
 	if isGridContact or wasGridContact then
 		for i = 1, 2 do
 			local scratchPoint = manifold.points[i]
@@ -461,6 +481,11 @@ function worldInternal.tryPair(worldData, colliderID, otherColliderID, stepIndex
 	if not colliderCache or not otherColliderCache then
 		return
 	end
+	-- Active queries are symmetric for overlapping AABBs. Keep the first
+	-- encounter in traversal order, including rejected and separated pairs.
+	if otherColliderCache.broadphaseOrder and otherColliderCache.broadphaseOrder < colliderCache.broadphaseOrder then
+		return
+	end
 	if colliderData[COLLIDER_DATA_BODY] == otherColliderData[COLLIDER_DATA_BODY] then
 		return
 	end
@@ -485,6 +510,15 @@ function worldInternal.tryPair(worldData, colliderID, otherColliderID, stepIndex
 	local higherData = collidersData[higherID]
 	local lowerColliderCache = colliderCaches[lowerID]
 	local higherColliderCache = colliderCaches[higherID]
+	-- Hash queries also return distant occupants of the same grid cells.
+	local aabb1 = physicsInternal.colliderEnsureTransform(lowerData, lowerColliderCache)
+	local aabb2 = physicsInternal.colliderEnsureTransform(higherData, higherColliderCache)
+	if not TLP2D_Collision_checkAABB(aabb1, aabb2) then
+		if record and record.active then
+			worldInternal.deactivateContact(worldData, record)
+		end
+		return
+	end
 	if
 		not physicsInternal.jointsAllowCollision(
 			worldData,
@@ -507,14 +541,6 @@ function worldInternal.tryPair(worldData, colliderID, otherColliderID, stepIndex
 		return
 	end
 	if not physicsInternal.pairAllowed(worldData, "collider", lowerID, higherID, lowerData[COLLIDER_DATA_LAYER_MASK], higherData[COLLIDER_DATA_LAYER_MASK]) then
-		if record and record.active then
-			worldInternal.deactivateContact(worldData, record)
-		end
-		return
-	end
-	local aabb1 = physicsInternal.colliderEnsureTransform(lowerData, lowerColliderCache)
-	local aabb2 = physicsInternal.colliderEnsureTransform(higherData, higherColliderCache)
-	if not TLP2D_Collision_checkAABB(aabb1, aabb2) then
 		if record and record.active then
 			worldInternal.deactivateContact(worldData, record)
 		end
@@ -614,7 +640,7 @@ function worldInternal.broadphase(worldData, stepIndex)
 	for i = 1, oldActiveCount do
 		local colliderCache = colliderCaches[active[i]]
 		if colliderCache then
-			colliderCache.broadphaseActive = false
+			colliderCache.broadphaseOrder = false
 			local hits = colliderCache.broadphaseStaticHits
 			for h = #hits, 1, -1 do
 				hits[h] = nil
@@ -634,11 +660,11 @@ function worldInternal.broadphase(worldData, stepIndex)
 				if
 					colliderData
 					and colliderCache
-					and not colliderCache.broadphaseActive
+					and not colliderCache.broadphaseOrder
 					and physicsInternal.colliderIsAttachedShaped(colliderData, colliderCache)
 				then
-					colliderCache.broadphaseActive = true
 					activeCount = activeCount + 1
+					colliderCache.broadphaseOrder = activeCount
 					active[activeCount] = colliderID
 				end
 			end
@@ -666,11 +692,11 @@ function worldInternal.broadphase(worldData, stepIndex)
 				if
 					colliderData
 					and colliderCache
-					and not colliderCache.broadphaseActive
+					and not colliderCache.broadphaseOrder
 					and physicsInternal.colliderIsAttachedShaped(colliderData, colliderCache)
 				then
-					colliderCache.broadphaseActive = true
 					activeCount = activeCount + 1
+					colliderCache.broadphaseOrder = activeCount
 					active[activeCount] = colliderID
 				end
 			end
@@ -705,7 +731,7 @@ function worldInternal.broadphase(worldData, stepIndex)
 				for c = 1, count do
 					local otherID = queryResults[c].customData
 					local otherCache = colliderCaches[otherID]
-					if otherCache and otherCache.broadphaseActive then
+					if otherCache and otherCache.broadphaseOrder then
 						local hits = otherCache.broadphaseStaticHits
 						hits[#hits + 1] = colliderID
 					end
@@ -813,7 +839,7 @@ function worldInternal.pruneContacts(worldData, stepIndex)
 		if contact.active then
 			if contact.seenStep ~= stepIndex then
 				local cache1, cache2 = contact.colliderCache1, contact.colliderCache2
-				if (cache1 and cache1.broadphaseActive) or (cache2 and cache2.broadphaseActive) then
+				if (cache1 and cache1.broadphaseOrder) or (cache2 and cache2.broadphaseOrder) then
 					worldInternal.deactivateContact(worldData, contact)
 				end
 			end

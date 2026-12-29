@@ -331,6 +331,254 @@ T.test("many swept movers include a lower-ID unmarked crossing",function()
 	end
 end)
 
+T.test("pose and bounds iterators mirror scalar reads through edits and restore",function()
+	local object=TLP2D.WorldObject.new()
+	local w=object:getID()
+	for _ in object:iterateBodyPoses() do error("new world has bodies") end
+	for _ in object:iterateColliderBounds() do error("new world has colliders") end
+	local discarded=W.createCollider(w)
+	local a,box=body(w,"Dynamic",3,4,2,1)
+	local b,circle=body(w,"Static",-4,-3,0.5)
+	W.destroyCollider(w,discarded)
+	local loose=W.createCollider(w)
+	W.setColliderShapeCircle(w,loose,1)
+	local empty=W.createCollider(w)
+	W.setColliderBody(w,empty,b)
+	local function check()
+		local bodies,colliders={},{}
+		for i,id in W.iterateBodyIDs(w) do bodies[i]=id end
+		for i,id in W.iterateColliderIDs(w) do colliders[i]=id end
+		local seen=0
+		for i,id,x,y,r,kind in object:iterateBodyPoses() do
+			seen=seen+1
+			T.assertEqual(i,seen)
+			T.assertEqual(id,bodies[i])
+			local ex,ey=W.getBodyPosition(w,id)
+			T.assertNear(x,ex)
+			T.assertNear(y,ey)
+			T.assertNear(r,W.getBodyRotation(w,id))
+			T.assertEqual(kind,W.getBodyType(w,id))
+		end
+		T.assertEqual(seen,#bodies)
+		seen=0
+		for i,id,x0,y0,x1,y1,owner,kind,shape,r in object:iterateColliderBounds() do
+			seen=seen+1
+			T.assertEqual(i,seen)
+			T.assertEqual(id,colliders[i])
+			T.assertEqual(owner,W.getColliderBody(w,id))
+			T.assertEqual(shape,W.getColliderShape(w,id))
+			T.assertEqual(kind,owner and W.getBodyType(w,owner))
+			local left,bottom,right,top=W.getColliderAABB(w,id)
+			T.assertNear(x0,left)
+			T.assertNear(x1,right)
+			T.assertNear(y0,bottom)
+			T.assertNear(y1,top)
+			if owner and shape~=TLP2D.Shape.Type.None then
+				T.assertNear(r,W.getBodyRotation(w,owner)+W.getColliderLocalRotation(w,id))
+			else
+				T.assertNear(r,0)
+			end
+		end
+		T.assertEqual(seen,#colliders)
+	end
+	check()
+	W.setBodyRotation(w,a,0.7)
+	W.setColliderLocalRotation(w,box,-0.3)
+	W.setColliderLocalPosition(w,box,1,2)
+	W.setBodyRotation(w,b,0.4)
+	W.setColliderLocalRotation(w,circle,0.5)
+	check()
+	W.setColliderBody(w,loose,a)
+	W.setColliderMaterial(w,loose,"Unit")
+	W.destroyCollider(w,empty)
+	W.step(w,dt)
+	check()
+	object:deserialize(object:serialize())
+	check()
+	object:delete()
+	T.assertError(function() W.iterateBodyPoses(w) end)
+	T.assertError(function() W.iterateColliderBounds(w) end)
+end)
+
+T.test("active collider pairs reach the discrete filter once per substep",function()
+	for _,mode in ipairs({"hash","tree","hybrid"}) do
+		local w=W.create({gridSize=2})
+		W.setBroadphase(w,mode)
+		local a,c1=body(w,"Dynamic",0,0)
+		local b,c2=body(w,"Dynamic",0.7,0)
+		local calls,allow=0,false
+		W.setCollisionFilter(w,function(id,kind,first,second)
+			T.assertEqual(id,w)
+			T.assertEqual(kind,"collider")
+			T.assertEqual(first,c1)
+			T.assertEqual(second,c2)
+			calls=calls+1
+			return allow
+		end)
+		W.step(w,dt)
+		T.assertEqual(calls,1)
+		T.assertEqual(W.getContactCount(w),0)
+		allow=true
+		W.step(w,dt)
+		T.assertEqual(calls,2)
+		T.assertEqual(W.getContactCount(w),1)
+		W.sleepBody(w,a)
+		W.setBodyVelocity(w,b,-0.1,0)
+		W.step(w,dt)
+		T.assertEqual(calls,3)
+		T.assertEqual(W.getContactCount(w),1)
+		W.destroy(w)
+	end
+end)
+
+M.register("Grip",1,0,0.5,0.5,M.FrictionCombine.Average,0,0)
+for _,shape in ipairs({"circle","box"}) do
+	T.test(shape.." releases cached friction when the wall stops pushing",function()
+		local w=W.create()
+		W.setGravity(w,0,0)
+		W.setVelocityIterations(w,24)
+		local box=shape=="box"
+		local b,c=body(w,"Dynamic",-0.5,0,box and 1 or 0.5,box and 1)
+		local _,wall=body(w,"Static",1,0,2,8)
+		W.setColliderMaterial(w,c,"Grip")
+		W.setColliderMaterial(w,wall,"Grip")
+		W.setBodyVelocity(w,b,3.75,-7.5)
+		W.step(w,dt)
+		local hit=W.getContacts(w)[1]
+		T.assertTrue(math.abs(hit.points[1].tangentImpulse)>0)
+		local _,vy=W.getBodyVelocity(w,b)
+		local spin=W.getBodyAngularVelocity(w,b)
+		-- The same features still touch, but there is no load on the wall.
+		W.step(w,dt)
+		local resting=W.getContacts(w)[1]
+		T.assertEqual(resting.pointCount,box and 2 or 1)
+		for _,p in ipairs(resting.points) do
+			T.assertNear(p.normalImpulse,0,1e-8)
+			T.assertNear(p.tangentImpulse,0,1e-8)
+		end
+		local _,after=W.getBodyVelocity(w,b)
+		T.assertNear(after,vy,1e-8)
+		T.assertNear(W.getBodyAngularVelocity(w,b),spin,1e-8)
+		W.destroy(w)
+	end)
+end
+
+T.test("a rolling ball can hop at a Grid corner without accelerating up the wall",function()
+	for _,material in ipairs({"Plastic","Wood"}) do
+		local w=W.create()
+		W.setGravity(w,0,-9.81)
+		W.setVelocityIterations(w,8)
+		W.setPositionIterations(w,4)
+		local _,grid=body(w,"Static",0,4,4,4)
+		W.setColliderShapeGrid(w,grid,4,4,2,2,{false,true,true,true})
+		W.setColliderMaterial(w,grid,"Stone")
+		local r=material=="Plastic" and 0.55 or 0.4
+		local ball,c=body(w,"Dynamic",-r-0.17,4+r-0.005,r)
+		W.setColliderMaterial(w,c,material)
+		W.setBodyVelocity(w,ball,8,0)
+		W.setBodyAngularVelocity(w,ball,-8)
+		for i=1,60 do
+			W.step(w,dt)
+			if i==2 then T.assertNear(W.getContacts(w)[1].normalX,-1,1e-8) end
+			local _,y=W.getBodyPosition(w,ball)
+			T.assertBetween(y,4+r-0.05,4+r+0.3,material)
+		end
+		W.destroy(w)
+	end
+end)
+
+T.test("replacing a grid contact clears old IDs, cell features and impulses",function()
+	local w=W.create()
+	local _,grid=body(w,"Static",0,0,2,2)
+	W.setColliderShapeGrid(w,grid,2,2,1,1,{true})
+	local ball=body(w,"Dynamic",0,1.35)
+	W.setBodyVelocity(w,ball,0,-2)
+	local events={}
+	E.colliderBegin=function(_,_,first,_,second)
+		events[#events+1]="+"..first.."/"..second
+	end
+	E.colliderEnd=function(_,_,first,_,second)
+		events[#events+1]="-"..first.."/"..second
+	end
+	W.step(w,dt)
+	local saved=W.getContacts(w)[1]
+	T.assertTrue(saved.points[1].gridCellA>0)
+	T.assertTrue(saved.points[1].normalImpulse>0)
+	W.setBodyPosition(w,ball,0,8)
+	W.step(w,dt)
+	T.assertEqual(W.getContactCount(w),0)
+	local x,c=body(w,"Static",10,0)
+	local y,d=body(w,"Dynamic",10.9,0)
+	W.step(w,dt)
+	E.colliderBegin,E.colliderEnd=nil,nil
+	T.assertEqual(table.concat(events,","),"+1/2,-1/2,+3/4")
+	local current=W.getContacts(w)[1]
+	T.assertEqual(current.bodyID1,x)
+	T.assertEqual(current.bodyID2,y)
+	T.assertEqual(current.colliderID1,c)
+	T.assertEqual(current.colliderID2,d)
+	T.assertEqual(current.pointCount,1)
+	local point=current.points[1]
+	T.assertEqual(point.gridCellA+point.gridCellB+point.gridLocal,0)
+	T.assertNear(point.normalImpulse,0,1e-9)
+	T.assertNear(point.tangentImpulse,0,1e-9)
+	T.assertTrue(saved.points[1].gridCellA>0)
+	W.destroy(w)
+end)
+
+T.test("distant occupants of a hash cell do not reach the discrete filter",function()
+	local w=W.create({gridSize=10})
+	W.setBroadphase(w,"hash")
+	local a=body(w,"Dynamic",1,1)
+	body(w,"Static",7,1)
+	local calls=0
+	W.setCollisionFilter(w,function() calls=calls+1 return true end)
+	W.step(w,dt)
+	T.assertEqual(calls,0)
+	W.setBodyPosition(w,a,6.5,1)
+	W.step(w,dt)
+	T.assertEqual(calls,1)
+	T.assertEqual(W.getContactCount(w),1)
+	W.destroy(w)
+end)
+
+T.test("large batches can leave and re-enter contact without leaking pair state",function()
+	local w=W.create({gridSize=2})
+	W.setGravity(w,0,0)
+	local count,balls=144,{}
+	local _,floor=body(w,"Static",0,-0.5,count*3,1)
+	for i=1,count do balls[i]=body(w,"Dynamic",(i-(count+1)*0.5)*2,1) end
+	local begins,ends=0,0
+	E.colliderBegin=function() begins=begins+1 end
+	E.colliderEnd=function() ends=ends+1 end
+	for pass=1,3 do
+		for _,id in ipairs(balls) do
+			local _,y=W.getBodyPosition(w,id)
+			W.setBodyVelocity(w,id,0,(0.4-y)/dt)
+		end
+		W.step(w,dt)
+		T.assertEqual(W.getContactCount(w),count)
+		local seen={}
+		for _,c in ipairs(W.getContacts(w)) do
+			T.assertEqual(c.colliderID1,floor)
+			T.assertTrue(not seen[c.bodyID2])
+			seen[c.bodyID2]=true
+			T.assertEqual(c.pointCount,1)
+			T.assertTrue(c.points[1].normalImpulse>0)
+		end
+		for _,id in ipairs(balls) do
+			T.assertTrue(seen[id])
+			W.setBodyVelocity(w,id,0,60)
+		end
+		W.step(w,dt)
+		T.assertEqual(W.getContactCount(w),0)
+	end
+	E.colliderBegin,E.colliderEnd=nil,nil
+	T.assertEqual(begins,3*count)
+	T.assertEqual(ends,3*count)
+	W.destroy(w)
+end)
+
 T.test("material ID reuse invalidates mass cache",function()
 	local w=W.create()
 	local b,c=body(w,"Dynamic",0,0,1,1)

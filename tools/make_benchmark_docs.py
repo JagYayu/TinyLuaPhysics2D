@@ -235,7 +235,8 @@ fastest_line_zh = (
 
 en_header = f"""# TinyLuaPhysics2D Benchmark Results
 
-Version: **{version}**  
+Version: **{version}**
+
 **English** | [简体中文](BENCHMARKS_ZhCn.md) · [README](../README.md)
 
 Benchmarks were generated on **{generated}** (Windows host, CPU **{cpu}**) by embedding Lua 5.1, 5.2, 5.3, 5.4, 5.5 and LuaJIT 2.0/2.1 through Lupa 2.8, plus Luau through the `luau-web` WASM runtime in Node.js. All timings are Lua `os.clock()` CPU time measured inside each runtime process. Use these numbers to compare solver iteration counts, body counts, broadphase modes and runtimes relative to each other on one machine — they are not absolute hardware scores. Deterministic simulation metrics (steps to sleep, drift, tilt, penetration depth, contact counts and serialized byte sizes) should match across runtimes for the same deterministic workload; the full tables are preserved below.
@@ -273,7 +274,8 @@ Benchmarks were generated on **{generated}** (Windows host, CPU **{cpu}**) by em
 
 zh_header = f"""# TinyLuaPhysics2D 基准测试结果
 
-版本：**{version}**  
+版本：**{version}**
+
 [English](BENCHMARKS.md) | **简体中文** · [README](../README_ZhCn.md)
 
 基准测试生成于 **{generated}**（Windows 主机，CPU：**{cpu}**），通过 Lupa 2.8 嵌入 Lua 5.1、5.2、5.3、5.4、5.5、LuaJIT 2.0 与 LuaJIT 2.1，并通过 Node.js 中的 `luau-web` WASM 运行时运行 Luau。所有时间均为各运行时进程内测得的 Lua `os.clock()` CPU 时间。这些数据用于在同一台机器上比较求解迭代次数、刚体数量、宽相模式与不同运行时之间的相对表现，不是绝对硬件性能分数。同一确定性负载的模拟指标（休眠所需步数、漂移、倾角、穿透深度、接触数与序列化字节数）应在不同运行时之间保持一致；完整表格保留在下方。

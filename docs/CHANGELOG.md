@@ -1,13 +1,18 @@
 # TinyLuaPhysics2D Changelog
 
-## Unreleased
+## 1.1.0
 
+- Undo cached friction when a contact's normal impulse drops to zero. This prevents rolling balls from accelerating up walls after hitting a Grid corner.
+- Preserve evaluation order in tree perimeter and polygon area calculations. Compare syntax trees during the build to catch floating-point reassociation.
+- Process each candidate pair once per discrete substep and reject separated bounds before filtering. Reuse up to 128 idle contact records per world.
+- Add `World.iterateBodyPoses` and `World.iterateColliderBounds` with corresponding object methods for reading poses and bounds in creation order.
 - Keep contact changes local when support, shape or mask edits wake sleeping bodies. Dispatch sleep and wake transitions in order. Preserve forces submitted by the last substep's events.
 - Add optional `World.tick(w, dt, beforeStep)` and `World.setCollisionFilter(w, filter)` with matching object methods. CCD respects joint exclusions and tests swept paths of both movers when one enables CCD.
 - Synchronize ray queries after edits, deduplicate fallback hits, sort both result formats consistently and handle zero distance. Validate polygon convexity and reject oversized hash placements before changing geometry.
 - Reject orphaned snapshot references on export. Deserialization returns the restored section mask. OO iterators replace affected wrappers. Invalidate cached masses after registry resets.
 - Avoid retaining near-miss contacts. Index large sets of swept paths and add focused query benchmarks. Split world source files while preserving single-file delivery.
 - Stage both engine outputs before publication. Add a dependency lock, local verification, isolated LÖVE suites and explicit release manifests. See [Playground changes](../love-playground/CHANGELOG.md).
+- Ran 376 tests across 18 build and runtime combinations. 6,764 executions passed, none failed and four were skipped because Luau lacks `collectgarbage`.
 
 ## 1.0.3
 

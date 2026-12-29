@@ -1047,6 +1047,7 @@ function worldInternal.resetContacts(worldData)
 	end
 	worldData.contacts = {}
 	worldData.contactCache = {}
+	worldData.freeContacts = {}
 	worldInternal.clearRecordList(worldData.activeContactRecords)
 	worldInternal.clearRecordList(worldData.solveContactRecords)
 end
@@ -1898,6 +1899,7 @@ function TLP2D.World.create(options)
 		stepIndex = 0,
 		contacts = {},
 		contactCache = {},
+		freeContacts = {},
 		event = physicsInternal.eventNewState(),
 		scratchManifold = {
 			normalX = 0,
@@ -2513,6 +2515,60 @@ end
 ---@return integer
 function TLP2D.World.iterateColliderIDs(worldID)
 	return ipairs(worldInternal.getDataOrError(worldID).colliderIDs)
+end
+
+-- Batch readers return scalars. Keep engine-owned tables out of the return
+-- values and let a hot loop gather a pose or bounds with a single lookup.
+do
+	local function nextBodyPose(worldID, index)
+		local world = worldInternal.getDataOrError(worldID)
+		index = index + 1
+		local id = world.bodyIDs[index]
+		if not id then return end
+		local body = world.bodiesData[id]
+		return index, id, body[BODY_DATA_POSITION_X], body[BODY_DATA_POSITION_Y], body[BODY_DATA_ROTATION], body[BODY_DATA_TYPE]
+	end
+
+	--- Iterate bodies in creation order. Each row yields index, ID, world X
+	--- and Y, angle in radians and body type. Do not edit the list in the loop.
+	---@param worldID TLP2D.WorldID
+	---@return fun(worldID: integer, index: integer):(integer, TLP2D.BodyID, number, number, number, TLP2D.BodyType)
+	---@return TLP2D.WorldID
+	---@return integer
+	function TLP2D.World.iterateBodyPoses(worldID)
+		worldInternal.getDataOrError(worldID)
+		return nextBodyPose, worldID, 0
+	end
+
+	local function nextColliderBounds(worldID, index)
+		local world = worldInternal.getDataOrError(worldID)
+		index = index + 1
+		local id = world.colliderIDs[index]
+		if not id then return end
+		local data, cache = world.collidersData[id], world.colliderCaches[id]
+		local shape = data[COLLIDER_DATA_SHAPE]
+		local owner = data[COLLIDER_DATA_BODY]
+		local body = world.bodiesData[owner]
+		if not body then return index, id, 0, 0, 0, 0, nil, nil, shape, 0 end
+		if not physicsInternal.colliderIsAttachedShaped(data, cache) then
+			return index, id, 0, 0, 0, 0, owner, body[BODY_DATA_TYPE], shape, 0
+		end
+		local box = physicsInternal.colliderEnsureTransform(data, cache)
+		return index, id, box[1], box[2], box[3], box[4], owner, body[BODY_DATA_TYPE], shape, cache.worldRotation
+	end
+
+	--- Iterate colliders in creation order. Yields index, ID, min X/Y, max X/Y
+	--- in world units, body ID and type, shape and world angle in radians.
+	--- Missing bodies yield nil for ID/type. Unplaced or unshaped colliders
+	--- have zero bounds and angle. Do not edit the list in the loop.
+	---@param worldID TLP2D.WorldID
+	---@return fun(worldID: integer, index: integer):(integer, TLP2D.ColliderID, number, number, number, number, TLP2D.BodyID?, TLP2D.BodyType?, TLP2D.ShapeType, number)
+	---@return TLP2D.WorldID
+	---@return integer
+	function TLP2D.World.iterateColliderBounds(worldID)
+		worldInternal.getDataOrError(worldID)
+		return nextColliderBounds, worldID, 0
+	end
 end
 
 --- Iterate the IDs of all live triggers in creation order.

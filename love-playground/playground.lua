@@ -21,6 +21,11 @@ local Utf8 = require("utf8util")
 local jitOk, jitLib = pcall(require, "jit")
 if not jitOk or type(jitLib) ~= "table" or type(jitLib.status) ~= "function" or type(jitLib.on) ~= "function" or type(jitLib.off) ~= "function" then
 	jitLib = nil
+elseif jitLib.opt and type(jitLib.opt.start) == "function" then
+	-- Large scenes interleave UI and solver traces. Keep both in the LÖVE
+	-- process instead of repeatedly throwing away compiled code on impact.
+	-- Leave the engine library, the user's JIT toggle and script limits alone.
+	pcall(jitLib.opt.start, "maxtrace=8192", "maxmcode=8192")
 end
 
 local App = {}
@@ -1688,6 +1693,7 @@ end
 function App:shutdown()
 	if self.shutdownDone then return end
 	self.shutdownDone = true
+	Render.releaseLayers(self)
 	if self.profileEnabled and not self.profileDisabled then self:saveProfile(false) end
 end
 
@@ -3521,7 +3527,7 @@ function App:getStayEventsWhileSleeping()
 	return false
 end
 
-function App:draw()
+function App:draw(useLayers)
 	local width, height = love.graphics.getDimensions()
 	if UI.fitWindow(width, height) then
 		self.ui:reloadFonts()
@@ -3530,7 +3536,7 @@ function App:draw()
 	local layout = Layout.compute(width, height)
 	self.layout = layout
 	self.ui:beginFrame()
-	Render.drawViewport(self)
+	Render.drawViewport(self, useLayers)
 	if self.session and self.session.scriptRuntimes then
 		local v = layout.viewport
 		love.graphics.push("all")

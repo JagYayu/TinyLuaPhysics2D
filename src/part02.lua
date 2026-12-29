@@ -40,7 +40,9 @@ function TLP2D.DynAABBTree.new()
 end
 
 local function dynNodePerimeter(node)
-	return 2 * ((node.maxX - node.minX) + (node.maxY - node.minY))
+	-- Keep both differences intact. Reassociation changes insertion ties.
+	local width, height = node.maxX - node.minX, node.maxY - node.minY
+	return 2 * (width + height)
 end
 
 local function dynNodeUnionPerimeter(node, minX, minY, maxX, maxY)
@@ -48,7 +50,8 @@ local function dynNodeUnionPerimeter(node, minX, minY, maxX, maxY)
 	local uMinY = node.minY < minY and node.minY or minY
 	local uMaxX = node.maxX > maxX and node.maxX or maxX
 	local uMaxY = node.maxY > maxY and node.maxY or maxY
-	return 2 * ((uMaxX - uMinX) + (uMaxY - uMinY))
+	local width, height = uMaxX - uMinX, uMaxY - uMinY
+	return 2 * (width + height)
 end
 
 local function TLP2D_DynAABBTree_allocateNode(tree)

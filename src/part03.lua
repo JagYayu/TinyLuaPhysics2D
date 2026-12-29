@@ -12,7 +12,8 @@ local function collisionPolygonArea2(vertices)
 	for i = 1, count do
 		local vertex1 = vertices[i]
 		local vertex2 = vertices[i == count and 1 or i + 1]
-		area2 = area2 + (vertex1[1] * vertex2[2] - vertex1[2] * vertex2[1])
+		local cross = vertex1[1] * vertex2[2] - vertex1[2] * vertex2[1]
+		area2 = area2 + cross
 	end
 	return area2
 end

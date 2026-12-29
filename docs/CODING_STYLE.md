@@ -18,6 +18,10 @@ rebuild with `python tools/build.py`.
   either `pip install -r requirements-dev.txt` + `npm ci` or the local
   ignored `.tools/py` and `.tools/luau-web` fallbacks. The minified build must stay behaviorally identical to the standard
   build and is exercised by the same test suite and bytecode audit.
+  The minifier compares the parsed input and output before writing a file.
+  If arithmetic changes grouping, split the affected calculation into named
+  locals. In particular, rewriting `a + (b - c)` as `a + b - c` can change a
+  tree insertion tie. Run `node tests/test_minification.js` for focused checks.
 - Building also requires StyLua 2.x. `build.py` looks for `STYLUA`, then
   `.tools/stylua/stylua.exe` (or `stylua`), formats the freshly concatenated
   `dist/TinyLuaPhysics2D.lua` with `stylua.toml` (run twice so `stylua --check`
@@ -562,6 +566,8 @@ against the current build before relying on them.
 - Queue a collider only when its transform/AABB changes (markShapeCacheDirty(cache, worldData, colliderID) with dirtyQueued guard); sync the queue at the start of broadphase/trigger events and never allocate a new list per step.
 - Cache material validation behind physicsInternal.materialsRevision and worldData.materialValidationDirty; bump the revision in Material.register/reset/deserialize and mark the world dirty on collider material/attach/shape changes.
 - **Engine allocation rules.** SpatialHashMap hot paths use nested integer cell tables (no string keys) with recycled buckets; per-step queues reuse two tables instead of allocating new ones. CCD supports Point, Line and Grid with zero-area pair guards.
+- Process active collider pairs in first-query order. Skip the reverse query only when both colliders are active. Test their AABBs before calling the discrete filter. CCD and triggers have separate passes.
+- A retired contact can return to the world's pool only after adjacency removal and end-event capture. Clear references, impulses and Grid feature identity. Keep at most 128 idle records per world and clear them on reset and restore.
 - **Single source of truth for awake state.** Dynamic bodies enter or leave `worldData.awakeDynamicBodyIDs` only through `worldInternal.wakeBodyByID`, `sleepBodyByID`, `wakeAllDynamic` or the rebuild during `restoreWorld`/deserialize. Never assign `bodyCache.awake` directly in ordinary code paths; joint wake hooks must call `physicsInternal.wakeJointBodies` / `worldInternal.wakeJointBodies`. Keep `awakeDynamicIndex` in sync with the list.
 - **Keep moving and pending lists beside the state they describe.** Kinematic velocity setters call `updateKinematicMotion`; nonzero forces/torques call `markPendingForce`; `clearBodyForces` and `clearPendingForces` remove entries. Create/destroy/clear/restore paths must prune the awake, moving, pending, active-contact, active-joint and motor-joint lists.
 - **Per-step work is proportional to active state.** `physicsStep`, CCD, broadphase, island/sleep passes, solver iterations, event detection and force clearing iterate awake dynamics, moving kinematics, `activeContactRecords`, `solveContactRecords` and `activeJointRecords`. Never reintroduce scans over every dynamic body, contact or joint in the default path; `World.setSleepingStayEvents(worldID, true)` is the only opt-in full-stay mode.
@@ -626,10 +632,20 @@ with `python -m pip install -r requirements-package.txt`.
 
 ### Isolated Playground checks
 
-Run `python tools/test_playground.py` to exercise smoke, self-test and the
-independent regression suite on both builds. Narrow a run with `--build
-standard --suite regression`. Use `python tools/test_playground.py --archive`
-for smoke and self-test on a temporary `.love` made by the same packager.
+Run `python tools/test_playground.py` for smoke, self-test, regression and
+render checks on both builds. Use `--build standard --suite regression` to
+include the 10,240-body benchmark on just the standard build. Record window
+and viewport dimensions, zoom conditions and median and p95 times. Draw
+submission excludes presentation. Use `--suite render` for pixel comparisons
+against direct drawing on the first frame, during rebuild and after reuse.
+Use `python tools/test_playground.py --suite profile` for the optional
+180-step Performance replay. It separates updates and drawing, then hashes
+the ordered body states, event counts, contacts and impulses on a second
+pass. Compare both builds in the same runtime. The exact digest is local
+to that environment. A timing alone is insufficient to establish parity.
+These three suites use custom source entry points.
+Use `python tools/test_playground.py --archive` for smoke and self-test on a
+temporary `.love` made by the same packager.
 `python tools/verify.py --playground --package` combines the source and
 temporary ZIP checks with engine verification.
 

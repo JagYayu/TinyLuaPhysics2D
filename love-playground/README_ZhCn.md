@@ -25,9 +25,9 @@ sleep_watch 示例脚本；另含带 ray_sensors 示例脚本的 Raycast 预设�
 `python tools/build.py` 后，重启游乐场或点击工具栏里的构建切换按钮即可加载最新版本。
 
 
-> **开发版**　当前源码新增存档恢复日志和读回检查。看到 `.txn` 或 `.undo` 文件时，请连同整个目录一起备份，保留到下次由当前源码自动恢复。切换构建会迁移可序列化场景。排除对象会阻止切换，脚本运行时会重新加载，暂存的力不会随快照迁移。多个世界共享注册表和层矩阵。
+> **v1.1.0**　新增存档恢复日志和读回检查。看到 `.txn` 或 `.undo` 文件时，请连同整个目录一起备份，保留到下次访问槽位时自动恢复。切换构建会迁移可序列化场景。排除对象会阻止切换，脚本运行时会重新加载，暂存的力不会随快照迁移。多个世界共享注册表和层矩阵。
 
-> **v1.0.3 存档提示**　重要场景请先备份整个存档目录。关闭刚体的可序列化选项时，同时检查关联碰撞体、触发器和关节。先存到空槽并在隔离副本里验证能读回。切换引擎或重新打开正在编辑的脚本前先保存修改。
+> **存档提示**　重要场景请先备份整个存档目录。关闭刚体的可序列化选项时，同时检查关联碰撞体、触发器和关节。先存到空槽并在隔离副本里验证能读回。切换引擎或重新打开正在编辑的脚本前先保存修改。
 
 ## 更新记录
 
@@ -149,7 +149,7 @@ Joints 预设包含 7 个刚体与 4 个关节：天花板距离关节摆球、�
 | `fonts.lua`、`fonts/` | 从 `fonts/` 发现字体（`.ttf`/`.otf`），内置 Noto Sans SC 与 OFL 许可 |
 | `savedir.lua`、`ui.lua` | 可配置存档根目录（校验/可写性/原子写入）；DPI、主题与全局缩放的动态度量 |
 | `icons.lua`、`assets/` | 矢量图标绘制函数与应用图标 |
-| `render.lua` | 场景绘制、拾取辅助与调试叠加 |
+| `render.lua`、`staticlayer.lua` | 场景绘制、保留绘制顺序的静态缓存、拾取辅助与调试叠加 |
 | `saveslots.lua`、`slotstore.lua`、`scenestore.lua` | 存档界面、事务恢复、场景与注册表 |
 | `scripteditor.lua`、`builtinpresets.lua` | 脚本回调和编辑器、内置场景 |
 | `smoke.lua`、`selftest.lua` | 无头冒烟测试与界面自测驱动 |
@@ -158,7 +158,11 @@ Joints 预设包含 7 个刚体与 4 个关节：天花板距离关节摆球、�
 
 在 Windows 上用 LÖVE 11.5 运行 `python tools/test_playground.py`。它给标准版与压缩版分别运行 45 项 smoke、2,772 项 selftest 和独立回归，检查日常路径及重定向路径的标记文件、逐文件写入失败、中断恢复、损坏输入、跨会话材质、编辑内容、四种帧率、层过滤和最小窗口。
 
-当前源码的测试模式使用独立身份。**已发布的 v1.0.3 ZIP 仍有自测覆盖存档的风险。** 请遵循[隔离验证流程](../docs/CODING_STYLE.md#isolated-playground-checks)。脚本接口见[脚本手册](SCRIPTING_ZhCn.md)，版本记录见[更新日志](CHANGELOG_ZhCn.md)。
+默认检查还会逐像素对照启用和关闭缓存的视口画面。单独运行这项检查用 `python tools/test_playground.py --suite render`。用 `--suite regression` 测量 10,240 个刚体场景下的耗时，包括物理更新和镜头移动。计时到绘制命令提交为止，不含画面呈现。
+
+可选检查 `python tools/test_playground.py --suite profile` 从同一初始快照运行 180 步，分别报告物理、更新、绘制和总耗时的中位数与 p95，随后重放并核对两个构建的轨迹。限定 `--build standard` 或 `--build minified` 时仅检查该构建的重放。
+
+v1.1.0 的测试模式使用独立身份。**已发布的 v1.0.3 ZIP 仍有自测覆盖存档的风险。** 请遵循[隔离验证流程](../docs/CODING_STYLE.md#isolated-playground-checks)。脚本接口见[脚本手册](SCRIPTING_ZhCn.md)，版本记录见[更新日志](CHANGELOG_ZhCn.md)。
 
 日常使用可以在 Save 页更改目录，也可以启动时指定 `love love-playground --save-dir="D:\我的存档\TinyLuaPhysics"`。
 

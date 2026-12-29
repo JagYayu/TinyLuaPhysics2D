@@ -250,7 +250,7 @@ do
 			broadphasePlacement = 0,
 			spatialHashDirty = false,
 			dirtyQueued = false,
-			broadphaseActive = false,
+			broadphaseOrder = false,
 			broadphaseStaticHits = {},
 			contactList = {},
 		}
@@ -987,7 +987,9 @@ do
 										+ (rx2 * impulseY - ry2 * impulseX) * invAngularMass2
 								end
 							end
-							if point.tangentMass > 0 and point.normalImpulse > 0 then
+							-- A zero normal impulse also clamps friction to zero. Undo any
+							-- tangent impulse already applied by warm starting or an earlier iteration.
+							if point.tangentMass > 0 and (point.normalImpulse > 0 or point.tangentImpulse ~= 0) then
 								lv1X = bodyData1[BODY_DATA_LINEAR_VELOCITY_X]
 								lv1Y = bodyData1[BODY_DATA_LINEAR_VELOCITY_Y]
 								lv2X = bodyData2[BODY_DATA_LINEAR_VELOCITY_X]

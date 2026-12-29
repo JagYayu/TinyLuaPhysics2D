@@ -341,6 +341,32 @@ text in secondary colour. Empty logs show a one-line explanation.
 - Help strip (bottom-left): white translucent plate listing the core mouse and
   keyboard shortcuts, fitted with ellipsis at narrow widths.
 
+### Dense scenes
+
+The renderer reads poses and bounds through `World.iterateBodyPoses` and
+`World.iterateColliderBounds`. It still checks visible objects each frame. In each of the collider
+and marker passes, it caches only the longest consecutive run of at least 256
+eligible items. Colliders must be axis-aligned static rectangles with zero net
+rotation. Static markers qualify when the velocity overlay is off. Items before
+and after the run, triggers, handles and debug overlays keep their original order.
+
+The first frame draws directly. A second matching frame builds the canvas.
+Later frames can reuse it while geometry, IDs, order, appearance, selection,
+overlaps, world and view match. A whole-pixel drag can reuse the original image
+if the same items remain visible and the canvas still covers the viewport.
+A fractional pan, zoom or edit redraws the affected layer immediately.
+
+Each pass holds at most one window-sized canvas. Matching the projection keeps
+subpixel line coverage consistent. Windows above 8,388,608 pixels use direct
+drawing, limiting the two RGBA8 textures to 64 MiB combined. Smaller scenes
+release the canvases. Allocation failure leaves the direct renderer active.
+`app.renderStats.cachedColliders` and `cachedBodies` count items actually reused.
+
+In the Playground process, `playground.lua` asks LuaJIT for up to 8,192 traces
+and 8 MiB of machine code to reduce recompilation during dense collisions.
+This is optional on runtimes without `jit.opt`. The engine file leaves compiler
+settings to the host. The Debug switch and script instruction limits still apply.
+
 ## Audit resolutions (v0.10.2)
 
 | Prior finding | Resolution |
@@ -362,7 +388,7 @@ text in secondary colour. Empty logs show a one-line explanation.
 | `ui.lua` | Palette/ramps, semantic and viewport tokens, fonts, primitives and widgets |
 | `layout.lua` | Physical-pixel regions derived from logical constants |
 | `panels.lua` | Top bar, left worlds/presets/create/lists, right inspector/world/debug/theme/save, event log |
-| `render.lua` | World drawing, overlays, selection handles, HUD/help strip |
+| `render.lua`, `staticlayer.lua` | World drawing, ordered static layers, overlays, selection handles, HUD/help strip |
 | `playground.lua` | Application state, input handling, presets, tools/forces, script host, layers, serialization slots |
 | `layers.lua`, `scripts.lua` | Layer collision matrix persistence; sandboxed script runtime, storage and editor support |
 | `scripts/` | Bundled sample scripts (`kinematic_patrol`, `event_logger`, `custom_draw`) |

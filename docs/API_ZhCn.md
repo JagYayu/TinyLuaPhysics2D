@@ -2,7 +2,7 @@
 
 [English](API.md) | **简体中文** · [README](../README_ZhCn.md) · [基准测试](BENCHMARKS_ZhCn.md) · [更新日志](CHANGELOG_ZhCn.md)
 
-本参考对应 TinyLuaPhysics2D **1.0.3**。本库是单文件纯 Lua 实现，无外部依赖。所有公开模块都挂在 `require` 返回的表上（直接加载文件时即全局 `TLP2D`）。
+本参考对应 TinyLuaPhysics2D **1.1.0**。本库是单文件纯 Lua 实现，无外部依赖。所有公开模块都挂在 `require` 返回的表上（直接加载文件时即全局 `TLP2D`）。
 
 ## 1. 约定与类型
 
@@ -378,6 +378,7 @@ end
 | `World.hasBody(worldID, bodyID)` | boolean | 存活刚体是否存在 |
 | `World.getBodyType(worldID, bodyID)` | `BodyType` | Static (1)、Kinematic (2)、Dynamic (3) |
 | `World.iterateBodyIDs(worldID)` | iterator, list, index | 按创建顺序遍历存活刚体 ID 的泛型 for 三元组。请使用 `for _, bodyID in World.iterateBodyIDs(worldID) do`（第二个值才是 ID） |
+| `World.iterateBodyPoses(worldID)` | iterator, worldID, 0 | 按创建顺序返回 `index, bodyID, x, y, rotation, bodyType`。位置用世界单位，角度用弧度。循环内不要增删对象或读档。 |
 | `World.getBodyPosition(worldID, bodyID)` | `x, y` | 位置 |
 | `World.setBodyPosition(worldID, bodyID, x, y)` | — | 传送；清除该刚体缓存接触并唤醒刚体 |
 | `World.changeBodyPosition(worldID, bodyID, dx, dy)` | — | 平移 `(dx, dy)` |
@@ -465,6 +466,7 @@ end
 | `World.createCollider(worldID)` | `ColliderID` | 创建未绑定、无形状碰撞体：局部变换 `(0,0,0)`、材质 `Collider.DefaultMaterial`、层掩码全部位（`0xFFFFFFFF`）、serializable true |
 | `World.containsCollider(worldID, colliderID)` / `destroyCollider(worldID, colliderID)` | boolean / — | 存在检查 / 移除碰撞体及其接触 |
 | `World.iterateColliderIDs(worldID)` | iterator, list, index | 按创建顺序遍历（`for _, id in ...`） |
+| `World.iterateColliderBounds(worldID)` | iterator, worldID, 0 | 按创建顺序返回 `index, colliderID, minX, minY, maxX, maxY, bodyID, bodyType, shape, rotation`。边界和角度为世界坐标与弧度。未绑定时刚体 ID 和类型为 `nil`。未绑定或无形状时边界与角度为 0。循环内不要增删对象或读档。 |
 | `World.getColliderBody(worldID, colliderID)` | `BodyID?` | 附属刚体 ID，未绑定为 nil |
 | `World.setColliderBody(worldID, colliderID, bodyID?, localX?, localY?, localRotation?)` | — | 绑定、重绑（nil 解绑）并可选更新局部变换；省略的变换分量保持原值；先校验全部参数再修改 |
 | `World.getColliderLocalPosition` / `setColliderLocalPosition` | `x, y` / — | 局部偏移 |
@@ -550,7 +552,7 @@ Static 与 Kinematic 永远报告唤醒。通过活跃 Dynamic–Dynamic 接触�
 | 函数 | 返回 | 说明 |
 |---|---|---|
 | `World.tick(worldID, deltaTime, beforeStep?)` | integer | 固定时间步入口（用于帧循环）。校验 `deltaTime` 有限；`<= 0` 不推进并返回 0。启用固定步进（默认）时把 `deltaTime` 加入累加器，最多执行 `maxSubSteps` 个固定步（每步再分成 `subSteps` 个物理子步）；超出上限的整步被丢弃，保留小数余量。返回执行的固定步数。禁用固定步进时直接按 `deltaTime` 经 `subSteps` 推进并返回 1 |
-| `World.setCollisionFilter(worldID, filter?)` | — | `filter(worldID, kind, id, colliderID)` 对碰撞体配对、CCD 和触发器生效。`kind` 是首个 ID 的类型 `"collider"` 或 `"trigger"`。返回布尔值覆盖掩码判定，返回 `nil` 回退到共享掩码位。传入 `nil` 移除过滤器。过滤器只读，按世界保存，不写入快照，不改变关节禁碰或射线查询。 |
+| `World.setCollisionFilter(worldID, filter?)` | — | `filter(worldID, kind, id, colliderID)` 对碰撞体配对、CCD 和触发器生效。`kind` 是首个 ID 的类型 `"collider"` 或 `"trigger"`。返回布尔值覆盖掩码判定，返回 `nil` 回退到共享掩码位。传入 `nil` 移除过滤器。过滤器只读，按世界保存，不写入快照，不改变关节禁碰或射线查询。 离散检测在包围盒重叠时，每个子步对同一对碰撞体最多调用一次。CCD 和触发器另行检查。 |
 | `World.step(worldID, deltaTime)` | — | 直接步进入口：校验有限 `deltaTime`；`<= 0` 不做事；绕过累加器，把 `deltaTime` 分成 `subSteps` 个等分物理子步。确定性，适合测试或自定义循环 |
 
 每个物理子步依次执行：步序号递增 → 唤醒刚体的重力、阻力与积分 → CCD 精确扫掠（启用 CCD 的刚体） → 边界约束 → 宽相同步与查询 → 窄相、持久流形更新与特征 ID 刷新 → 接触清理 → 并查集岛与唤醒 → 材质组合/摩擦/恢复准备、按特征锚点的暖启动 → 速度求解迭代（含边界投影） → 位置求解迭代（slop + 角度修正） → 休眠更新 → `TLP2D.Event` 分发。
@@ -643,7 +645,9 @@ world:delete()
 
 ### WorldObject 公共方法
 
-显式转发到函数式 API（隐式 `self` 后传相同参数）：`tick`、`setCollisionFilter`、`step`、`getID`、`exists`、`delete`、`clearBodies`、`getVelocityIterations`、`setVelocityIterations`、`getSubSteps`、`setSubSteps`、`getPositionIterations`、`setPositionIterations`、`getPositionCorrection`、`setPositionCorrection`、`getPenetrationSlop`、`setPenetrationSlop`、`getRestitutionThreshold`、`setRestitutionThreshold`、`setFixedStep`、`getFixedStep`、`getGravity`、`setGravity`、`getSleepingEnabled`、`setSleepingEnabled`、`getSleepSettings`、`setSleepSettings`、`getBoundary`、`setBoundary`、`getGridSize`、`setGridSize`、`getSpatialHashMapMaximumCells`、`setSpatialHashMapMaximumCells`、`getBroadphase`、`setBroadphase`、`getContactCount`、`getContacts`、`getContactsInto`、`serialize`、`deserialize`、`getBodyCount`、`iterateBodies`、`getColliderCount`、`iterateColliders`、`getTriggerCount`、`iterateTriggers`、`newStaticBody`、`newKinematicBody`、`newDynamicBody`、`newCollider`、`newTrigger`、`createJoint`、`testRay`、`castRay`、`castRayClosest`、`castRayHits`、`castRayToPoint`、`hasJoint`、`getJointCount`、`iterateJoints`、`clearForces`、`getSleepingStayEvents`、`setSleepingStayEvents`。
+显式转发到函数式 API（隐式 `self` 后传相同参数）：`tick`、`setCollisionFilter`、`step`、`getID`、`exists`、`delete`、`clearBodies`、`getVelocityIterations`、`setVelocityIterations`、`getSubSteps`、`setSubSteps`、`getPositionIterations`、`setPositionIterations`、`getPositionCorrection`、`setPositionCorrection`、`getPenetrationSlop`、`setPenetrationSlop`、`getRestitutionThreshold`、`setRestitutionThreshold`、`setFixedStep`、`getFixedStep`、`getGravity`、`setGravity`、`getSleepingEnabled`、`setSleepingEnabled`、`getSleepSettings`、`setSleepSettings`、`getBoundary`、`setBoundary`、`getGridSize`、`setGridSize`、`getSpatialHashMapMaximumCells`、`setSpatialHashMapMaximumCells`、`getBroadphase`、`setBroadphase`、`getContactCount`、`getContacts`、`getContactsInto`、`serialize`、`deserialize`、`getBodyCount`、`iterateBodyPoses`、`iterateColliderBounds`、`iterateBodies`、`getColliderCount`、`iterateColliders`、`getTriggerCount`、`iterateTriggers`、`newStaticBody`、`newKinematicBody`、`newDynamicBody`、`newCollider`、`newTrigger`、`createJoint`、`testRay`、`castRay`、`castRayClosest`、`castRayHits`、`castRayToPoint`、`hasJoint`、`getJointCount`、`iterateJoints`、`clearForces`、`getSleepingStayEvents`、`setSleepingStayEvents`。
+
+`world:iterateBodyPoses()` 和 `world:iterateColliderBounds()` 直接返回上表的数值和 ID。需要包装对象时使用 `world:iterateBodies()` 或 `world:iterateColliders()`。
 
 ### BodyObject 方法
 
@@ -700,8 +704,9 @@ TriggerObject：除材质方法外与 ColliderObject 相同：`getID`、`getWorl
 - 世界快照按名称保存材质，不内嵌材质/形状/层注册表；恢复前需确保这些注册表已有引用项。
 - `Serializer.Default` 仅支持有限数、布尔、字符串与表；任意 userdata/函数不能序列化。
 
-## 17. 迁移说明（0.6.x → 1.0.3）
+## 17. 迁移说明（0.6.x → 1.1.0）
 
+- **1.1.0**　`World.tick` 新增可选的 `beforeStep` 回调。新增 `setCollisionFilter`、`iterateBodyPoses` 和 `iterateColliderBounds`，均有对应对象方法。导出快照时，若排除刚体，也要排除引用它的碰撞体、触发器和关节。修正接触摩擦后，同一输入在新旧版本中可能产生不同轨迹。
 - **1.0.3 Playground JIT 开关。** 引擎库 API 不变。LOVE Playground 在 **调试 → 性能** 中新增 **JIT 编译** 开关，可立即开启/关闭 LuaJIT 编译并刷新已编译的跟踪记录；选择以 `jitEnabled` 保存在 `profile.json` 中并在启动时恢复。非 LuaJIT 运行环境会显示提示。
 - **1.0.2 性能修复。** 无公共 API 变化。运行时活跃列表（清醒动态刚体、运动学运动刚体、待处理力刚体）、每个碰撞体的接触邻接表以及活跃/求解接触与关节记录列表，使每步开销随清醒刚体和运动学刚体数量增长，而不是随全部刚体/接触数量增长。休眠刚体不再参与积分、CCD、岛屿、求解器迭代、事件 stay 与力矩清除；唤醒/休眠辅助函数及销毁/恢复会同步维护这些列表。事件投递和序列化输出保持不变。`DynAABBTree` 在插入时会做局部 AVL 式旋转，避免重复降序更新导致树退化并触发频繁整树重建。详见 `docs/CHANGELOG_ZhCn.md` 与 `benchmarks/RESULTS.md`。
 - **1.0.1 性能修复。** 新增 `World.getContactsInto` / `WorldObject:getContactsInto` 以复用接触快照表。Playground 渲染器复用每帧布局的视口表（避免每次 `worldToScreen` 都调用 `Layout.compute` 分配新表）、复用多边形临时数组与接触快照；引擎热路径让普通接触跳过仅 Grid 需要的单元格字段处理，并在步与步之间复用 CCD 临时存储。引擎 API 语义与序列化格式保持不变。

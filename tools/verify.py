@@ -35,6 +35,7 @@ def main():
     args = parser.parse_args()
     python = sys.executable
     run(python, 'tools/build.py', '--check')
+    run('node', 'tests/test_minification.js')
     run(find_stylua(), '--check', 'dist/TinyLuaPhysics2D.lua')
     for script in ('tools/check_code_rules.py', 'tools/check_globals.py',
                    'tools/check_readme_examples.py', 'tests/test_tooling.py'):

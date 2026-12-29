@@ -6,10 +6,10 @@
 
 **轻量、零依赖、纯 Lua 实现的 2D 刚体物理引擎。**
 
-[![Version](https://img.shields.io/badge/version-1.0.3-2563eb.svg)](docs/CHANGELOG_ZhCn.md)
+[![Version](https://img.shields.io/badge/version-1.1.0-2563eb.svg)](docs/CHANGELOG_ZhCn.md)
 [![Lua](https://img.shields.io/badge/Lua-5.1%20%7C%205.2%20%7C%205.3%20%7C%205.4%20%7C%205.5%20%7C%20LuaJIT%20%7C%20Luau-2d79c7.svg)](#兼容性与验证)
 [![License](https://img.shields.io/badge/license-WTFPL-16a34a.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-368%20cases-22c55e.svg)](#兼容性与验证)
+[![Tests](https://img.shields.io/badge/tests-376%20cases-22c55e.svg)](#兼容性与验证)
 
 [English](README.md) · **简体中文**
 
@@ -17,9 +17,9 @@
 
 ---
 
-TinyLuaPhysics2D 以单个纯 Lua 文件交付，适合需要紧凑、易于嵌入的物理核心的游戏与模拟项目，也可以直接运行在 Crypt of the NecroDancer（WOS）模组的受限 Lua 沙箱中，并支持 LuaJIT、Lua 5.1–5.5 与 Luau。当前版本：**1.0.3**，基于 [WTFPL](LICENSE) 许可证发布。
+TinyLuaPhysics2D 以单个纯 Lua 文件交付，适合需要紧凑、易于嵌入的物理核心的游戏与模拟项目，也可以直接运行在 Crypt of the NecroDancer（WOS）模组的受限 Lua 沙箱中，并支持 LuaJIT、Lua 5.1–5.5 与 Luau。当前版本：**1.1.0**，基于 [WTFPL](LICENSE) 许可证发布。
 
-> **开发分支**　当前源码和两份 Lua 构建包含 v1.0.3 之后的修复。仓库中的 Windows ZIP 仍为已发布的 v1.0.3。需要新行为时请使用 [Playground 源码](love-playground/README_ZhCn.md)。使用旧版前请备份存档，避免用日常存档运行旧版自测。
+> **[下载 v1.1.0](https://github.com/JagYayu/TinyLuaPhysics2D/releases/tag/v1.1.0)**　修复球贴墙异常加速，新增碰撞过滤与批量读取接口。游乐场可恢复写入中断的存档，并改进了密集场景的绘制。升级前请备份重要存档。
 
 ## 先试试游乐场（推荐）
 
@@ -65,7 +65,7 @@ TinyLuaPhysics2D 以单个纯 Lua 文件交付，适合需要紧凑、易于嵌�
 | [`dist/TinyLuaPhysics2DMinified.lua`](dist/TinyLuaPhysics2DMinified.lua) | 构建步骤使用 VS Code Lua Minify 插件（`luamin`）生成的压缩版本。 |
 | `dist/TinyLuaPhysics2D-Playground-win64/` | 本地生成的 Windows 独立游乐场（带应用图标的融合 LOVE 11.5 exe、DLL 与 README）；已被 git 忽略，使用 `python tools/package_playground.py` 构建。 |
 | [`dist/TinyLuaPhysics2D-Playground-win64.zip`](dist/TinyLuaPhysics2D-Playground-win64.zip) | Windows 独立游乐场发布压缩包（随 git 跟踪）。 |
-| [`docs/API_ZhCn.md`](docs/API_ZhCn.md) | 1.0.3 完整 API 参考。 |
+| [`docs/API_ZhCn.md`](docs/API_ZhCn.md) | 1.1.0 完整 API 参考。 |
 | [`docs/BENCHMARKS_ZhCn.md`](docs/BENCHMARKS_ZhCn.md) | 八种运行时的完整基准测试表格。 |
 | [`docs/Banner.png`](docs/Banner.png) | 本 README 使用的项目横幅（与 [`docs/Icon.png`](docs/Icon.png) 一同重绘；原始图标保留为 [`docs/Icon-legacy.png`](docs/Icon-legacy.png)）。 |
 | [`docs/AUDIT_ZhCn.md`](docs/AUDIT_ZhCn.md) | 1.0.0 工程审查报告、已修复问题与已接受限制。 |
@@ -88,6 +88,8 @@ python tools/verify.py
 `python tools/build.py --check` 仅比较构建结果。`python tools/verify.py --quick` 快速检查两份 Lua 5.4 构建。完整入口另支持 `--luals`、`--playground` 和 `--package`。Windows 下的后两项分别在临时副本运行源码自测和校验临时包。见[验证与基准](docs/CODING_STYLE.md#7-testing-and-verification)和[隔离检查](docs/CODING_STYLE.md#isolated-playground-checks)。
 
 ## 快速开始
+
+使用 LuaRocks 时，运行 `luarocks install tinyluaphysics2d 1.1.0-1`，将下例第一行换成 `local TLP2D = require("TinyLuaPhysics2D")`。在仓库根目录运行时可直接使用下例。
 
 ```lua
 local TLP2D = dofile("dist/TinyLuaPhysics2D.lua")
@@ -273,7 +275,7 @@ TLP2D.World.destroy(world)
 ## 兼容性与验证
 
 - 支持 Lua 5.1、5.2、5.3、5.4、5.5、LuaJIT 2.0/2.1、Luau 以及严格的 WOS/NecroDancer 模组沙箱；环境检测自动完成且在受限沙箱中安全。
-- 39 个 Lua 测试文件包含 **368 个独立用例**。两种构建分别在七个 Lupa 运行时、Luau WASM 和严格 WOS 模拟环境中执行，合计 6,624 次。当前验证通过 6,620 次，Luau 因无 `collectgarbage` 跳过 4 次。游戏内验证另计。
+- 39 个 Lua 测试文件包含 **376 个独立用例**。两种构建分别在七个 Lupa 运行时、Luau WASM 和严格 WOS 模拟环境中执行，合计 6,768 次。当前验证通过 6,764 次，Luau 因无 `collectgarbage` 跳过 4 次。游戏内验证另计。
 - 两种构建的 LÖVE 11.5 源码测试均通过 45 项 smoke、2,772 项 selftest 和独立回归。覆盖临时存档、写入失败、场景切换、固定步施力、碰撞矩阵与缩放。见 [Playground 说明](love-playground/README_ZhCn.md#自动检查)。
 - 标准构建含 LuaLS 标注。[检查方法](docs/CODING_STYLE.md#7-testing-and-verification)列出了工具版本和诊断级别。
 - 基准测试覆盖八种运行时上的堆叠稳定性/吞吐、群体、宽相模式、序列化、CCD、事件与层掩码；见 [BENCHMARKS_ZhCn.md](docs/BENCHMARKS_ZhCn.md)。

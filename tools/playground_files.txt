@@ -43,6 +43,7 @@ scripts/sleep_watch.lua
 selftest.lua
 slotstore.lua
 smoke.lua
+staticlayer.lua
 theme.lua
 theme/dark.json
 theme/light.json

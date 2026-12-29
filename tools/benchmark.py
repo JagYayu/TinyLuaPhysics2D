@@ -104,7 +104,7 @@ def main():
         if not out_path.is_absolute():
             out_path = REPO_ROOT / out_path
         out_path.parent.mkdir(parents=True, exist_ok=True)
-        out_path.write_text(text, encoding='utf-8')
+        out_path.write_text(text, encoding='utf-8', newline='\n')
         print(f'wrote {out_path}')
     else:
         print(text)

@@ -112,7 +112,9 @@ function worldInternal.validateDeltaTime(deltaTime)
 end
 
 --- Set a world-local, non-serialized collision filter. Return nil to use the
---- built-in mask rule. Do not mutate the world during a filter callback.
+--- built-in mask rule. The discrete pass filters an overlapping AABB pair
+--- at most once per substep. CCD and triggers run their own checks.
+--- Do not mutate the world during a filter callback.
 ---@param worldID TLP2D.WorldID
 ---@param filter? fun(worldID:integer, kind:string, id:integer, colliderID:integer):boolean?
 function TLP2D.World.setCollisionFilter(worldID, filter)

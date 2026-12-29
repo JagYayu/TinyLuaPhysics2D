@@ -2,13 +2,16 @@
 
 Release highlights for versions before v0.12.2 were moved from [README.md](README.md).
 
-## Unreleased
+## v1.1.0 highlights
 
+- Read poses and bounds in batches and raise the Playground LuaJIT cache limits to reduce recompilation during impacts. Compare both builds over a 180-step replay.
+- Reuse static rectangles and body markers in dense scenes while preserving draw order. Redraw changed layers immediately and fall back to direct drawing if a canvas cannot be allocated.
 - Enforce the 512 KiB source limit on read and mount. Limit script logs to 300 messages per session per second and show the skipped count. Reuse culling bounds when drawing axis-aligned rectangles.
 - Isolate self-tests from regular saves. Validate full snapshots and recover interrupted nine-file slot updates on the next access. Preserve live objects after failed loads and keep unrelated metadata during partial restores.
 - Keep dirty text on reselect. Migrate scenes when switching builds, block lossy switches, isolate custom preset loading, refresh body types and preserve per-session pause and time scale.
 - Align script updates and held forces with actual physics steps. Apply the collision matrix to contacts, CCD and triggers. Keep raw shared masks available.
 - Fit controls to small windows, keep UTF-8 names intact, correct translated force messages and compute elapsed time, allocation totals and FPS independently of the sample interval.
+- Source and `.love` archives passed 45 smoke checks and 2,772 self-tests on both builds. Source checks covered save and interaction regressions, 29 rendering cases and matching trajectories over 180 steps.
 
 ## v1.0.3 highlights
 

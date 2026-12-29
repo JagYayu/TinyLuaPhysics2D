@@ -173,6 +173,7 @@ colors.viewport = viewport
 UI.theme = colors
 
 function UI.applyTheme(data)
+	UI.themeRevision = (UI.themeRevision or 0) + 1
 	for _, key in ipairs({"canvas","surface","surfaceSubtle","surfaceSunken","surfaceHover","surfacePressed",
 		"border","borderStrong","text","textSecondary","textMuted","textDisabled","textInverse",
 		"action","actionHover","actionPressed","actionSubtle","actionSubtleHover","actionText",

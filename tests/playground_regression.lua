@@ -181,20 +181,26 @@ local function check()
 	app:setLanguage("zh_cn")
 	local message = require("i18n").t("Holding %s on Body #%d (release to stop).","force",3)
 	assert(message:find("#3",1,true) and not message:find("%",1,true))
-	love.window.updateMode(1100,680,{resizable=true})
+	local mode = { resizable = true, minwidth = 1100, minheight = 680 }
+	assert(love.window.updateMode(1100, 680, mode))
 	ui.setGlobalScale(1.5)
 	ui.setTypography({uiScale=1.5,fontScale=1})
 	app:draw()
+	assert(app.layout.width == 1100 and app.layout.height == 680)
 	assert(app.layout.viewport.w >= 250 and app.layout.viewport.h > 0)
+	local scale = math.min(require("dpi").scale, 2)
+	assert(love.window.updateMode(math.floor(1100 * scale + 0.5), math.floor(680 * scale + 0.5), mode))
 	app, T, W, w = fresh()
 	app:loadPreset("Performance")
 	w = app.worldID
 	assert(#app.bodyList == 10240 and #app.colliderList == 10240)
 	app.running = false
-	local function measure(label, run)
+	local function measure(label, run, prepare)
+		if prepare then prepare() end
 		run()
 		local times, delta = {}, 0
 		for i = 1, 20 do
+			if prepare then prepare() end
 			local before = collectgarbage("count")
 			local start = love.timer.getTime()
 			run()
@@ -208,12 +214,14 @@ local function check()
 	measure("list refresh", function() app:refreshLists() end)
 	measure("physics step", function() W.step(w, 1/60) end)
 	measure("paused update", function() app:update(1/60) end)
-	local function draw()
-		app:draw()
+	local function draw(useLayers)
+		app:draw(useLayers)
 		love.graphics.flushBatch()
 	end
 	draw()
 	local viewport = app.layout.viewport
+	print(string.format("window %dx%d viewport %dx%d UI scale %.3f",
+		app.layout.width, app.layout.height, viewport.w, viewport.h, ui.scale))
 	for _, share in ipairs({0.01,0.10,1}) do
 		app.camera.x, app.camera.y = 0,-20
 		local zoom = math.sqrt(viewport.w*viewport.h / (2500*share)) / ui.scale
@@ -228,8 +236,42 @@ local function check()
 			end
 		end
 		assert(math.abs(app.renderStats.collidersDrawn/10240 - share) <= math.max(0.005,share*0.15))
+		if share == 1 then
+			measure("draw direct " .. app.renderStats.collidersDrawn, function() draw(false) end)
+			assert(app.renderStats.cachedColliders == 0 and app.renderStats.cachedBodies == 0)
+			draw()
+		end
 		measure("draw " .. app.renderStats.collidersDrawn, draw)
 	end
+	assert(app.renderStats.cachedColliders == 10000 and app.renderStats.cachedBodies == 10000)
+	-- Keep the physics tick outside the draw-only timer, then time both together.
+	app.running = true
+	local function update() app:update(1 / 60) end
+	measure("draw while running", draw, update)
+	measure("update and draw", function()
+		update()
+		draw()
+	end)
+	assert(app.stats.lastSteps > 0)
+	assert(app.renderStats.cachedColliders == 10000 and app.renderStats.cachedBodies == 10000)
+	app.running = false
+	local x, y = viewport.x + math.floor(viewport.w / 2), viewport.y + math.floor(viewport.h / 2)
+	assert(app:mousepressed(x, y, 2))
+	local tick = 0
+	measure("draw during mouse drag", function()
+		local offset = tick % 5
+		tick = tick + 1
+		app:mousemoved(x + tick % 5, y, tick % 5 - offset, 0)
+		draw()
+	end)
+	assert(app.renderStats.cachedColliders == 10000 and app.renderStats.cachedBodies == 10000)
+	app:mousereleased(x + tick % 5, y, 2)
+	measure("draw during fractional pan", function()
+		app.camera.x = app.camera.x + 0.02
+		draw()
+	end)
+	assert(app.renderStats.cachedColliders == 0 and app.renderStats.cachedBodies == 0)
+	app:shutdown()
 	print("regression OK " .. BUILD)
 end
 

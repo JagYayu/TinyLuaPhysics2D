@@ -2,6 +2,7 @@
 local Layout = require("layout")
 local UI = require("ui")
 local I18n = require("i18n")
+local Layer = require("staticlayer")
 local t = I18n.t
 
 local Render = {}
@@ -33,11 +34,14 @@ local function viewport(app)
 	return layout.viewport
 end
 
-function Render.worldToScreen(app, wx, wy)
-	local v = viewport(app)
+local function project(app, v, wx, wy)
 	local zoom = app.camera.zoom * UI.scale
 	return v.x + v.w * 0.5 + (wx - app.camera.x) * zoom,
 		v.y + v.h * 0.5 - (wy - app.camera.y) * zoom
+end
+
+function Render.worldToScreen(app, wx, wy)
+	return project(app, viewport(app), wx, wy)
 end
 
 function Render.screenToWorld(app, sx, sy)
@@ -81,11 +85,19 @@ local function drawWorldPolygon(app, vertices, fillColor, fillAlpha, lineColor, 
 end
 
 local function drawWorldRectangle(app, cx, cy, halfW, halfH, rotation, fillColor, fillAlpha, lineColor, lineWidth)
-	local c, s = math.cos(rotation), math.sin(rotation)
-	local x1, y1 = Render.worldToScreen(app, cx + c * -halfW - s * -halfH, cy + s * -halfW + c * -halfH)
-	local x2, y2 = Render.worldToScreen(app, cx + c * halfW - s * -halfH, cy + s * halfW + c * -halfH)
-	local x3, y3 = Render.worldToScreen(app, cx + c * halfW - s * halfH, cy + s * halfW + c * halfH)
-	local x4, y4 = Render.worldToScreen(app, cx + c * -halfW - s * halfH, cy + s * -halfW + c * halfH)
+	local v = app.layout.viewport
+	local x1, y1, x2, y2, x3, y3, x4, y4
+	if rotation == 0 then
+		x1, y1 = project(app, v, cx - halfW, cy - halfH)
+		x3, y3 = project(app, v, cx + halfW, cy + halfH)
+		x2, y2, x4, y4 = x3, y1, x1, y3
+	else
+		local c, s = math.cos(rotation), math.sin(rotation)
+		x1, y1 = project(app, v, cx - c * halfW + s * halfH, cy - s * halfW - c * halfH)
+		x2, y2 = project(app, v, cx + c * halfW + s * halfH, cy + s * halfW - c * halfH)
+		x3, y3 = project(app, v, cx + c * halfW - s * halfH, cy + s * halfW + c * halfH)
+		x4, y4 = project(app, v, cx - c * halfW - s * halfH, cy - s * halfW + c * halfH)
+	end
 	if fillColor then
 		setColor(fillColor, fillAlpha or 0.16)
 		love.graphics.polygon("fill", x1, y1, x2, y2, x3, y3, x4, y4)
@@ -252,11 +264,6 @@ local function buildOverlapSets(app)
 	return sets
 end
 
-local function hasTriggerOverlap(app, colliderID)
-	local sets = app.triggerOverlapSets
-	return sets ~= nil and sets.colliders[colliderID] == true
-end
-
 local function triggerIsActive(app, triggerID)
 	local sets = app.triggerOverlapSets
 	return sets ~= nil and sets.triggers[triggerID] == true
@@ -416,7 +423,7 @@ end
 local function drawColliderShape(app, colliderID, lineColor, fillColor, fillAlpha, lineWidth, bounds)
 	local T, W, wid = app.T, app.T.World, app.worldID
 	local bodyID = bounds.bodyID
-	local shape = W.getColliderShape(wid, colliderID)
+	local shape = bounds.shape
 	if shape == T.Shape.Type.None then return false end
 	if shape == T.Shape.Type.Grid then
 		return drawGridCells(app, "collider", colliderID, fillColor or lineColor, fillAlpha or 0.16, lineColor, lineWidth)
@@ -444,8 +451,11 @@ local function drawColliderShape(app, colliderID, lineColor, fillColor, fillAlph
 		return true
 	end
 	if shape == T.Shape.Type.Rectangle then
-		local bodyRotation = W.getBodyRotation(wid, bodyID)
-		local localRotation = W.getColliderLocalRotation(wid, colliderID)
+		local bodyRotation, localRotation = 0, 0
+		if not bounds.fixed then
+			bodyRotation = W.getBodyRotation(wid, bodyID)
+			localRotation = W.getColliderLocalRotation(wid, colliderID)
+		end
 		-- Culling already fetched the exact corners of an axis-aligned box.
 		-- Avoid copying shape data for every static tile on every draw.
 		if bodyRotation + localRotation == 0 then
@@ -492,24 +502,15 @@ local function drawMarker(sx, sy, bodyType, T, radiusValue)
 	end
 end
 
-local function drawBodyMarkers(app)
+local function paintMarkers(app, items, first, last)
 	local T, W, wid = app.T, app.T.World, app.worldID
 	local ui = app.ui
-	for _, bodyID in W.iterateBodyIDs(wid) do
-		if app.renderStats then app.renderStats.bodiesTotal = (app.renderStats.bodiesTotal or 0) + 1 end
-		local x, y = W.getBodyPosition(wid, bodyID)
-		local bounds = app.renderBounds
-		local inView = true
-		if bounds then
-			inView = x >= bounds.minX and x <= bounds.maxX and y >= bounds.minY and y <= bounds.maxY
-		end
-		if inView then
-			if app.renderStats then app.renderStats.bodiesDrawn = (app.renderStats.bodiesDrawn or 0) + 1 end
-		local rotation = W.getBodyRotation(wid, bodyID)
-		local sx, sy = Render.worldToScreen(app, x, y)
-		local bodyType = W.getBodyType(wid, bodyID)
+	for i = first, last do
+		local item = items[i]
+		local x, y, rotation = item.x, item.y, item.rotation
+		local bodyID, bodyType, selected = item.id, item.bodyType, item.selected
+		local sx, sy = project(app, app.layout.viewport, x, y)
 		local color = bodyTypeColor(bodyType, T)
-		local selected = app.selection.kind == "body" and app.selection.id == bodyID
 		local sleeping = bodyType == T.Body.Type.Dynamic and not W.isBodyAwake(wid, bodyID)
 		if sleeping then color = V.sleeping end
 		local markerRadius = selected and px(5.5) or px(4)
@@ -562,8 +563,43 @@ local function drawBodyMarkers(app)
 				drawArrow(app, x, y, x + dx, y + dy, V.overlap, lines.thin)
 			end
 		end
+	end
+end
+
+local function drawBodyMarkers(app, v, enabled)
+	local T, W, wid = app.T, app.T.World, app.worldID
+	local bounds, layer = app.renderBounds, app.markerLayer
+	local count, total = 0, 0
+	local items = layer.items
+	local selectedID = app.selection.kind == "body" and app.selection.id
+	local allowCache = not app.debug.velocities
+	local static = T.Body.Type.Static
+	for _, id, x, y, rotation, bodyType in W.iterateBodyPoses(wid) do
+		total = total + 1
+		if x >= bounds.minX and x <= bounds.maxX and y >= bounds.minY and y <= bounds.maxY then
+			count = count + 1
+			local item = items[count]
+			if not item then
+				item = {
+					id = 0, bodyType = 0, fixed = false, same = false, selected = false,
+					x = 0, y = 0, rotation = 0,
+				}
+				items[count] = item
+			end
+			local selected = selectedID == id
+			-- Even static bodies can have an explicitly assigned velocity to display.
+			local fixed = allowCache and bodyType == static
+			item.same = fixed and item.fixed and item.id == id and item.selected == selected
+				and item.x == x and item.y == y and item.rotation == rotation
+			if not item.same then
+				item.fixed, item.id, item.bodyType, item.selected = fixed, id, bodyType, selected
+				item.x, item.y, item.rotation = x, y, rotation
+			end
 		end
 	end
+	layer:draw(app, v, count, paintMarkers, enabled)
+	app.renderStats.bodiesDrawn, app.renderStats.bodiesTotal = count, total
+	app.renderStats.cachedBodies = layer.reused
 end
 
 local function drawContacts(app)
@@ -791,14 +827,77 @@ local function drawHUD(app, v)
 	ui:print(helpText, helpX + helpPadX, helpY + math.floor((helpH - smallH) * 0.5), V.helpText, "small", true)
 end
 
-function Render.drawViewport(app)
+local function paintColliders(app, items, first, last)
 	local T, W, wid = app.T, app.T.World, app.worldID
+	for i = first, last do
+		local item = items[i]
+		local id = item.id
+		if item.selected then
+			drawColliderShape(app, id, V.selectionHalo, nil, nil, lines.halo, item)
+			drawColliderShape(app, id, V.selection, V.selectionFill, 0.24, lines.selected, item)
+		else
+			local color = item.overlapping and V.overlap or bodyTypeColor(item.bodyType, T)
+			local sleeping = item.bodyType == T.Body.Type.Dynamic and not W.isBodyAwake(wid, item.bodyID)
+			local outline = sleeping and not item.overlapping and V.sleeping or color
+			drawColliderShape(app, id, outline, color, sleeping and 0.08 or 0.16, lines.normal, item)
+		end
+	end
+end
+
+local function drawColliders(app, v, enabled)
+	local T, W, wid = app.T, app.T.World, app.worldID
+	local layer, bounds = app.colliderLayer, app.renderBounds
+	local total, count = 0, 0
+	local items = layer.items
+	local selectedCollider = app.selection.kind == "collider" and app.selection.id
+	local selectedBody = app.selection.kind == "body" and app.selection.id
+	local static, rectangle = T.Body.Type.Static, T.Shape.Type.Rectangle
+	local overlaps = app.triggerOverlapSets.colliders
+	for _, id, x0, y0, x1, y1, bodyID, bodyType, shape, rotation in W.iterateColliderBounds(wid) do
+		total = total + 1
+		if bodyID and boundsIntersect(x0, y0, x1, y1, bounds) then
+			count = count + 1
+			local item = items[count]
+			if not item then
+				item = {
+					id = 0, bodyType = 0, fixed = false, same = false, selected = false,
+					bodyID = 0, shape = 0, minX = 0, minY = 0, maxX = 0, maxY = 0, overlapping = false,
+				}
+				items[count] = item
+			end
+			local selected = selectedCollider == id or selectedBody == bodyID
+			local overlapping = overlaps[id] == true
+			-- For an unrotated box the AABB is also its exact drawing geometry.
+			local fixed = bodyType == static and shape == rectangle and rotation == 0
+			item.same = fixed and item.fixed and item.id == id and item.bodyID == bodyID
+				and item.minX == x0 and item.minY == y0 and item.maxX == x1 and item.maxY == y1
+				and item.selected == selected and item.overlapping == overlapping
+			if not item.same then
+				item.fixed, item.id, item.bodyID, item.bodyType, item.shape = fixed, id, bodyID, bodyType, shape
+				item.minX, item.minY, item.maxX, item.maxY = x0, y0, x1, y1
+				item.selected, item.overlapping = selected, overlapping
+			end
+		end
+	end
+	layer:draw(app, v, count, paintColliders, enabled)
+	app.renderStats.collidersDrawn, app.renderStats.collidersTotal = count, total
+	app.renderStats.cachedColliders = layer.reused
+end
+
+function Render.releaseLayers(app)
+	if app.colliderLayer then app.colliderLayer:release() end
+	if app.markerLayer then app.markerLayer:release() end
+end
+
+function Render.drawViewport(app, useLayers)
+	local W, wid = app.T.World, app.worldID
 	local v = viewport(app)
 	local ui = app.ui
 	buildOverlapSets(app)
-	local visibleColliders = app.renderVisibleColliders
-	if not visibleColliders then visibleColliders = {}; app.renderVisibleColliders = visibleColliders end
-	local visibleColliderCount = 0
+	if not app.colliderLayer then
+		app.colliderLayer, app.markerLayer = Layer.new(), Layer.new()
+		app.renderVisibleColliders = app.colliderLayer.items
+	end
 	love.graphics.setScissor(math.floor(v.x), math.floor(v.y), math.floor(v.w), math.floor(v.h))
 	ui:rect(v.x, v.y, v.w, v.h, 0, V.background)
 	drawGrid(app, v)
@@ -815,36 +914,7 @@ function Render.drawViewport(app)
 	-- Colliders.
 	local renderStats = { collidersDrawn = 0, collidersTotal = 0, triggersDrawn = 0, triggersTotal = 0, bodiesDrawn = 0, bodiesTotal = 0 }
 	app.renderStats = renderStats
-	for _, colliderID in W.iterateColliderIDs(wid) do
-		renderStats.collidersTotal = renderStats.collidersTotal + 1
-		local caX0, caY0, caX1, caY1 = W.getColliderAABB(wid, colliderID)
-		local visible = boundsIntersect(caX0, caY0, caX1, caY1, app.renderBounds)
-		local bodyID = visible and W.getColliderBody(wid, colliderID) or nil
-		if bodyID and bodyID ~= 0 then
-			renderStats.collidersDrawn = renderStats.collidersDrawn + 1
-			visibleColliderCount = visibleColliderCount + 1
-			local cache = visibleColliders[visibleColliderCount]
-			if not cache then cache = {}; visibleColliders[visibleColliderCount] = cache end
-			cache.bodyID = bodyID
-			cache.id, cache.minX, cache.minY, cache.maxX, cache.maxY = colliderID, caX0, caY0, caX1, caY1
-			local bodyType = W.getBodyType(wid, bodyID)
-			local color = bodyTypeColor(bodyType, T)
-			local sleeping = bodyType == T.Body.Type.Dynamic and not W.isBodyAwake(wid, bodyID)
-			local selected = (app.selection.kind == "collider" and app.selection.id == colliderID)
-				or (app.selection.kind == "body" and app.selection.id == bodyID)
-			local overlapping = hasTriggerOverlap(app, colliderID)
-			if selected then
-				drawColliderShape(app, colliderID, V.selectionHalo, nil, nil, lines.halo, cache)
-				drawColliderShape(app, colliderID, V.selection, V.selectionFill, 0.24, lines.selected, cache)
-			else
-				local lineColor = overlapping and V.overlap or (sleeping and V.sleeping or color)
-				local fillAlpha = sleeping and 0.08 or 0.16
-				drawColliderShape(app, colliderID, lineColor, overlapping and V.overlap or color, fillAlpha, lines.normal, cache)
-			end
-		end
-	end
-
-	for i = visibleColliderCount + 1, #visibleColliders do visibleColliders[i] = nil end
+	drawColliders(app, v, useLayers ~= false)
 
 	-- Triggers on top of colliders (dashed sensor outlines).
 	if app.debug.triggers then
@@ -875,7 +945,7 @@ function Render.drawViewport(app)
 		local minX, minY, maxX, maxY = W.getTriggerAABB(wid, selection.id)
 		if maxX > minX and maxY > minY then drawSelectionHandles(app, minX, minY, maxX, maxY) end
 	end
-	drawBodyMarkers(app)
+	drawBodyMarkers(app, v, useLayers ~= false)
 	drawDebugAABBs(app)
 	drawContacts(app)
 	drawJoints(app)

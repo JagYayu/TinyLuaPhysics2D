@@ -399,6 +399,16 @@ if setObjectMetatable then
 		end
 		return count
 	end
+	--- Iterate numeric body IDs, positions, angles and types in creation order.
+	--- The values match World.iterateBodyPoses, independent of wrapper lifetimes.
+	function TLP2D.WorldObject:iterateBodyPoses()
+		return TLP2D.World.iterateBodyPoses(self._worldID)
+	end
+	--- Iterate numeric collider IDs, world bounds, owners, shapes and angles.
+	--- The values match World.iterateColliderBounds in creation order.
+	function TLP2D.WorldObject:iterateColliderBounds()
+		return TLP2D.World.iterateColliderBounds(self._worldID)
+	end
 	function TLP2D.WorldObject:iterateBodies()
 		pruneDeadChildren(self)
 		return ipairs(self._bodies)

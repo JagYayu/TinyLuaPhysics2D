@@ -37,9 +37,9 @@ that contains `main.lua`. Rebuild the distributions with
 launch (or press the build button in the toolbar).
 
 
-> **Development build**　Source builds add a slot recovery journal and snapshot validation. Keep `.txn` and `.undo` files with the whole save directory when backing up. The next slot access recovers interrupted writes. Switching builds migrates serializable scenes and is blocked by excluded objects. Script runtimes reload and pending forces are transient. Worlds share registries and the layer matrix.
+> **v1.1.0**　The Playground adds a slot recovery journal and snapshot validation. Keep `.txn` and `.undo` files with the whole save directory when backing up. The next slot access recovers interrupted writes. Switching builds migrates serializable scenes and is blocked by excluded objects. Script runtimes reload and pending forces are transient. Worlds share registries and the layer matrix.
 
-> **v1.0.3 save precautions** — Back up the whole save directory for important scenes. Check dependent colliders, triggers and joints when excluding a body from serialization. Use a fresh slot and verify it in a disposable copy. Save edits before changing builds or reopening an active script.
+> **Save precautions** — Back up the whole save directory for important scenes. Check dependent colliders, triggers and joints when excluding a body from serialization. Use a fresh slot and verify it in a disposable copy. Save edits before changing builds or reopening an active script.
 
 ## Changelog
 
@@ -214,7 +214,7 @@ prismatic slider, and a welded pair resting on the floor.
 | `scripts/sleep_watch.lua`, `scripts/ray_sensors.lua` | Sleep-event and raycast sensor sample scripts |
 | `savedir.lua`, `ui.lua` | Configurable save root with validation/writability/atomic writes; dynamic DPI/theme/global scale metrics |
 | `icons.lua`, `assets/` | Vector icon painters and app icon |
-| `render.lua` | World drawing, picking helpers and debug overlays |
+| `render.lua`, `staticlayer.lua` | World drawing, ordered static layers, picking helpers and debug overlays |
 | `saveslots.lua`, `slotstore.lua`, `scenestore.lua` | Slot UI, transaction recovery, scenes and registries |
 | `scripteditor.lua`, `builtinpresets.lua` | Script callbacks, editor and built-in scenes |
 | `smoke.lua`, `selftest.lua` | Headless smoke and UI self-test drivers |
@@ -223,7 +223,11 @@ prismatic slider, and a welded pair resting on the floor.
 
 On Windows with LÖVE 11.5, run `python tools/test_playground.py`. Each build runs 45 smoke checks, 2,772 self-test checks and separate regressions for existing files in both default and redirected storage, interrupted writes, malformed saves, cross-world materials, edits, four frame rates, collision filters and minimum window size.
 
-Current tests select a private save identity. **The released v1.0.3 ZIP can still overwrite slots during self-tests.** Follow the [isolated check procedure](../docs/CODING_STYLE.md#isolated-playground-checks). See [scripting](SCRIPTING.md) and [release history](CHANGELOG.md).
+The default run also compares viewport pixels with caching on and off. Use `python tools/test_playground.py --suite render` to run that comparison alone. Use `--suite regression` for timings with 10,240 bodies, including physics updates and camera movement. The timings measure work through draw submission and exclude presentation.
+
+The optional `python tools/test_playground.py --suite profile` runs 180 steps from the same initial snapshot, reports median and p95 physics, update, draw and total times, then replays the scene and compares trajectories across builds. Selecting `--build standard` or `--build minified` checks only that build's replay.
+
+Tests in v1.1.0 select a private save identity. **The released v1.0.3 ZIP can still overwrite slots during self-tests.** Follow the [isolated check procedure](../docs/CODING_STYLE.md#isolated-playground-checks). See [scripting](SCRIPTING.md) and [release history](CHANGELOG.md).
 
 During normal use, redirect saves in the Save tab or launch with `love love-playground --save-dir="D:\My Saves\TinyLuaPhysics"`.
 
