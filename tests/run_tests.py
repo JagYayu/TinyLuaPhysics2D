@@ -160,7 +160,7 @@ def run_test_file(class_name, engine_name, test_path, verbose=False):
     if uses_legacy_shim(test_path):
         run_chunk(LEGACY_SHIM_SOURCE, 'legacy_v06.lua', TLP2D)
     run_chunk(code, test_path.name, T)
-    passed, failed, details = T.run()
+    passed, failed, details, skipped = T.run()
     if class_name == WOS_RUNTIME_NAME:
         # Collect any wrapper finalizers left over from the test file before
         # inspecting Proxy finalizer failures.
@@ -171,7 +171,7 @@ def run_test_file(class_name, engine_name, test_path, verbose=False):
             failed = int(failed) + len(proxy_errors)
             extra = '\n'.join(f'WOS Proxy finalizer error: {e}' for e in proxy_errors)
             details = '\n'.join(x for x in [str(details or ''), extra] if x)
-    return int(passed), int(failed), str(details or '')
+    return int(passed), int(failed), str(details or ''), int(skipped)
 
 
 def run_luau_test_file(engine_name, test_path):
@@ -207,7 +207,7 @@ def run_luau_test_file(engine_name, test_path):
         raise RuntimeError(f"Luau harness error: {payload['error']}")
     if proc.returncode != 0 and int(payload.get('failed', 0)) == 0:
         raise RuntimeError(f'Luau harness exited with code {proc.returncode}')
-    return int(payload.get('passed', 0)), int(payload.get('failed', 0)), str(payload.get('details', ''))
+    return int(payload.get('passed', 0)), int(payload.get('failed', 0)), str(payload.get('details', '')), int(payload['skipped'])
 
 
 def main():
@@ -226,7 +226,7 @@ def main():
     if not test_files:
         print('No test files found')
         return 2
-    total_pass = 0
+    total_pass = total_skip = 0
     total_fail = 0
     failures = []
     started = time.time()
@@ -257,24 +257,25 @@ def main():
                 print(f'== [{engine_name}] {runtime_name} ==')
             for test_path in test_files:
                 try:
-                    passed, failed, details = run_test_file(runtime_name, engine_name, test_path, args.verbose)
+                    passed, failed, details, skipped = run_test_file(runtime_name, engine_name, test_path, args.verbose)
                 except Exception as exc:  # load/runtime error counts as failure
                     total_fail += 1
                     msg = f'{type(exc).__name__}: {exc}'
                     failures.append((engine_name, runtime_name, test_path.name, msg))
                     print(f'  ERROR {test_path.name}: {msg}')
                     continue
+                total_skip += skipped
                 total_pass += passed
                 total_fail += failed
                 status = 'PASS' if failed == 0 else 'FAIL'
-                print(f'  {status} {test_path.name}: {passed} passed, {failed} failed')
+                print(f'  {status} {test_path.name}: {passed} passed, {failed} failed, {skipped} skipped')
                 if failed:
                     for line in (details or '').splitlines():
                         print(f'    {line}')
                     failures.append((engine_name, runtime_name, test_path.name, details))
     elapsed = time.time() - started
     print()
-    print(f'TOTAL: {total_pass} passed, {total_fail} failed in {elapsed:.2f}s across {len(engines) * len(runtimes)} runtime configuration(s) ({len(engines)} engine build(s) x {len(runtimes)} runtime(s)) and {len(test_files)} test file(s)')
+    print(f'TOTAL: {total_pass} passed, {total_fail} failed, {total_skip} skipped in {elapsed:.2f}s across {len(engines) * len(runtimes)} runtime configuration(s) ({len(engines)} engine build(s) x {len(runtimes)} runtime(s)) and {len(test_files)} test file(s)')
     if failures:
         print('FAILED RUNS:')
         for engine_name, runtime_name, test_file, msg in failures:

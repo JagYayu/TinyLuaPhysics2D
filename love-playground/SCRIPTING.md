@@ -21,7 +21,7 @@ the engine module table itself.
   **New script** creates the next free `script_N` name.
   **Open scripts folder** opens the folder in the system file manager.
 - Script names use letters, digits, `_` and `-` (1–48 chars). Maximum file
-  size is 512 KB.
+  size is 512 KiB. The reader, editor save path and runtime loader all enforce it.
 - The editor supports line numbers, selection (Shift+arrows, Home/End,
   PageUp/PageDown), undo/redo (Ctrl+Z / Ctrl+Y), copy/cut/paste, select all,
   Tab insertion (two spaces), Enter auto-indent, and mouse positioning. Use an
@@ -44,7 +44,7 @@ the engine module table itself.
 
 | Callback | When | Arguments |
 | --- | --- | --- |
-| `update(dt)` | Before the owning world ticks each frame; `dt` is seconds × session time scale | number |
+| `update(dt)` | Once per actual physics step, before integration. `dt` is the step duration in seconds. A display frame can run zero or several updates. | number |
 | `render()` | After the world viewport is drawn, clipped to the viewport | none |
 | `colliderBegin(event)` | A collider pair starts touching | event table |
 | `collider()` | A collider pair stays touching (subject to stay-event sleep rules) | none |
@@ -76,12 +76,14 @@ The following are intentionally **not** available: `os`, `io`, `debug`,
 `getmetatable`, and the engine module table `TLP2D`. Libraries are copies, so modifying them cannot affect the
 host. Use only `world.*`, `draw.*`, `log`/`print` and the callbacks.
 
-Scripts run in the LuaJIT interpreter with an instruction budget (400,000
-instructions on mount, 120,000 per callback) so an accidental infinite loop
-cannot freeze the playground. Script `pcall`/`xpcall` cannot swallow the budget
-error, and the host instruction hook is restored after every callback. The sandbox is a safety boundary for trusted
-local authoring and for protecting the engine from accidental mutation; it is
-not a security boundary for hostile code.
+Use scripts from trusted sources. LuaJIT runs scripts in interpreter mode with
+a budget of 400,000 instructions at mount time and 120,000 per callback. The
+host restores the instruction hook afterwards. A callback error disables the
+script until reload. The budget does not measure memory or time in host calls.
+
+Each session accepts 300 script log messages per second across all mounts.
+Extra messages are skipped. The editor shows the skipped count for the mounted
+script. Host errors remain visible. The event log retains the last 300 entries.
 
 ## `world` API
 

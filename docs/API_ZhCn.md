@@ -218,7 +218,7 @@ local clayID = TLP2D.Material.register("Clay", 1.8, 0.05, 0.6, 0.5, TLP2D.Materi
 TLP2D.Material.getDefaultMaterial()
 ```
 
-**无材质模式：** `Material.reset(true)` 后仍可创建带形状碰撞体（材质 ID 为 0）。当已绑定、有形状的 Dynamic 碰撞体没有有效材质时，`World.step` / `World.tick` 抛出明确错误；质量查询和序列化也会抛错。通过 `World.setColliderMaterial` 分配已注册材质，或设置默认材质即可恢复。Static/Kinematic 与无形状碰撞体仍能步进。
+**无材质世界**　`Material.reset(true)` 后，创建的有形状碰撞体可能使用材质 ID 0。所有已绑定且有形状的碰撞体都要有有效材质，包括 Static 和 Kinematic。先注册材质，再用 `World.setColliderMaterial(w, colliderID, material)` 给已有碰撞体逐一赋值。修改默认材质只影响后续创建。重置前先处理共用注册表的所有世界，旧数字 ID 可能指向重建后的其他材质。
 
 ## 9. TLP2D.Shape
 
@@ -339,7 +339,7 @@ end
 ```
 
 - 只写入可序列化实体（默认 true；`serializable = false` 排除）。碰撞体/触发器按材质**名称**保存（只有无形状碰撞体允许 0）。自定义材质、预定义多边形名称和层名不内嵌于世界快照：请先注册/合并（`Material.deserialize`、`Shape.deserialize`、`Layer.deserialize` 或注册 API）。
-- 若刚体被排除但其碰撞体/触发器仍包含，生成的快照会在反序列化校验时因孤立引用失败；请一并关闭其子实体。
+- 同时导出刚体和子实体时，`World.serialize` 会拒绝引用已排除刚体的碰撞体、触发器或关节。请一并排除相关对象。单独导出子区段时，接收世界需要已有匹配的刚体。
 - `World.serialize(worldID, flags?)` 只写 `flags` 选中的区段（默认 31 全部）。`World.deserialize(worldID, buffer, flags?)` 要求快照包含请求的所有位；省略 `flags` 时使用快照自身标志。若恢复时未选择 `Joints`（16），现有存活关节会保留并针对恢复后的刚体校验（与碰撞体/触发器约定一致）；若其引用的刚体被移除，恢复会原子地失败。待处理的力/力矩属于瞬态，不会序列化。恢复后关节 ID 仍保持单调。
 
 ## 14. TLP2D.World
@@ -414,7 +414,7 @@ end
 | `World.getBodyForce(worldID, bodyID)` | `forceX, forceY` | 当前累积力（Static/Kinematic 为 0）。 |
 | `World.getBodyTorque(worldID, bodyID)` | number | 当前累积力矩。 |
 
-力与力矩采用 Box2D 风格的累加器：每个物理子步先施加重力，再施加累积力/力矩（力 × dt、力矩 × dt，dt 为子步时长），然后做阻力与积分。它们在下一次实际推进至少一步的顶层 `World.tick`/`World.step` 结束时清零；`tick` 未执行固定步（返回 0）或 `step` 的 `dt <= 0` 时保留。冲量立即生效且不会清零。待处理的力/力矩属于瞬态状态，不会序列化。所有参数先校验为有限数再查找刚体；非 Dynamic 刚体校验后忽略。
+力与力矩在每个物理子步施加。常规 `tick` 的输入持续到本次调用的最后一步。带 `beforeStep` 回调时，每个固定步单独消耗一次输入。`step` 直接消耗一次输入。没有推进时保留输入。已消耗的力在最后一个子步的事件分发前清除，所以事件中新增的力可以参与下一次积分。冲量立即生效。待处理力和力矩不写入快照。参数必须是有限数，非 Dynamic 刚体忽略施力。
 
 ### 关节与约束
 
@@ -549,10 +549,13 @@ Static 与 Kinematic 永远报告唤醒。通过活跃 Dynamic–Dynamic 接触�
 
 | 函数 | 返回 | 说明 |
 |---|---|---|
-| `World.tick(worldID, deltaTime)` | integer | 固定时间步入口（用于帧循环）。校验 `deltaTime` 有限；`<= 0` 不推进并返回 0。启用固定步进（默认）时把 `deltaTime` 加入累加器，最多执行 `maxSubSteps` 个固定步（每步再分成 `subSteps` 个物理子步）；超出上限的整步被丢弃，保留小数余量。返回执行的固定步数。禁用固定步进时直接按 `deltaTime` 经 `subSteps` 推进并返回 1 |
+| `World.tick(worldID, deltaTime, beforeStep?)` | integer | 固定时间步入口（用于帧循环）。校验 `deltaTime` 有限；`<= 0` 不推进并返回 0。启用固定步进（默认）时把 `deltaTime` 加入累加器，最多执行 `maxSubSteps` 个固定步（每步再分成 `subSteps` 个物理子步）；超出上限的整步被丢弃，保留小数余量。返回执行的固定步数。禁用固定步进时直接按 `deltaTime` 经 `subSteps` 推进并返回 1 |
+| `World.setCollisionFilter(worldID, filter?)` | — | `filter(worldID, kind, id, colliderID)` 对碰撞体配对、CCD 和触发器生效。`kind` 是首个 ID 的类型 `"collider"` 或 `"trigger"`。返回布尔值覆盖掩码判定，返回 `nil` 回退到共享掩码位。传入 `nil` 移除过滤器。过滤器只读，按世界保存，不写入快照，不改变关节禁碰或射线查询。 |
 | `World.step(worldID, deltaTime)` | — | 直接步进入口：校验有限 `deltaTime`；`<= 0` 不做事；绕过累加器，把 `deltaTime` 分成 `subSteps` 个等分物理子步。确定性，适合测试或自定义循环 |
 
 每个物理子步依次执行：步序号递增 → 唤醒刚体的重力、阻力与积分 → CCD 精确扫掠（启用 CCD 的刚体） → 边界约束 → 宽相同步与查询 → 窄相、持久流形更新与特征 ID 刷新 → 接触清理 → 并查集岛与唤醒 → 材质组合/摩擦/恢复准备、按特征锚点的暖启动 → 速度求解迭代（含边界投影） → 位置求解迭代（slop + 角度修正） → 休眠更新 → `TLP2D.Event` 分发。
+
+`beforeStep(worldID, dt)` 在每个实际固定步前调用一次，零步时不调用。关闭固定步进后，每次正时间推进调用一次。回调只提交本步输入，避免在其中递归推进、替换或销毁当前世界。`world:tick(dt, beforeStep)` 和 `world:setCollisionFilter(filter)` 使用相同约定。
 
 建议：实时游戏每帧调用一次 `World.tick(worldID, frameDeltaTime)`；确定性循环调用 `World.step`。`velocityIterations`（默认 8，堆叠推荐 8–12）在单个物理子步内对缓存接触迭代；`subSteps` 把一次推进分成多个完整物理子步（更昂贵，适合极端速度）。
 
@@ -561,9 +564,9 @@ Static 与 Kinematic 永远报告唤醒。通过活跃 Dynamic–Dynamic 接触�
 | 函数 | 返回 | 说明 |
 |---|---|---|
 | `World.testRay(worldID, x, y, directionX, directionY, distance?, layerMask?, collideColliders?, collideTriggers?)` | 布尔值 | 命中任意符合条件的碰撞体（当 `collideTriggers` 为 true 时也包括触发器）时返回 true。 |
-| `World.castRayClosest(worldID, x, y, directionX, directionY, distance?, layerMask?, collideColliders?, collideTriggers?)` | 未命中返回 `false`，否则 `true, hitDistance, fraction, hitX, hitY, normalX, normalY, kind, hitID` | 最近命中。`directionX, directionY` 无需是单位向量；`hitDistance` 沿归一化方向按世界单位计算。`fraction = hitDistance / distance`，省略 distance（无限）时为 0。`normalX, normalY` 为朝向射线起点的单位表面法线，`kind` 为 `'collider'` 或 `'trigger'`，`hitID` 为碰撞体/触发器 ID。 |
-| `World.castRay(worldID, x, y, directionX, directionY, distance?, layerMask?, collideColliders?, collideTriggers?, results?)` | `results` | 将所有不重复的命中 ID 按由近到远（同时命中时较小 ID 优先）追加到 `results`（省略时新建表），不清空原有内容。 |
-| `World.castRayHits(worldID, x, y, directionX, directionY, distance?, layerMask?, collideColliders?, collideTriggers?, results?)` | `results` 表 | `castRay` 的详细版本：向 `results` 追加每条命中表 `{ kind, id, fraction, distance, x, y, nx, ny }`，按由近到远排序（距离相同按 ID、再按 kind），不清空 `results`，并返回 `results`。无限距离查询的 `fraction` 为 0。 |
+| `World.castRayClosest(worldID, x, y, directionX, directionY, distance?, layerMask?, collideColliders?, collideTriggers?)` | 未命中返回 `false`，否则 `true, hitDistance, fraction, hitX, hitY, normalX, normalY, kind, hitID` | 最近命中。`directionX, directionY` 无需是单位向量；`hitDistance` 沿归一化方向按世界单位计算。`fraction = hitDistance / distance`，距离为 0 或省略（无限）时为 0。`normalX, normalY` 为朝向射线起点的单位表面法线，`kind` 为 `'collider'` 或 `'trigger'`，`hitID` 为碰撞体/触发器 ID。 |
+| `World.castRay(worldID, x, y, directionX, directionY, distance?, layerMask?, collideColliders?, collideTriggers?, results?)` | `results` | 每对 `(kind, id)` 只计一次，碰撞体和触发器可能同号。将命中 ID 按由近到远（同时命中时较小 ID 优先）追加到 `results`（省略时新建表），不清空原有内容。 |
+| `World.castRayHits(worldID, x, y, directionX, directionY, distance?, layerMask?, collideColliders?, collideTriggers?, results?)` | `results` 表 | `castRay` 的详细版本：向 `results` 追加每条命中表 `{ kind, id, fraction, distance, x, y, nx, ny }`，按由近到远排序（距离相同按 ID、再按 kind），不清空 `results`，并返回 `results`。零距离或无限距离查询的 `fraction` 为 0。 |
 | `World.castRayToPoint(worldID, startX, startY, endX, endY, layerMask?, collideColliders?, collideTriggers?)` | 同 `castRayClosest` | 便捷的有限线段射线；零长度线段永不命中。 |
 
 默认：`distance` 为 nil 表示无限距离；`layerMask` 为 nil 表示全部层；`collideColliders` 默认 true；`collideTriggers` 默认 false。`layerMask` 支持整数位掩码或混合层掩码表，并采用引擎的对称层重叠规则。方向必须有限且非零，距离必须有限且非负，层掩码位必须是合法整数。支持 Circle、Rectangle/Polygon、Point、Line 与 Grid 实心单元格（Grid 仅检测实心单元格）。射线起点位于形状内部时命中距离为 0。查询同时使用世界的两个宽相结构（DynAABBTree 与 SpatialHashMap 的碰撞体结果会去重），必要时回退到碰撞体 ID 遍历，并使用每世界可重用工作区；在提供 `collectgarbage` 的运行时中，稳定状态的 `testRay`、`castRayClosest`、`castRay` 不创建每调用临时表（仅 `castRayHits` 会为每条命中创建结果表）。
@@ -586,8 +589,8 @@ end
 
 | 函数 | 返回 | 说明 |
 |---|---|---|
-| `World.serialize(worldID, flags?)` | string | 用当前后端编码选中区段（默认全部位 15；见 `Serializer.WorldFlags`）。格式见第 13 节。碰撞体材质名称必须有效；有形状但无材质的碰撞体会抛错 |
-| `World.deserialize(worldID, buffer, flags?)` | — | 完整解码、校验后原子恢复选中区段；任何错误都不修改世界。`flags` 必须是快照已保存位的子集，否则抛错 `cannot deserialize world: snapshot was not saved with requested flags <missing> (saved flags <n>)`。省略 `flags` 使用快照标志 |
+| `World.serialize(worldID, flags?)` | string | 用当前后端编码选中区段（默认全部位 31；见 `Serializer.WorldFlags`）。格式见第 13 节。碰撞体材质名称必须有效；有形状但无材质的碰撞体会抛错 |
+| `World.deserialize(worldID, buffer, flags?)` | integer | 完整解码、校验后原子恢复选中区段；任何错误都不修改世界。`flags` 必须是快照已保存位的子集，否则抛错 `cannot deserialize world: snapshot was not saved with requested flags <missing> (saved flags <n>)`。省略 `flags` 使用快照标志。返回实际恢复的区段位掩码。 |
 
 部分恢复规则：
 
@@ -635,12 +638,12 @@ world:delete()
 
 - `WorldObject.new(options?)` 创建新世界并返回包装。`world:getID()` 返回世界 ID；`world:exists()`；`world:delete()` 销毁世界并使其失效。
 - `WorldObject` 持有其 `BodyObject`、`ColliderObject`、`TriggerObject`、`JointObject` 包装列表。`world:newStaticBody()`、`newKinematicBody()`、`newDynamicBody()`、`newCollider(bodyObject?)`、`newTrigger(bodyObject?)` 返回包装。传入 `bodyObject` 会把新碰撞体/触发器绑定到它（必须是同世界的存活 `BodyObject`）。`body:createCollider()` / `body:createTrigger()` 一步创建并绑定。
-- `world:deserialize(buffer, flags?)` 使现有包装（包括关节包装）失效（从快照恢复原始计数/ID）；用 `iterateBodies`/`iterateColliders`/`iterateTriggers`/`iterateJoints` 重新获取包装。
+- `world:deserialize(buffer, flags?)` 返回实际恢复的区段位掩码。只替换已恢复区段的包装对象，其余仍有效。用 `iterateBodies`、`iterateColliders`、`iterateTriggers`、`iterateJoints` 取得新包装。
 - 被销毁的包装 `:exists() == false`，后续操作经由底层 API 抛错。`iterateColliders`/`iterateTriggers` 清理失效包装。Lua 5.2+ 与 Lua 5.1/LuaJIT/WOS 上未使用包装在运行时支持终结器时会安全终结；Luau 不执行终结器，请确定性调用 `:delete()`/`world:delete()`。
 
 ### WorldObject 公共方法
 
-显式转发到函数式 API（隐式 `self` 后传相同参数）：`tick`、`step`、`getID`、`exists`、`delete`、`clearBodies`、`getVelocityIterations`、`setVelocityIterations`、`getSubSteps`、`setSubSteps`、`getPositionIterations`、`setPositionIterations`、`getPositionCorrection`、`setPositionCorrection`、`getPenetrationSlop`、`setPenetrationSlop`、`getRestitutionThreshold`、`setRestitutionThreshold`、`setFixedStep`、`getFixedStep`、`getGravity`、`setGravity`、`getSleepingEnabled`、`setSleepingEnabled`、`getSleepSettings`、`setSleepSettings`、`getBoundary`、`setBoundary`、`getGridSize`、`setGridSize`、`getSpatialHashMapMaximumCells`、`setSpatialHashMapMaximumCells`、`getBroadphase`、`setBroadphase`、`getContactCount`、`getContacts`、`getContactsInto`、`serialize`、`deserialize`、`getBodyCount`、`iterateBodies`、`getColliderCount`、`iterateColliders`、`getTriggerCount`、`iterateTriggers`、`newStaticBody`、`newKinematicBody`、`newDynamicBody`、`newCollider`、`newTrigger`、`createJoint`、`testRay`、`castRay`、`castRayClosest`、`castRayHits`、`castRayToPoint`、`hasJoint`、`getJointCount`、`iterateJoints`、`clearForces`、`getSleepingStayEvents`、`setSleepingStayEvents`。
+显式转发到函数式 API（隐式 `self` 后传相同参数）：`tick`、`setCollisionFilter`、`step`、`getID`、`exists`、`delete`、`clearBodies`、`getVelocityIterations`、`setVelocityIterations`、`getSubSteps`、`setSubSteps`、`getPositionIterations`、`setPositionIterations`、`getPositionCorrection`、`setPositionCorrection`、`getPenetrationSlop`、`setPenetrationSlop`、`getRestitutionThreshold`、`setRestitutionThreshold`、`setFixedStep`、`getFixedStep`、`getGravity`、`setGravity`、`getSleepingEnabled`、`setSleepingEnabled`、`getSleepSettings`、`setSleepSettings`、`getBoundary`、`setBoundary`、`getGridSize`、`setGridSize`、`getSpatialHashMapMaximumCells`、`setSpatialHashMapMaximumCells`、`getBroadphase`、`setBroadphase`、`getContactCount`、`getContacts`、`getContactsInto`、`serialize`、`deserialize`、`getBodyCount`、`iterateBodies`、`getColliderCount`、`iterateColliders`、`getTriggerCount`、`iterateTriggers`、`newStaticBody`、`newKinematicBody`、`newDynamicBody`、`newCollider`、`newTrigger`、`createJoint`、`testRay`、`castRay`、`castRayClosest`、`castRayHits`、`castRayToPoint`、`hasJoint`、`getJointCount`、`iterateJoints`、`clearForces`、`getSleepingStayEvents`、`setSleepingStayEvents`。
 
 ### BodyObject 方法
 

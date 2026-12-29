@@ -1,5 +1,7 @@
 # TinyLuaPhysics2D 1.0.0 工程审查报告
 
+> **历史记录**　以下 CI、工具链和功能限制以 1.0.0 发布时为准。当前工作流见[开发入口](../AGENTS.md)与[验证说明](CODING_STYLE.md#7-testing-and-verification)。
+
 本文总结 1.0.0 发布前对仓库进行的全面审查、已完成的修复以及仍然接受为已知限制的后续事项，
 并与 [CHANGELOG_ZhCn.md](CHANGELOG_ZhCn.md)、[CODING_STYLE.md](CODING_STYLE.md) 配套阅读。
 

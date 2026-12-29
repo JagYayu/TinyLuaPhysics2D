@@ -26,22 +26,19 @@ end
 Layout.setScale(DPI.scale)
 
 function Layout.compute(width, height)
-	local top = { x = 0, y = 0, w = width, h = Layout.TOP }
-	local left = { x = 0, y = Layout.TOP, w = Layout.LEFT_W, h = height - Layout.TOP }
-	local right = { x = width - Layout.RIGHT_W, y = Layout.TOP, w = Layout.RIGHT_W, h = height - Layout.TOP }
-	local bottom = {
-		x = Layout.LEFT_W,
-		y = height - Layout.BOTTOM,
-		w = width - Layout.LEFT_W - Layout.RIGHT_W,
-		h = Layout.BOTTOM,
+	local topH = math.min(Layout.TOP, math.max(0, height - 1))
+	local bottomH = math.min(Layout.BOTTOM, math.max(0, height - topH - 1))
+	local side = math.min(1, math.max(0, width - 1) / (Layout.LEFT_W + Layout.RIGHT_W))
+	local leftW, rightW = math.floor(Layout.LEFT_W * side), math.floor(Layout.RIGHT_W * side)
+	local center = math.max(0, width - leftW - rightW)
+	return {
+		width = width, height = height,
+		top = { x = 0, y = 0, w = width, h = topH },
+		left = { x = 0, y = topH, w = leftW, h = math.max(0, height - topH) },
+		right = { x = width - rightW, y = topH, w = rightW, h = math.max(0, height - topH) },
+		bottom = { x = leftW, y = height - bottomH, w = center, h = bottomH },
+		viewport = { x = leftW, y = topH, w = center, h = math.max(0, height - topH - bottomH) },
 	}
-	local viewport = {
-		x = Layout.LEFT_W,
-		y = Layout.TOP,
-		w = width - Layout.LEFT_W - Layout.RIGHT_W,
-		h = height - Layout.TOP - Layout.BOTTOM,
-	}
-	return { top = top, left = left, right = right, bottom = bottom, viewport = viewport, width = width, height = height }
 end
 
 return Layout

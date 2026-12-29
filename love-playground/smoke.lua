@@ -166,7 +166,7 @@ function Smoke.run(options)
 		near(ox, 1, 1e-9, "OO body x")
 		near(oy, 2, 1e-9, "OO body y")
 		wo:step(1 / 60)
-		check(#wo:getContacts() >= 0, "OO contacts")
+		check(#wo:getContacts() == 0, "isolated OO body has no contacts")
 		wo:delete()
 
 		World.destroy(target)

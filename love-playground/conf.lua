@@ -30,6 +30,14 @@ end
 function love.conf(t)
 	local scale = windowsDpiScale()
 	t.identity = "TinyLuaPhysicsPlayground"
+	for _, value in ipairs(arg or {}) do
+		if value == "--selftest" or value == "--smoke" then
+			local nonce = tostring({}):gsub("[^%w]", "")
+			t.identity = ("TLP2D-test-%d-%s"):format(os.time(), nonce)
+			t.window.visible = false
+			break
+		end
+	end
 	t.version = "11.5"
 	t.console = false
 	t.window.title = "TinyLuaPhysics2D - Playground"

@@ -115,13 +115,18 @@ TLP2D.version = "1.0.3"
 ---@field y number World-space contact Y coordinate.
 ---@field depth number Penetration depth at this contact point.
 ---@field featureID integer Stable feature ID used to match warm-start impulses.
+---@field gridCellA integer Cell index on the first grid, or zero.
+---@field gridCellB integer Cell index on the second grid, or zero.
+---@field gridLocal integer Cell-local feature index, or zero.
 ---@field normalImpulse number Accumulated normal impulse from the last step.
 ---@field tangentImpulse number Accumulated friction/tangent impulse from the last step.
 
 --- Fresh persistent-contact snapshot returned by World.getContacts().
 ---@class TLP2D.ContactSnapshot
----@field bodyID1 TLP2D.BodyID Lower body ID (canonical contact order bodyID1 < bodyID2).
----@field bodyID2 TLP2D.BodyID Higher body ID.
+---@field colliderID1 TLP2D.ColliderID Lower collider ID.
+---@field colliderID2 TLP2D.ColliderID Higher collider ID.
+---@field bodyID1 TLP2D.BodyID Body attached to the first collider.
+---@field bodyID2 TLP2D.BodyID Body attached to the second collider.
 ---@field normalX number Unit contact normal X pointing from body 1 to body 2.
 ---@field normalY number Unit contact normal Y pointing from body 1 to body 2.
 ---@field depth number Representative penetration depth of the manifold.

@@ -2,6 +2,14 @@
 
 Release highlights for versions before v0.12.2 were moved from [README.md](README.md).
 
+## Unreleased
+
+- Enforce the 512 KiB source limit on read and mount. Limit script logs to 300 messages per session per second and show the skipped count. Reuse culling bounds when drawing axis-aligned rectangles.
+- Isolate self-tests from regular saves. Validate full snapshots and recover interrupted nine-file slot updates on the next access. Preserve live objects after failed loads and keep unrelated metadata during partial restores.
+- Keep dirty text on reselect. Migrate scenes when switching builds, block lossy switches, isolate custom preset loading, refresh body types and preserve per-session pause and time scale.
+- Align script updates and held forces with actual physics steps. Apply the collision matrix to contacts, CCD and triggers. Keep raw shared masks available.
+- Fit controls to small windows, keep UTF-8 names intact, correct translated force messages and compute elapsed time, allocation totals and FPS independently of the sample interval.
+
 ## v1.0.3 highlights
 
 - **JIT compiler switch:** Debug → Performance now has a **JIT compiler** toggle that turns LuaJIT compilation on/off immediately and flushes traces; the choice is saved in `profile.json` (`jitEnabled`) and restored at startup. Runtimes without LuaJIT show a notice.

@@ -1,7 +1,6 @@
 --#region Raycast queries
 
 (function()
-	local math_abs, math_cos, math_sin, math_sqrt, math_huge, math_min, math_max = math.abs, math.cos, math.sin, math.sqrt, math.huge, math.min, math.max
 	local layerMaskOverlap = physicsInternal.layerMaskOverlap
 	local layerNormalizeMask = physicsInternal.layerNormalizeMask
 	local colliderEnsureTransform = physicsInternal.colliderEnsureTransform
@@ -9,7 +8,8 @@
 	local dynTreeQueryInto = physicsInternal.dynTreeQueryInto
 
 	local function newWorkspace()
-		return {
+		local ws = {
+			hitOrder = {},
 			inUse = false,
 			stack = {},
 			results = {},
@@ -25,6 +25,22 @@
 			dedupeStamp = 0,
 			spatialScratch = { seen = {}, stamp = 0 },
 		}
+		-- Compare indices so both result formats share the same total order.
+		function ws.less(i, j)
+			local d, ids = ws.hitFracs, ws.hitIDs
+			if d[i] ~= d[j] then return d[i] < d[j] end
+			if ids[i] ~= ids[j] then return ids[i] < ids[j] end
+			return ws.hitKinds[i] < ws.hitKinds[j]
+		end
+		return ws
+	end
+
+	local function sortedIndices(ws)
+		local order, n = ws.hitOrder, ws.hitCount
+		for i = #order, n + 1, -1 do order[i] = nil end
+		for i = 1, n do order[i] = i end
+		if n > 1 then table_sort(order, ws.less) end
+		return order
 	end
 
 	local function workspaceFor(worldData)
@@ -300,7 +316,8 @@
 
 	-- The implementation above is split into query engine functions to keep
 	-- each helper small and avoid temporary per-hit tables.
-	local function queryRay(worldData, ox, oy, dx, dy, maxT, queryMask, collideColliders, collideTriggers, needAll, wantDetails)
+	local function queryRay(worldData, ox, oy, dx, dy, maxT, queryMask, collideColliders, collideTriggers, needAll)
+		worldInternal.syncDirtyColliders(worldData)
 		local queryAll = queryMask == -1
 		local queryT = maxT == math_huge and 1e30 or maxT
 		local ws = workspaceFor(worldData)
@@ -319,7 +336,7 @@
 				local gx0, gx1 = math_floor(minX * inv), math_floor(maxX * inv)
 				local gy0, gy1 = math_floor(minY * inv), math_floor(maxY * inv)
 				local span = (gx1 - gx0 + 1) * (gy1 - gy0 + 1)
-				if isNumber(span) and span >= 0 and span <= (spatialHashMap._maximumCells or 0) + 1 then
+				if isNumber(span) and span >= 0 and span <= (spatialHashMap._maximumCells or 0) then
 					hashQueryUsable = true
 				end
 			end
@@ -351,13 +368,14 @@
 					if not needAll and ws.bestT and ws.bestT <= 0 then break end
 				end
 			end
-			if (not hashQueryUsable) or (considered == 0 and (not tree or not spatialHashMap)) then
+			if not hashQueryUsable and (not tree or worldData.broadphase ~= "tree") then
 				-- Minimal fallback for worlds whose broadphase structures are absent.
 				local colliderIDs = worldData.colliderIDs
 				for i = 1, #colliderIDs do
 					local colliderID = colliderIDs[i]
 					local colliderData = collidersData[colliderID]
-					if colliderData then
+					if colliderData and seen[colliderID] ~= stamp then
+						seen[colliderID] = stamp
 						local cache = colliderCaches[colliderID]
 						if cache then
 							colliderEnsureTransform(colliderData, cache)
@@ -436,17 +454,17 @@
 
 	function TLP2D.World.testRay(worldID, x, y, directionX, directionY, distance, layerMask, collideColliders, collideTriggers)
 		local worldData, ox, oy, dx, dy, maxT, queryMask, cc, ct = validateQuery(worldID, x, y, directionX, directionY, distance, layerMask, collideColliders, collideTriggers, 0)
-		local ws, bestT = queryRay(worldData, ox, oy, dx, dy, maxT, queryMask, cc, ct, false, false)
+		local ws, bestT = queryRay(worldData, ox, oy, dx, dy, maxT, queryMask, cc, ct, false)
 		resetWorkspace(ws)
 		return bestT ~= nil
 	end
 
 	function TLP2D.World.castRayClosest(worldID, x, y, directionX, directionY, distance, layerMask, collideColliders, collideTriggers)
 		local worldData, ox, oy, dx, dy, maxT, queryMask, cc, ct = validateQuery(worldID, x, y, directionX, directionY, distance, layerMask, collideColliders, collideTriggers, 0)
-		local ws, bestT, nx, ny, hx, hy, kind, id = queryRay(worldData, ox, oy, dx, dy, maxT, queryMask, cc, ct, false, true)
+		local ws, bestT, nx, ny, hx, hy, kind, id = queryRay(worldData, ox, oy, dx, dy, maxT, queryMask, cc, ct, false)
 		resetWorkspace(ws)
 		if not bestT then return false end
-		local fraction = maxT == math_huge and 0 or bestT / maxT
+		local fraction = (maxT == 0 or maxT == math_huge) and 0 or bestT / maxT
 		return true, bestT, fraction, hx, hy, nx, ny, kind, id
 	end
 
@@ -456,26 +474,11 @@
 		end
 		local worldData, ox, oy, dx, dy, maxT, queryMask, cc, ct = validateQuery(worldID, x, y, directionX, directionY, distance, layerMask, collideColliders, collideTriggers, 0)
 		if results == nil then results = {} end
-		local ws = queryRay(worldData, ox, oy, dx, dy, maxT, queryMask, cc, ct, true, false)
+		local ws = queryRay(worldData, ox, oy, dx, dy, maxT, queryMask, cc, ct, true)
 		local n = ws.hitCount
-		-- Insertion sort numeric parallel arrays; n is normally small.
-		local ids, fracs, kinds = ws.hitIDs, ws.hitFracs, ws.hitKinds
-		local xs, ys, nxs, nys = ws.hitX, ws.hitY, ws.hitNX, ws.hitNY
-		for i = 2, n do
-			local id, frac, kind = ids[i], fracs[i], kinds[i]
-			local hx, hy, hnx, hny = xs[i], ys[i], nxs[i], nys[i]
-			local j = i - 1
-			while j >= 1 and (fracs[j] > frac or (fracs[j] == frac and (ids[j] > id or (ids[j] == id and kinds[j] > kind)))) do
-				ids[j + 1], fracs[j + 1], kinds[j + 1] = ids[j], fracs[j], kinds[j]
-				xs[j + 1], ys[j + 1], nxs[j + 1], nys[j + 1] = xs[j], ys[j], nxs[j], nys[j]
-				j = j - 1
-			end
-			ids[j + 1], fracs[j + 1], kinds[j + 1] = id, frac, kind
-			xs[j + 1], ys[j + 1], nxs[j + 1], nys[j + 1] = hx, hy, hnx, hny
-		end
-
+		local order = sortedIndices(ws)
 		for i = 1, n do
-			results[#results + 1] = ws.hitIDs[i]
+			results[#results + 1] = ws.hitIDs[order[i]]
 		end
 		resetWorkspace(ws)
 		return results
@@ -487,28 +490,16 @@
 		end
 		local worldData, ox, oy, dx, dy, maxT, queryMask, cc, ct = validateQuery(worldID, x, y, directionX, directionY, distance, layerMask, collideColliders, collideTriggers, 0)
 		if results == nil then results = {} end
-		local ws = queryRay(worldData, ox, oy, dx, dy, maxT, queryMask, cc, ct, true, true)
+		local ws = queryRay(worldData, ox, oy, dx, dy, maxT, queryMask, cc, ct, true)
 		local n = ws.hitCount
 		local ids, fracs, kinds = ws.hitIDs, ws.hitFracs, ws.hitKinds
-		local xs, ys, nxs, nys = ws.hitX, ws.hitY, ws.hitNX, ws.hitNY
-		for i = 2, n do
-			local id, frac, kind = ids[i], fracs[i], kinds[i]
-			local hx, hy, hnx, hny = xs[i], ys[i], nxs[i], nys[i]
-			local j = i - 1
-			while j >= 1 and (fracs[j] > frac or (fracs[j] == frac and (ids[j] > id or (ids[j] == id and kinds[j] > kind)))) do
-				ids[j + 1], fracs[j + 1], kinds[j + 1] = ids[j], fracs[j], kinds[j]
-				xs[j + 1], ys[j + 1], nxs[j + 1], nys[j + 1] = xs[j], ys[j], nxs[j], nys[j]
-				j = j - 1
-			end
-			ids[j + 1], fracs[j + 1], kinds[j + 1] = id, frac, kind
-			xs[j + 1], ys[j + 1], nxs[j + 1], nys[j + 1] = hx, hy, hnx, hny
-		end
-
-		for i = 1, n do
+		local order = sortedIndices(ws)
+		for rank = 1, n do
+			local i = order[rank]
 			local hit = {
 				kind = kinds[i],
 				id = ids[i],
-				fraction = maxT == math_huge and 0 or fracs[i] / maxT,
+				fraction = (maxT == 0 or maxT == math_huge) and 0 or fracs[i] / maxT,
 				distance = fracs[i],
 				x = ws.hitX[i],
 				y = ws.hitY[i],
@@ -522,6 +513,12 @@
 	end
 
 	function TLP2D.World.castRayToPoint(worldID, startX, startY, endX, endY, layerMask, collideColliders, collideTriggers)
+		if startX == endX and startY == endY then
+			worldInternal.getDataOrError(worldID)
+			assertFiniteNumber(startX, 2, "startX")
+			assertFiniteNumber(startY, 3, "startY")
+			return false
+		end
 		local dx, dy = endX - startX, endY - startY
 		local distance = math_sqrt(dx * dx + dy * dy)
 		return TLP2D.World.castRayClosest(worldID, startX, startY, dx, dy, distance, layerMask, collideColliders, collideTriggers)

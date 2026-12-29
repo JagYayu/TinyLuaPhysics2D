@@ -413,10 +413,9 @@ local function drawTriggerShape(app, triggerID, fillColor, fillAlpha, lineColor,
 	return true
 end
 
-local function drawColliderShape(app, colliderID, lineColor, fillColor, fillAlpha, lineWidth)
+local function drawColliderShape(app, colliderID, lineColor, fillColor, fillAlpha, lineWidth, bounds)
 	local T, W, wid = app.T, app.T.World, app.worldID
-	local bodyID = W.getColliderBody(wid, colliderID)
-	if not bodyID or bodyID == 0 then return false end
+	local bodyID = bounds.bodyID
 	local shape = W.getColliderShape(wid, colliderID)
 	if shape == T.Shape.Type.None then return false end
 	if shape == T.Shape.Type.Grid then
@@ -445,12 +444,20 @@ local function drawColliderShape(app, colliderID, lineColor, fillColor, fillAlph
 		return true
 	end
 	if shape == T.Shape.Type.Rectangle then
+		local bodyRotation = W.getBodyRotation(wid, bodyID)
+		local localRotation = W.getColliderLocalRotation(wid, colliderID)
+		-- Culling already fetched the exact corners of an axis-aligned box.
+		-- Avoid copying shape data for every static tile on every draw.
+		if bodyRotation + localRotation == 0 then
+			local halfW = (bounds.maxX - bounds.minX) * 0.5
+			local halfH = (bounds.maxY - bounds.minY) * 0.5
+			drawWorldRectangle(app, bounds.minX + halfW, bounds.minY + halfH, halfW, halfH, 0, fillColor, fillAlpha, lineColor, lineWidth)
+			return true
+		end
 		local size = W.getColliderShapeData(wid, colliderID)
 		local halfW, halfH = size[1] * 0.5, size[2] * 0.5
 		local bx, by = W.getBodyPosition(wid, bodyID)
-		local bodyRotation = W.getBodyRotation(wid, bodyID)
 		local lx, ly = W.getColliderLocalPosition(wid, colliderID)
-		local localRotation = W.getColliderLocalRotation(wid, colliderID)
 		local cx, cy = worldTransform(bx, by, bodyRotation, lx, ly)
 		drawWorldRectangle(app, cx, cy, halfW, halfH, bodyRotation + localRotation, fillColor, fillAlpha, lineColor, lineWidth)
 		return true
@@ -818,6 +825,7 @@ function Render.drawViewport(app)
 			visibleColliderCount = visibleColliderCount + 1
 			local cache = visibleColliders[visibleColliderCount]
 			if not cache then cache = {}; visibleColliders[visibleColliderCount] = cache end
+			cache.bodyID = bodyID
 			cache.id, cache.minX, cache.minY, cache.maxX, cache.maxY = colliderID, caX0, caY0, caX1, caY1
 			local bodyType = W.getBodyType(wid, bodyID)
 			local color = bodyTypeColor(bodyType, T)
@@ -826,12 +834,12 @@ function Render.drawViewport(app)
 				or (app.selection.kind == "body" and app.selection.id == bodyID)
 			local overlapping = hasTriggerOverlap(app, colliderID)
 			if selected then
-				drawColliderShape(app, colliderID, V.selectionHalo, nil, nil, lines.halo)
-				drawColliderShape(app, colliderID, V.selection, V.selectionFill, 0.24, lines.selected)
+				drawColliderShape(app, colliderID, V.selectionHalo, nil, nil, lines.halo, cache)
+				drawColliderShape(app, colliderID, V.selection, V.selectionFill, 0.24, lines.selected, cache)
 			else
 				local lineColor = overlapping and V.overlap or (sleeping and V.sleeping or color)
 				local fillAlpha = sleeping and 0.08 or 0.16
-				drawColliderShape(app, colliderID, lineColor, overlapping and V.overlap or color, fillAlpha, lines.normal)
+				drawColliderShape(app, colliderID, lineColor, overlapping and V.overlap or color, fillAlpha, lines.normal, cache)
 			end
 		end
 	end

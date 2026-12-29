@@ -52,6 +52,26 @@ end
 
 function love.load(arguments)
 	options = parseArguments(arguments)
+	if options.selftest or options.smoke then
+		-- Select empty, private storage before loading any app module. Selftest also
+		-- uses love.filesystem directly and repeatedly resets Savedir.
+		local id = love.filesystem.getIdentity()
+		if not id:match("^TLP2D%-test%-") or love.filesystem.getInfo("test-session.txt") then
+			print("Cannot isolate test storage")
+			love.event.quit(1)
+			return
+		end
+		local savedir = require("savedir")
+		savedir.isolated = true
+		local ready, err = savedir.ensureDirectory(love.filesystem.getSaveDirectory())
+		if ready then ready, err = love.filesystem.write("test-session.txt", id) end
+		if not ready then
+			print("Cannot initialize test storage: " .. tostring(err))
+			love.event.quit(1)
+			return
+		end
+		arguments = {}
+	end
 	if options.smoke then
 		local ok, err = xpcall(function()
 			local Smoke = require("smoke")

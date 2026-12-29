@@ -169,9 +169,17 @@ if setObjectMetatable then
 		local worldID = TLP2D.World.create(options)
 		return setObjectMetatable({ _worldID = worldID, _bodies = {}, _colliders = {}, _triggers = {}, _joints = {} }, TLP2D.WorldObject, finalizeWorldObject)
 	end
-	--- Advance the world using its fixed-timestep accumulator.
-	function TLP2D.WorldObject:tick(deltaTime)
-		return TLP2D.World.tick(self._worldID, deltaTime)
+	--- Advance the fixed-step accumulator, optionally running a pre-step input callback.
+	---@param deltaTime number
+	---@param beforeStep? fun(worldID:integer, dt:number)
+	---@return integer
+	function TLP2D.WorldObject:tick(deltaTime, beforeStep)
+		return TLP2D.World.tick(self._worldID, deltaTime, beforeStep)
+	end
+	--- Set this world's category filter. A nil decision uses the layer masks.
+	---@param filter? fun(worldID:integer, kind:string, id:integer, colliderID:integer):boolean?
+	function TLP2D.WorldObject:setCollisionFilter(filter)
+		TLP2D.World.setCollisionFilter(self._worldID, filter)
 	end
 	--- Advance the world directly without the fixed-timestep accumulator.
 	function TLP2D.WorldObject:step(deltaTime)
@@ -322,38 +330,55 @@ if setObjectMetatable then
 		TLP2D.World.clearBodies(self._worldID)
 		invalidateChildren(self)
 	end
-function TLP2D.WorldObject:deserialize(buffer, flags)
-	local effectiveFlags = TLP2D.World.deserialize(self._worldID, buffer, flags)
-	if type(effectiveFlags) ~= "number" then
-		invalidateChildren(self)
-		return
-	end
-	if math.floor(effectiveFlags / 2) % 2 == 1 then
-		for i = 1, #self._bodies do
-			self._bodies[i]._bodyID = 0
+	--- Replace selected sections. Fetch new wrappers through the world iterators.
+	---@param buffer string Serialized world snapshot.
+	---@param flags? integer Requested sections, defaulting to those in the snapshot.
+	---@return integer flags Sections restored.
+	function TLP2D.WorldObject:deserialize(buffer, flags)
+		local effectiveFlags = TLP2D.World.deserialize(self._worldID, buffer, flags)
+		if physicsInternal.serializerHasFlag(effectiveFlags, 2) then
+			for i = 1, #self._bodies do
+				self._bodies[i]._bodyID = 0
+			end
+			self._bodies = {}
+			for _, id in TLP2D.World.iterateBodyIDs(self._worldID) do
+				local object = setObjectMetatable({ _world = self, _bodyID = id }, TLP2D.BodyObject, nil)
+				self._bodies[#self._bodies + 1] = object
+			end
 		end
-		self._bodies = {}
-	end
-	if math.floor(effectiveFlags / 4) % 2 == 1 then
-		for i = 1, #self._colliders do
-			self._colliders[i]._colliderID = 0
+		if physicsInternal.serializerHasFlag(effectiveFlags, 4) then
+			for i = 1, #self._colliders do
+				self._colliders[i]._colliderID = 0
+			end
+			self._colliders = {}
+			for _, id in TLP2D.World.iterateColliderIDs(self._worldID) do
+				local object = setObjectMetatable({ _world = self, _colliderID = id }, TLP2D.ColliderObject, nil)
+				self._colliders[#self._colliders + 1] = object
+			end
 		end
-		self._colliders = {}
-	end
-	if math.floor(effectiveFlags / 8) % 2 == 1 then
-		for i = 1, #self._triggers do
-			self._triggers[i]._triggerID = 0
+		if physicsInternal.serializerHasFlag(effectiveFlags, 8) then
+			for i = 1, #self._triggers do
+				self._triggers[i]._triggerID = 0
+			end
+			self._triggers = {}
+			for _, id in TLP2D.World.iterateTriggerIDs(self._worldID) do
+				local object = setObjectMetatable({ _world = self, _triggerID = id }, TLP2D.TriggerObject, nil)
+				self._triggers[#self._triggers + 1] = object
+			end
 		end
-		self._triggers = {}
-	end
-	if math.floor(effectiveFlags / 16) % 2 == 1 then
-		for i = 1, #self._joints do
-			self._joints[i]._jointID = 0
+		if physicsInternal.serializerHasFlag(effectiveFlags, 16) then
+			for i = 1, #self._joints do
+				self._joints[i]._jointID = 0
+			end
+			self._joints = {}
+			for _, id in TLP2D.World.iterateJointIDs(self._worldID) do
+				local object = setObjectMetatable({ _world = self, _jointID = id }, TLP2D.JointObject, nil)
+				self._joints[#self._joints + 1] = object
+			end
 		end
-		self._joints = {}
+		pruneDeadChildren(self)
+		return effectiveFlags
 	end
-	pruneDeadChildren(self)
-end
 	function TLP2D.WorldObject:newStaticBody()
 		return newWorldBody(self, TLP2D.Body.Type.Static)
 	end

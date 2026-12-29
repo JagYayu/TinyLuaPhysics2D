@@ -316,7 +316,7 @@ end)
 T.test('world object finalizer destroys the raw world when the wrapper is collected', function()
 	if type(collectgarbage) ~= 'function' then
 		-- Luau exposes no collectgarbage() and may not run table __gc finalizers.
-		return
+		T.skip('no collectgarbage')
 	end
 	collectgarbage('collect')
 	collectgarbage('collect')

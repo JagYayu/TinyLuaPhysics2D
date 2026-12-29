@@ -273,7 +273,7 @@ T.test('WorldObject wrappers expose raycast helpers', function()
 end)
 
 T.test('steady-state raycast queries do not allocate per call', function()
-	if type(collectgarbage) ~= 'function' then return end -- Luau sandbox has no collectgarbage
+	if type(collectgarbage) ~= 'function' then T.skip('no collectgarbage') end
 	reset()
 	local w = W.create()
 	addCircle(w, 0, 0, 1)

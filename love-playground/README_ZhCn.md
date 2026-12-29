@@ -25,6 +25,10 @@ sleep_watch 示例脚本；另含带 ray_sensors 示例脚本的 Raycast 预设�
 `python tools/build.py` 后，重启游乐场或点击工具栏里的构建切换按钮即可加载最新版本。
 
 
+> **开发版**　当前源码新增存档恢复日志和读回检查。看到 `.txn` 或 `.undo` 文件时，请连同整个目录一起备份，保留到下次由当前源码自动恢复。切换构建会迁移可序列化场景。排除对象会阻止切换，脚本运行时会重新加载，暂存的力不会随快照迁移。多个世界共享注册表和层矩阵。
+
+> **v1.0.3 存档提示**　重要场景请先备份整个存档目录。关闭刚体的可序列化选项时，同时检查关联碰撞体、触发器和关节。先存到空槽并在隔离副本里验证能读回。切换引擎或重新打开正在编辑的脚本前先保存修改。
+
 ## 更新记录
 
 历史版本更新要点见 [CHANGELOG_ZhCn.md](CHANGELOG_ZhCn.md)。
@@ -146,36 +150,17 @@ Joints 预设包含 7 个刚体与 4 个关节：天花板距离关节摆球、�
 | `savedir.lua`、`ui.lua` | 可配置存档根目录（校验/可写性/原子写入）；DPI、主题与全局缩放的动态度量 |
 | `icons.lua`、`assets/` | 矢量图标绘制函数与应用图标 |
 | `render.lua` | 场景绘制、拾取辅助与调试叠加 |
+| `saveslots.lua`、`slotstore.lua`、`scenestore.lua` | 存档界面、事务恢复、场景与注册表 |
+| `scripteditor.lua`、`builtinpresets.lua` | 脚本回调和编辑器、内置场景 |
 | `smoke.lua`、`selftest.lua` | 无头冒烟测试与界面自测驱动 |
 
 ## 自动检查
 
-标准版与压缩版均通过 45 项 smoke 检查与 **2771 项 selftest 检查**，覆盖 JSON 与主题往返/导出、
-主题字体与实时字体/字号/界面缩放应用、字体发现与回退、可配置存档目录及其重定向/命令行
-覆盖/损坏配置回退、槽位与批量删除、Bounce 反弹、全部图标绘制检查、拉丁与中日韩字形
-覆盖、主题实时切换、语言切换与 UTF-8 文本适配、打开存档目录、对象重命名/搜索、名称存档、
-多世界会话与并行步进、会话警告、调试材质标签、Joints 预设运动与关节叠加、
-检查器施力/旋转、按住施力与工具物理、层窗口/添加/矩阵/保存、脚本沙盒/回调/错误隔离/指令预算/编辑器、
-脚本存档、对象筛选、修复后的存档目录探测、左侧标签页、配置档案、8 系列性能采样、重置默认值、粗体字体、
-默认 Select 与预设不改变调试叠加、Raycast 预设与 ray_sensors 回调/日志、动态关节创建、Clone Body 深拷贝检查、
-CCD Grid 角点稳定以及独立包运行），并包含 v1.0.0 审查加固检查：UTF-8 脚本编辑、未保存保护、先编译再替换的重载、损坏槽位不改变当前场景、配置档案/存档根目录切换、旧预设调试隔离、持续施力清理与沙箱/pcall 加固。
+在 Windows 上用 LÖVE 11.5 运行 `python tools/test_playground.py`。它给标准版与压缩版分别运行 45 项 smoke、2,772 项 selftest 和独立回归，检查日常路径及重定向路径的标记文件、逐文件写入失败、中断恢复、损坏输入、跨会话材质、编辑内容、四种帧率、层过滤和最小窗口。
 
-完整脚本编辑器、沙盒与 API 参考见 [SCRIPTING_ZhCn.md](SCRIPTING_ZhCn.md)，历史版本更新见 [CHANGELOG_ZhCn.md](CHANGELOG_ZhCn.md)。
+当前源码的测试模式使用独立身份。**已发布的 v1.0.3 ZIP 仍有自测覆盖存档的风险。** 请遵循[隔离验证流程](../docs/CODING_STYLE.md#isolated-playground-checks)。脚本接口见[脚本手册](SCRIPTING_ZhCn.md)，版本记录见[更新日志](CHANGELOG_ZhCn.md)。
 
-在仓库根目录执行（以 Windows 为例）：
-
-```powershell
-& ".tools\love\lovec.exe" love-playground --smoke --engine=standard
-& ".tools\love\lovec.exe" love-playground --smoke --engine=minified
-& ".tools\love\lovec.exe" love-playground --selftest --engine=standard
-& ".tools\love\lovec.exe" love-playground --selftest --engine=minified
-```
-
-如果运行环境禁止 LOVE 写入默认存档目录（例如受限 CI），请在运行 Save 页自测前把
-`APPDATA` 指向可写目录，例如：
-`$env:APPDATA = "$PWD\.tools\love_appdata"`。运行时可在 Save 页把存档重定向到任意
-可写的绝对路径目录，也可启动时指定
-`love love-playground --save-dir="D:\我的存档\TinyLuaPhysics"`。
+日常使用可以在 Save 页更改目录，也可以启动时指定 `love love-playground --save-dir="D:\我的存档\TinyLuaPhysics"`。
 
 ## 常见问题
 

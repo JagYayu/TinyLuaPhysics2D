@@ -375,13 +375,8 @@ text in secondary colour. Empty logs show a one-line explanation.
 
 ## Verification
 
-```powershell
-$env:APPDATA = "$PWD\.tools\love_appdata"
-& ".tools\love\lovec.exe" love-playground --smoke --engine=standard
-& ".tools\love\lovec.exe" love-playground --smoke --engine=minified
-& ".tools\love\lovec.exe" love-playground --selftest --engine=standard
-& ".tools\love\lovec.exe" love-playground --selftest --engine=minified
-```
+Use [isolated Playground checks](../docs/CODING_STYLE.md#isolated-playground-checks)
+for both builds. The Save suite deletes slots. Give each run fresh storage.
 
 Manual verification in v0.10.2 used real Win32 mouse/keyboard input on the
 live window: selecting colliders and bodies from the viewport/list, dragging

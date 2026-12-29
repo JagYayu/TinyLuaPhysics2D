@@ -195,22 +195,25 @@ local function readTextFile(path)
 	return content
 end
 
-function Savedir.read(root, rel)
+function Savedir.read(root, rel, limit)
 	if not root then return nil, "no save directory" end
 	local target = Savedir.join(root, rel)
 	local file, err = io.open(target, "rb")
 	if not file then return nil, tostring(err or "cannot open " .. target) end
-	local content = file:read("*a")
+	local content, readErr = file:read(limit and limit + 1 or "*a")
 	file:close()
-	if content == nil then return nil, "cannot read " .. target end
+	if limit and content == nil and not readErr then return "" end
+	if content == nil then return nil, readErr or ("cannot read " .. target) end
+	if limit and #content > limit then return nil, "file exceeds " .. limit .. " bytes" end
 	return content
 end
 
 function Savedir.exists(root, rel)
 	if not root then return false end
-	local file = io.open(Savedir.join(root, rel), "rb")
+	local file, message, errno = io.open(Savedir.join(root, rel), "rb")
 	if file then file:close(); return true end
-	return false
+	if errno == 2 then return false end
+	return nil, message or "cannot probe file"
 end
 
 local function replaceFile(temp, target)
@@ -263,8 +266,11 @@ end
 function Savedir.remove(root, rel)
 	if not root then return nil, "no save directory" end
 	local target = Savedir.join(root, rel)
-	local file = io.open(target, "rb")
-	if not file then return true end
+	local file, message, errno = io.open(target, "rb")
+	if not file then
+		if errno == 2 then return true end
+		return nil, message or "cannot probe file"
+	end
 	file:close()
 	local ok, err = os.remove(target)
 	if not ok then return nil, tostring(err or ("cannot remove " .. target)) end
@@ -388,7 +394,7 @@ function Savedir.init(options)
 	state.configPathOverride = options.configPath and Savedir.normalizePath(options.configPath) or nil
 	if options.configPath and not state.configPathOverride then state.configPathOverride = options.configPath end
 	local source = options.sourceDir
-	if source == nil then
+	if source == nil and not Savedir.isolated then
 		local ok, src = pcall(love.filesystem.getSource)
 		if ok and type(src) == "string" and src:sub(-1) ~= ".love" and src ~= "" then source = src end
 	end

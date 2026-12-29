@@ -58,8 +58,8 @@ const combined = [
   testSource,
   'end',
   '__testChunk()',
-  'local __passed, __failed, __details = T.run()',
-  'return __passed, __failed, __details',
+  'local __passed, __failed, __details, __skipped = T.run()',
+  'return __passed, __failed, __details, __skipped',
 ].join('\n');
 
 const state = await LuauState.createAsync();
@@ -67,7 +67,7 @@ try {
   const fn = state.loadstring(combined, 'TinyLuaPhysics2D.luau', true);
   const result = await fn();
   const values = Array.isArray(result) ? result : [result];
-  process.stdout.write(JSON.stringify({ passed: Number(values[0] ?? 0), failed: Number(values[1] ?? 0), details: String(values[2] ?? '') }) + '\n');
+  process.stdout.write(JSON.stringify({ passed: Number(values[0] ?? 0), failed: Number(values[1] ?? 0), skipped: Number(values[3]), details: String(values[2] ?? '') }) + '\n');
 } catch (error) {
   process.stdout.write(JSON.stringify({ error: error && error.stack ? error.stack : String(error) }) + '\n');
   process.exitCode = 1;

@@ -283,7 +283,6 @@ do
 	end
 
 	local function jointWarmStart(worldData)
-		local jointsData = worldData.jointsData
 		local activeJoints = worldData.activeJointRecords or {}
 		for j = 1, #activeJoints do
 			local joint = activeJoints[j]
@@ -528,7 +527,6 @@ do
 		if not deltaTime then
 			deltaTime = worldData.fixedStep or (1 / 60)
 		end
-		local jointsData = worldData.jointsData
 		local activeJoints = worldData.activeJointRecords or {}
 		for j = 1, #activeJoints do
 			local joint = activeJoints[j]
@@ -633,7 +631,6 @@ do
 
 	local function jointSolvePosition(worldData)
 		local beta = worldData.positionCorrection or 0.8
-		local jointsData = worldData.jointsData
 		local activeJoints = worldData.activeJointRecords or {}
 		for j = 1, #activeJoints do
 			local joint = activeJoints[j]

@@ -148,7 +148,8 @@ T.test('joint wrappers are invalidated by clearBodies, body delete and deseriali
 	T.assertFalse(j:exists(), 'old joint wrapper invalid after deserialize')
 	T.assertFalse(b2:exists(), 'old body wrapper invalid after deserialize')
 	count = 0; for _ in w:iterateJoints() do count = count + 1 end
-	T.assertEqual(count, 0, 'deserialize clears cached joint wrappers')
+	T.assertEqual(count, 1, 'deserialize exposes a new wrapper for the restored joint')
+	for _, restored in w:iterateJoints() do T.assertTrue(restored ~= j and restored:exists()) end
 	local nb1 = w:newDynamicBody()
 	local nb2 = w:newDynamicBody()
 	local nj = w:createJoint(JointType.Distance, nb1, nb2)

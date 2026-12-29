@@ -956,7 +956,7 @@ do
 		return "empty"
 	end
 
-	local function overlapPointOrLineWithOther(kindA, ax, ay, az, aw, kindB, bx, by, bz, bw)
+	local function overlapPointOrLineWithOther(kindA, ax, ay, az, aw, kindB, bx, by, bz)
 		if kindA == "point" and kindB == "circle" then
 			local dx, dy = ax - bx, ay - by
 			return bz > 0 and dx * dx + dy * dy < bz * bz
@@ -979,6 +979,12 @@ do
 		local kindB, bx, by, bz, bw = collisionWorldShapeParts(shapeB, dataB, cacheB)
 		if kindA == "empty" or kindB == "empty" then return false end
 		if kindA == "circle" and kindB == "circle" then
+			---@cast ax number
+			---@cast ay number
+			---@cast az number
+			---@cast bx number
+			---@cast by number
+			---@cast bz number
 			return TLP2D.Collision.checkCircleWithCircle(ax, ay, az, bx, by, bz)
 		elseif kindA == "polygon" and kindB == "polygon" then
 			return collisionPolygonSAT(ax, bx)
@@ -987,9 +993,9 @@ do
 		elseif kindA == "polygon" and kindB == "circle" then
 			return collisionCircleWithPolygon(ax, bx, by, bz) ~= nil
 		end
-		local result = overlapPointOrLineWithOther(kindA, ax, ay, az, aw, kindB, bx, by, bz, bw)
+		local result = overlapPointOrLineWithOther(kindA, ax, ay, az, aw, kindB, bx, by, bz)
 		if result ~= nil then return result end
-		result = overlapPointOrLineWithOther(kindB, bx, by, bz, bw, kindA, ax, ay, az, aw)
+		result = overlapPointOrLineWithOther(kindB, bx, by, bz, bw, kindA, ax, ay, az)
 		return result == true
 	end
 
@@ -1050,7 +1056,7 @@ do
 	function physicsInternal.buildLinePolygonManifold(x1, y1, x2, y2, vertices, manifold, preferOutX, preferOutY)
 		local depth, nxOut, nyOut, edgeIndex, clipped, pointDepths, maxDepth, slots =
 			collisionLineWithPolygon(vertices, x1, y1, x2, y2, preferOutX, preferOutY)
-		if not depth or not clipped or #clipped == 0 then
+		if not depth or not clipped or not pointDepths or #clipped == 0 then
 			manifold.pointCount = 0
 			return false
 		end
@@ -1266,7 +1272,7 @@ do
 		return true
 	end
 
-	local function gridCellCollision(verts, cellIndex, otherShape, otherData, otherCache, temp)
+	local function gridCellCollision(verts, otherShape, otherData, otherCache, temp)
 		if otherShape == TLP2D.Shape.Type.Circle then
 			local depth, nx, ny, edgeIndex, closestX, closestY = collisionCircleWithPolygon(
 				verts, otherCache.worldX, otherCache.worldY, otherData
@@ -1324,7 +1330,7 @@ do
 		gridStateReset()
 		local halfW, halfH = cellW * 0.5, cellH * 0.5
 		local width, height = gridData.width, gridData.height
-		local cols, rows, cells = gridData.cols, gridData.rows, gridData.cells
+		local cols, cells = gridData.cols, gridData.cells
 		for row = r0, r1 do
 			local cy = height * 0.5 - (row + 0.5) * cellH
 			local rowBase = row * cols
@@ -1333,7 +1339,7 @@ do
 				if cells[cellIndex] then
 					local cx = -width * 0.5 + (col + 0.5) * cellW
 					gridFillCell(gridCellVertsA, gx, gy, cosR, sinR, cx, cy, halfW, halfH)
-					if gridCellCollision(gridCellVertsA, cellIndex, otherShape, otherData, otherCache, gridTempManifold) then
+					if gridCellCollision(gridCellVertsA, otherShape, otherData, otherCache, gridTempManifold) then
 						gridStateAdd(gridTempManifold, false, cellIndex * 100000, cellIndex, 0)
 					end
 				end
@@ -1356,7 +1362,7 @@ do
 		if not r0 then return false end
 		gridStateReset()
 		local halfWA, halfHA = cellWA * 0.5, cellHA * 0.5
-		local widthA, heightA, colsA, rowsA, cellsA = gridDataA.width, gridDataA.height, gridDataA.cols, gridDataA.rows, gridDataA.cells
+		local widthA, heightA, colsA, cellsA = gridDataA.width, gridDataA.height, gridDataA.cols, gridDataA.cells
 		local widthB, heightB, colsB, rowsB, cellsB = gridDataB.width, gridDataB.height, gridDataB.cols, gridDataB.rows, gridDataB.cells
 		local cellWB, cellHB = widthB / colsB, heightB / rowsB
 		local halfWB, halfHB = cellWB * 0.5, cellHB * 0.5
@@ -2112,7 +2118,16 @@ local function shapeNormalizePolygonVertices(vertices, argIndex, argName, level)
 		local edge1X, edge1Y = vertex2[1] - vertex1[1], vertex2[2] - vertex1[2]
 		local edge2X, edge2Y = vertex3[1] - vertex2[1], vertex3[2] - vertex2[2]
 		local cross = edge1X * edge2Y - edge1Y * edge2X
-		if cross * windingSign < -polygonEpsilon then
+		-- A star can turn the same way at every corner. Every vertex must
+		-- lie on the inner side of every edge, including non-adjacent ones.
+		for j = 1, count do
+			local v = normalized[j]
+			local side = edge1X * (v[2] - vertex1[2]) - edge1Y * (v[1] - vertex1[1])
+			if side * windingSign < -polygonEpsilon then
+				error(string_format("bad argument #%d '%s': polygon must be convex and have no self-intersections", argIndex, argName), level)
+			end
+		end
+		if cross * windingSign < -polygonEpsilon or (math_abs(cross) <= polygonEpsilon and edge1X * edge2X + edge1Y * edge2Y < 0) then
 			error(
 				string_format("bad argument #%d '%s': polygon must be convex and have no self-intersections", argIndex, argName),
 				level

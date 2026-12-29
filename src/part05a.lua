@@ -150,6 +150,10 @@ local function serializerBuildWorldEnvelope(worldData, flags)
 		if not colliderData then
 			fail(context .. ": serializable collider is missing its data")
 		end
+		local owner = colliderData[COLLIDER_DATA_BODY]
+		if serializerHasFlag(flags, 2) and owner and owner ~= 0 and not worldData.serializableBodiesSet[owner] then
+			fail(context .. " references non-serializable body " .. tostring(owner))
+		end
 		local localX = colliderData[COLLIDER_DATA_LOCAL_X]
 		local localY = colliderData[COLLIDER_DATA_LOCAL_Y]
 		local localRotation = colliderData[COLLIDER_DATA_LOCAL_ROTATION]
@@ -201,6 +205,10 @@ local function serializerBuildWorldEnvelope(worldData, flags)
 		local context = "trigger " .. tostring(triggerID)
 		if not triggerData then
 			fail(context .. ": serializable trigger is missing its data")
+		end
+		local owner = triggerData[TRIGGER_DATA_BODY]
+		if serializerHasFlag(flags, 2) and owner and owner ~= 0 and not worldData.serializableBodiesSet[owner] then
+			fail(context .. " references non-serializable body " .. tostring(owner))
 		end
 		local localX = triggerData[TRIGGER_DATA_LOCAL_X]
 		local localY = triggerData[TRIGGER_DATA_LOCAL_Y]

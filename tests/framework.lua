@@ -65,7 +65,7 @@ function T.assertNear(actual, expected, tolerance, message)
 end
 
 function T.assertBetween(actual, low, high, message)
-	if type(actual) ~= "number" or actual < low or actual > high then
+	if type(actual) ~= "number" or actual ~= actual or math.abs(actual) == math.huge or low ~= low or high ~= high or actual < low or actual > high then
 		T.fail((message or "out of range") .. ": expected " .. tostring(low) .. ".." .. tostring(high) .. ", got " .. tostring(actual), 2)
 	end
 	return actual
@@ -143,15 +143,24 @@ function T.assertFinite(value, message)
 	return value
 end
 
---- Run all registered tests. Returns passCount, failCount, failureText.
+local skipped = {}
+function T.skip(reason)
+	skipped.reason = reason
+	error(skipped, 0)
+end
+
+--- Run all registered tests. Skipped cases are reported separately.
 function T.run()
-	local passed, failed = 0, 0
+	local passed, failed, skipCount = 0, 0, 0
 	local failures = {}
 	for i = 1, #tests do
 		local test = tests[i]
 		local ok, err = pcall(test.fn)
 		if ok then
 			passed = passed + 1
+		elseif err == skipped then
+			skipCount = skipCount + 1
+			print("SKIP " .. test.name .. " :: " .. tostring(skipped.reason))
 		else
 			failed = failed + 1
 			local line = test.name .. " :: " .. tostring(err)
@@ -159,7 +168,7 @@ function T.run()
 			print("FAIL " .. line)
 		end
 	end
-	return passed, failed, table.concat(failures, "\n")
+	return passed, failed, table.concat(failures, "\n"), skipCount
 end
 
 return T

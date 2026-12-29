@@ -17,6 +17,7 @@ Scripts.CALLBACK_NAMES = {
 Scripts.SCRIPT_BUDGET = 400000
 Scripts.CALLBACK_BUDGET = 120000
 Scripts.MAX_FILE_SIZE = 512 * 1024
+Scripts.MAX_LOGS_PER_SECOND = 300
 
 local function trim(text)
 	return (tostring(text or ""):gsub("^%s+", ""):gsub("%s+$", ""))
@@ -98,11 +99,16 @@ end
 function Scripts.read(name)
 	if not Scripts.isValidName(name) then return nil, "invalid script name" end
 	local root = Savedir.getRoot()
-	if root and Savedir.exists(root, Scripts.fileName(name)) then
-		return Savedir.read(root, Scripts.fileName(name))
+	if root then
+		local exists, probeErr = Savedir.exists(root, Scripts.fileName(name))
+		if exists == nil then return nil, probeErr end
+		if exists then return Savedir.read(root, Scripts.fileName(name), Scripts.MAX_FILE_SIZE) end
 	end
-	local ok, content, err = pcall(love.filesystem.read, "scripts/" .. name .. ".lua")
-	if ok and content then return content end
+	local ok, content, err = pcall(love.filesystem.read, "scripts/" .. name .. ".lua", Scripts.MAX_FILE_SIZE + 1)
+	if ok and content then
+		if #content > Scripts.MAX_FILE_SIZE then return nil, "script is too large" end
+		return content
+	end
 	return nil, tostring(err or ("script '" .. name .. "' not found"))
 end
 
@@ -499,6 +505,17 @@ local function makeWorldAPI(app, session, runtime)
 		end
 	end
 	function api.log(...)
+		-- Bound work before string conversion. All mounts in one session share
+		-- the event log and its rate limit. Errors still go through the host.
+		local now = app:now()
+		if not session.scriptLogStart or now - session.scriptLogStart >= 1 or now < session.scriptLogStart then
+			session.scriptLogStart, session.scriptLogCount = now, 0
+		end
+		if session.scriptLogCount >= Scripts.MAX_LOGS_PER_SECOND then
+			runtime.droppedLogs = runtime.droppedLogs + 1
+			return
+		end
+		session.scriptLogCount = session.scriptLogCount + 1
 		local parts = {}
 		for i = 1, select("#", ...) do parts[#parts + 1] = tostring(select(i, ...)) end
 		app:addSessionLog(session, "[script:" .. runtime.name .. "] " .. table.concat(parts, " "), app and app.ui and app.ui.theme and app.ui.theme.text or nil)
@@ -520,7 +537,8 @@ end
 function Scripts.newRuntime(app, session, name, source)
 	if not Scripts.isValidName(name) then return nil, "invalid script name" end
 	if type(source) ~= "string" then return nil, "script source must be a string" end
-	local runtime = { name = name, worldID = session.worldID, callbacks = {}, disabled = false, lastError = nil, calls = 0, errors = 0 }
+	if #source > Scripts.MAX_FILE_SIZE then return nil, "script is too large" end
+	local runtime = { name = name, worldID = session.worldID, droppedLogs = 0, callbacks = {}, disabled = false, lastError = nil, calls = 0, errors = 0 }
 	local okRender, Render = pcall(require, "render")
 	local okUI, UI = pcall(require, "ui")
 	if not (okRender and okUI) then return nil, "render/UI modules unavailable" end

@@ -1634,6 +1634,9 @@ local function drawScriptEditor(app)
 	local dirtyMark = ed.dirty and " *" or ""
 	local runtime = app.session and app.session.scriptRuntimes and app.session.scriptRuntimes[ed.name]
 	local mountText = runtime and (runtime.disabled and I18n.t("script stopped after an error") or I18n.t("mounted")) or I18n.t("not mounted")
+	if runtime and (runtime.droppedLogs or 0) > 0 then
+		mountText = mountText .. " · " .. I18n.t("%d log messages skipped", runtime.droppedLogs)
+	end
 	local status = I18n.t("Script %s%s  |  %s", ed.name or "", dirtyMark, mountText)
 	ui:print(ui:fitText(status, "small", w, true), x, statusY, ed.dirty and theme.warning or theme.textSecondary, "small", true)
 	if runtime and runtime.disabled and runtime.lastError then

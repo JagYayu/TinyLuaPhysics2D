@@ -44,7 +44,8 @@ function Performance.new(app)
 	self.frameStart = nil
 	self.previousMemoryMB = nil
 	self.samplePreviousMemoryMB = nil
-	self.lastSampleTime = nil
+	self.lastFrameTime = nil
+	self.windowElapsed = 0
 	self.totalReclaimedMB = 0
 	self.totalEngineAllocMB = 0
 	self.gcEvents = 0
@@ -100,26 +101,20 @@ function Performance:emitSample(now, frameMs, memoryKB, dt)
 	local memoryMB = (tonumber(memoryKB) or 0) / 1024
 	local alloc, reclaimed, gcRate = 0, 0, 0
 	if self.samplePreviousMemoryMB then
-		alloc = memoryMB - self.samplePreviousMemoryMB
+		alloc = (memoryMB - self.samplePreviousMemoryMB) / math.max(1, self.sampleFrames)
 	end
 	reclaimed = self.sampleReclaimed
-	if reclaimed >= 0.001 then
-		self.gcEvents = self.gcEvents + 1
-		self.totalReclaimedMB = self.totalReclaimedMB + reclaimed
-	end
 	if reclaimed > 0 and dt > 0 then gcRate = reclaimed / dt end
 	self.samplePreviousMemoryMB = memoryMB
-	if memoryMB > self.peakMemoryMB then self.peakMemoryMB = memoryMB end
-	self.totalTime = self.totalTime + dt
 	local engineAllocMB = self.sampleEngineAllocKB / 1024
-	self.totalEngineAllocMB = self.totalEngineAllocMB + engineAllocMB
-	local fps = frameMs > 0 and 1000 / frameMs or 0
+	local fps = dt > 0 and self.sampleFrames / dt or 0
 	local samples = self.samples
 	samples[#samples + 1] = {
 		script = self.sampleScript,
 		engine = self.sampleEngine,
 		frame = frameMs,
 		fps = fps,
+		frames = self.sampleFrames,
 		memory = memoryMB,
 		alloc = alloc,
 		engineAlloc = engineAllocMB,
@@ -131,16 +126,19 @@ function Performance:emitSample(now, frameMs, memoryKB, dt)
 	self.sampleEngine, self.sampleScript, self.sampleEngineAllocKB = 0, 0, 0
 	self.sampleFrame, self.sampleDt, self.sampleReclaimed = 0, 0, 0
 	self.sampleFrames = 0
-	self.lastSampleTime = now
+	self.windowElapsed = 0
 end
 
 function Performance:finishFrame(frameMs, memoryKB, dtSeconds)
 	if self.paused then return end
 	local now = self.app:now()
 	local dt = tonumber(dtSeconds)
-	if not dt then dt = self.lastSampleTime and (now - self.lastSampleTime) or (1 / 60) end
+	if not dt then dt = now - (self.lastFrameTime or self.frameStart or now) end
+	self.lastFrameTime = now
 	if dt <= 0 then dt = 1 / 60 end
-	if dt > 0.25 then dt = 0.25 end
+	self.totalTime = self.totalTime + dt
+	self.windowElapsed = self.windowElapsed + dt
+	self.totalEngineAllocMB = self.totalEngineAllocMB + self.accumEngineAllocKB / 1024
 	local memoryMB = (tonumber(memoryKB) or 0) / 1024
 	local reclaimed = 0
 	if self.previousMemoryMB then
@@ -149,6 +147,13 @@ function Performance:finishFrame(frameMs, memoryKB, dtSeconds)
 			reclaimed = -delta
 		end
 	end
+	-- Take peaks and count observed drops before averaging or skipping a frame.
+	if memoryMB > self.peakMemoryMB then self.peakMemoryMB = memoryMB end
+	if reclaimed >= 0.001 then
+		self.gcEvents = self.gcEvents + 1
+		self.totalReclaimedMB = self.totalReclaimedMB + reclaimed
+	end
+	if self.samplePreviousMemoryMB == nil then self.samplePreviousMemoryMB = memoryMB end
 	self.previousMemoryMB = memoryMB
 	self.sampleEngine = self.sampleEngine + self.accumEngine
 	self.sampleScript = self.sampleScript + self.accumScript
@@ -165,12 +170,13 @@ function Performance:finishFrame(frameMs, memoryKB, dtSeconds)
 		if self.sampleDt + 1e-6 < interval then return end
 		local frames = math.max(1, self.sampleFrames)
 		local sampleDt = self.sampleDt
+		local elapsed = self.windowElapsed
 		self.sampleEngine = self.sampleEngine / frames
 		self.sampleScript = self.sampleScript / frames
 		self.sampleEngineAllocKB = self.sampleEngineAllocKB / frames
 		local avgFrame = self.sampleFrame / frames
-		self:emitSample(now, avgFrame, memoryKB, sampleDt)
-		self.sampleDt = math.min(interval, math.max(0, sampleDt - interval))
+		self:emitSample(now, avgFrame, memoryKB, elapsed)
+		self.sampleDt = math.max(0, sampleDt - math.floor((sampleDt + 1e-6) / interval) * interval)
 		self.sampleFrames = 0
 		return
 	end
@@ -226,9 +232,18 @@ function Performance:buckets(key, count)
 end
 
 function Performance:summary()
-	local _, avgFrame = self:stats("frame")
-	local _, avgEngine = self:stats("engine")
-	local fps = avgFrame > 0 and 1000 / avgFrame or 0
+	local frames, elapsed, frameMs, engineMs = 0, 0, 0, 0
+	for i = 1, #self.samples do
+		local sample = self.samples[i]
+		local count = sample.frames or 1
+		frames = frames + count
+		elapsed = elapsed + (sample.dt or 0)
+		frameMs = frameMs + sample.frame * count
+		engineMs = engineMs + sample.engine * count
+	end
+	local avgFrame = frames > 0 and frameMs / frames or 0
+	local avgEngine = frames > 0 and engineMs / frames or 0
+	local fps = elapsed > 0 and frames / elapsed or 0
 	local share = avgFrame > 0 and (avgEngine / avgFrame) * 100 or 0
 	return {
 		fps = fps,
@@ -260,7 +275,8 @@ function Performance:clear()
 	for i = #self.samples, 1, -1 do self.samples[i] = nil end
 	self.previousMemoryMB = nil
 	self.samplePreviousMemoryMB = nil
-	self.lastSampleTime = nil
+	self.lastFrameTime = nil
+	self.windowElapsed = 0
 	self.sampleEngine, self.sampleScript, self.sampleEngineAllocKB = 0, 0, 0
 	self.sampleFrame, self.sampleDt, self.sampleReclaimed = 0, 0, 0
 	self.sampleFrames = 0

@@ -37,6 +37,10 @@ that contains `main.lua`. Rebuild the distributions with
 launch (or press the build button in the toolbar).
 
 
+> **Development build**　Source builds add a slot recovery journal and snapshot validation. Keep `.txn` and `.undo` files with the whole save directory when backing up. The next slot access recovers interrupted writes. Switching builds migrates serializable scenes and is blocked by excluded objects. Script runtimes reload and pending forces are transient. Worlds share registries and the layer matrix.
+
+> **v1.0.3 save precautions** — Back up the whole save directory for important scenes. Check dependent colliders, triggers and joints when excluding a body from serialization. Use a fresh slot and verify it in a disposable copy. Save edits before changing builds or reopening an active script.
+
 ## Changelog
 
 Release highlights for older versions live in [CHANGELOG.md](CHANGELOG.md).
@@ -211,41 +215,17 @@ prismatic slider, and a welded pair resting on the floor.
 | `savedir.lua`, `ui.lua` | Configurable save root with validation/writability/atomic writes; dynamic DPI/theme/global scale metrics |
 | `icons.lua`, `assets/` | Vector icon painters and app icon |
 | `render.lua` | World drawing, picking helpers and debug overlays |
+| `saveslots.lua`, `slotstore.lua`, `scenestore.lua` | Slot UI, transaction recovery, scenes and registries |
+| `scripteditor.lua`, `builtinpresets.lua` | Script callbacks, editor and built-in scenes |
 | `smoke.lua`, `selftest.lua` | Headless smoke and UI self-test drivers |
 
 ## Automated checks
 
-Standard and minified builds pass 45 smoke checks and **2771 selftest checks**, including JSON and
-theme round-trips/export, theme typography and live font/font-scale/UI-scale
-application, font discovery and fallback, configurable save directories with
-redirect/CLI-override/corrupt-config fallback, slot and bulk deletion, Bounce
-rebound, every icon painting pixels, Latin and CJK glyph coverage, live theme
-switching, language switching and UTF-8 text fitting, the save-directory opener,
-object renaming/search, saved names, multi-world sessions and simultaneous
-stepping, session warnings, debug material labels, the Joints preset motion and
-joint overlay, held forces and tool physics, layer modal/adding/matrix/persistence,
-script sandbox/callbacks/error isolation/instruction budget/editor, script save slots,
-object filters, the fixed save-dir probe, left tabs, profile config, 8-series
-monitor sampling, reset defaults, bold fonts, Select-first toolbar and preset debug isolation, Raycast preset and ray_sensors callbacks/logs, dynamic joint creator fields and creation, Clone Body deep-copy checks, CCD Grid-corner settling, and standalone package runs, plus the v1.0.0 audit hardening checks: UTF-8-safe script editing, dirty-editor guards, compile-before-swap reload, corrupt slot rejection without changing the live scene, profile/save-root switching, legacy preset debug isolation, held-force cleanup and sandbox/pcall hardening).
+On Windows with LÖVE 11.5, run `python tools/test_playground.py`. Each build runs 45 smoke checks, 2,772 self-test checks and separate regressions for existing files in both default and redirected storage, interrupted writes, malformed saves, cross-world materials, edits, four frame rates, collision filters and minimum window size.
 
-See [SCRIPTING.md](SCRIPTING.md) for the complete script editor, sandbox and
-API reference, and [CHANGELOG.md](CHANGELOG.md) for older release highlights.
+Current tests select a private save identity. **The released v1.0.3 ZIP can still overwrite slots during self-tests.** Follow the [isolated check procedure](../docs/CODING_STYLE.md#isolated-playground-checks). See [scripting](SCRIPTING.md) and [release history](CHANGELOG.md).
 
-Headless runs from the repository root (Windows commands shown):
-
-```powershell
-& ".tools\love\lovec.exe" love-playground --smoke --engine=standard
-& ".tools\love\lovec.exe" love-playground --smoke --engine=minified
-& ".tools\love\lovec.exe" love-playground --selftest --engine=standard
-& ".tools\love\lovec.exe" love-playground --selftest --engine=minified
-```
-
-If your environment blocks LOVE from creating its save directory (for example a
-restricted CI sandbox), point `APPDATA` at a writable folder before running the
-Save-tab self-test, e.g.
-`$env:APPDATA = "$PWD\.tools\love_appdata"`. At runtime the Save tab can
-redirect saves to any absolute writable folder, or start with
-`love love-playground --save-dir="D:\My Saves\TinyLuaPhysics"`.
+During normal use, redirect saves in the Save tab or launch with `love love-playground --save-dir="D:\My Saves\TinyLuaPhysics"`.
 
 ## Troubleshooting
 

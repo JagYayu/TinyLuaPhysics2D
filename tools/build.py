@@ -4,6 +4,7 @@
 Requires StyLua (STYLUA, PATH, or .tools/stylua) and Node with luamin
 (repo node_modules, LUA_MINIFY_EXT_DIR, or a local VS Code extension).
 """
+import argparse
 import pathlib
 import shutil
 import subprocess
@@ -14,6 +15,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 REPO_ROOT = HERE.parent
 PARTS_DIR = REPO_ROOT / 'src'
 from parts import PARTS  # noqa: E402
+from staging import staging_directory
 
 
 def find_stylua():
@@ -29,10 +31,11 @@ def find_stylua():
     return None
 
 
-def main():
+OUTPUTS = ('TinyLuaPhysics2D.lua', 'TinyLuaPhysics2DMinified.lua')
+
+
+def build_into(dist_dir):
     out = ''.join((PARTS_DIR / p).read_text(encoding='utf-8') for p in PARTS)
-    dist_dir = REPO_ROOT / 'dist'
-    dist_dir.mkdir(exist_ok=True)
 
     # Canonical single-file library: UTF-8 without BOM and LF line endings so it
     # loads on every supported Lua version (including Lua 5.1-5.5 and LuaJIT) and
@@ -53,8 +56,7 @@ def main():
     standard_bytes = len(out.encode('utf-8'))
     print('built dist/TinyLuaPhysics2D.lua', len(out.splitlines()), 'lines', standard_bytes, 'bytes (StyLua formatted)')
 
-    # Minified library generated directly from the built source with the installed
-    # VS Code Lua Minify extension (luamin); no intermediate copy is left in dist/.
+    # Use the freshly formatted source for both outputs.
     minified_path = dist_dir / 'TinyLuaPhysics2DMinified.lua'
     node = shutil.which('node')
     if node is None:
@@ -69,6 +71,48 @@ def main():
     print('built dist/TinyLuaPhysics2DMinified.lua', len(minified_bytes), 'bytes',
           f'({len(minified_bytes) * 100.0 / standard_bytes:.1f}% of standard, Lua Minify / luamin)')
 
+    return 0
+
+
+def publish(stage, dist_dir):
+    """Each replace is atomic. Restore earlier files if a later replace fails."""
+    replaced = []
+    for name in OUTPUTS:
+        target = dist_dir / name
+        if target.exists():
+            shutil.copyfile(target, stage / (name + '.previous'))
+    try:
+        for name in OUTPUTS:
+            os.replace(stage / name, dist_dir / name)
+            replaced.append(name)
+    except BaseException:
+        for name in reversed(replaced):
+            backup = stage / (name + '.previous')
+            if backup.exists():
+                os.replace(backup, dist_dir / name)
+            else:
+                (dist_dir / name).unlink()
+        raise
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--check', action='store_true', help='compare staged output with dist without publishing')
+    args = parser.parse_args()
+    dist_dir = REPO_ROOT / 'dist'
+    dist_dir.mkdir(exist_ok=True)
+    with staging_directory(dist_dir, '.build-') as stage:
+        if build_into(stage):
+            return 1
+        if args.check:
+            stale = [name for name in OUTPUTS if not (dist_dir / name).is_file()
+                     or (stage / name).read_bytes() != (dist_dir / name).read_bytes()]
+            if stale:
+                print('Rebuild required:', ', '.join(stale), file=sys.stderr)
+                return 1
+            print('Both distributions match the source byte-for-byte.')
+        else:
+            publish(stage, dist_dir)
     return 0
 
 

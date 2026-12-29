@@ -7,18 +7,15 @@ rebuild with `python tools/build.py`.
 
 ## 1. Source layout and build
 
-- Source lives in `src/part01.lua`, `part02.lua`, `part03.lua`, `part04.lua`, `part04b.lua`, `part05a.lua`, `part05b.lua`, `part05c.lua`, `part05d.lua`, `part06.lua`;
-  `tools/build.py` concatenates the parts in order into
-  `dist/TinyLuaPhysics2D.lua` (UTF-8, LF, no BOM), generates
-  `dist/TinyLuaPhysics2DMinified.lua` with the Lua Minify VS Code extension's
-  bundled `luamin` engine (via `tools/minify_lua.js`, fed from
-  standard input so no intermediate copy is left in `dist/`). The same
-  `dist/TinyLuaPhysics2D.lua` is the only standard artifact and remains a
-  drop-in WOS mod script.
-- Building requires Node.js and `luamin`: install it with `npm install` (the
+- [tools/parts.py](../tools/parts.py) defines the ordered source list.
+  [tools/build.py](../tools/build.py) concatenates it, formats the standard
+  build and runs [tools/minify_lua.js](../tools/minify_lua.js) with `luamin`.
+  Both UTF-8 distributions must load independently as pure Lua. The standard
+  artifact remains a drop-in WOS mod script.
+- Building requires Node.js and `luamin`: install it with `npm ci` (the
   minifier prefers repository `node_modules/luamin`), or set `LUA_MINIFY_EXT_DIR`
   to a VS Code Lua Minify extension directory. Tests requiring Lupa and Luau use
-  either `pip install -r requirements-dev.txt` + `npm install` or the local
+  either `pip install -r requirements-dev.txt` + `npm ci` or the local
   ignored `.tools/py` and `.tools/luau-web` fallbacks. The minified build must stay behaviorally identical to the standard
   build and is exercised by the same test suite and bytecode audit.
 - Building also requires StyLua 2.x. `build.py` looks for `STYLUA`, then
@@ -39,15 +36,17 @@ rebuild with `python tools/build.py`.
 - Use `--#region Name` / `--#endregion` to delimit modules and large sections.
 - Keep module order: header/initialization, Vector, Utils, DynAABBTree,
   SpatialHashMap, Collision, Material, Shape, Layer, Body/Collider/Trigger core,
-  Serializer, World (including Event and CCD internals), OO. Each module is
+  joint constraints, Serializer, World (including Event and CCD internals),
+  public forces and joints, ray queries, OO. Each module is
   delimited by `--#region` / `--#endregion` markers.
 - Public API documentation comments use `---` LuaDoc blocks with LuaLS
   annotations above the public function, field or table (see section 3a).
   Every public function/field must have a clear description, parameter types,
   return types and units/conventions where relevant. Inline comments use `--`
   and explain *why*, not *what*.
-- Do not hand-edit anything in `dist/`; regenerate it from the source parts.
-- `docs/CODING_STYLE.md` is the public copy of this file; keep the two in sync.
+- [AGENTS.md](../AGENTS.md) maps each task to its source and checks.
+  This file is the maintained engineering guide. Version-specific results
+  belong in the changelog or the corresponding audit.
 
 ## 2. Lua compatibility
 
@@ -71,7 +70,7 @@ rebuild with `python tools/build.py`.
 
 ### Luau test harness
 - `tests/run_tests.py` includes the `luau` runtime by default. It invokes
-  `tests/run_luau.mjs` (Node.js + the ignored `.tools/luau-web` package) with a
+  `tests/run_luau.mjs` (Node.js + `luau-web`) with a
   single combined chunk containing the engine, framework and one test file.
   Never load the engine separately and pass its table back through the JS
   bridge: bridge-created table proxies are read-only for Luau writes and hide
@@ -304,11 +303,11 @@ over recomputing values in hot loops.
   rotational arc sub-sweeps (MAX_ARC_STEP 0.5 rad, cap 128). Dynamic-involved
   TOI pairs stop at a small skin overlap for the discrete solver; pairs without
   a Dynamic body stop at a positive gap.
-- Collision callbacks live on `TLP2D.Event` (six global fields, no-op defaults).
+- `TLP2D.Event` has six collision/trigger callbacks and two sleep/wake callbacks.
   Detection builds queued snapshot pairs per substep: collider pairs in
   canonical collider order; trigger pairs with trigger body/ID first. Detection
-  is persistent (begin once, stay per substep, end once), layer-mask aware and
-  includes sleeping bodies. Dispatch validates entity liveness/bindings before
+  tracks begin, stay and end per pair, respects layer masks and
+  skips stay by default for sleeping pairs. Dispatch validates entity liveness/bindings before
   invoking each callback, skips stale entries, and aborts remaining entries when
   the world's event state is reset or the world is destroyed. Never wrap
   callbacks in pcall; their errors propagate.
@@ -319,7 +318,7 @@ over recomputing values in hot loops.
   required. Resting stacks on the boundary rely on this to receive support and
   sleep.
 - Sleeping is island-based. Sleeping bodies are skipped by integration/solver but
-  remain in the spatial hash so moving bodies can find and wake them.
+  remain indexed in the selected broadphase so moving bodies can find and wake them.
 - Broadphase is selectable per world via `setBroadphase(worldID, 'hybrid' | 'hash'
   | 'tree')`; `hybrid` (the default) places static-body colliders in the spatial
   hash and dynamic/kinematic-body colliders in the dynamic AABB tree. Use
@@ -366,57 +365,62 @@ over recomputing values in hot loops.
   functions. Default text serialization never executes code and only handles
   finite numbers/strings/booleans/tables.
 
+
 ## 7. Testing and verification
 
-- Build, check code rules and check globals:
-  `python tools/build.py && python tools/check_code_rules.py && python tools/check_globals.py`
-  (the bytecode audit covers global reads/writes on both standard and minified
-  builds). `stylua --check dist/TinyLuaPhysics2D.lua` must pass after building.
-  `check_code_rules.py` forbids nested `physicsInternal.*.*` access, `worldState`,
-  runtime OO method generators, the removed `WorldObject:create*` factories and
-  the removed thin copy wrappers.
-- Run all tests on both engine builds and all runtimes, including the strict WOS
-  sandbox pass (`wos-luajit21`) and the Luau pass (`luau`, needs Node.js and the
-  ignored `.tools/luau-web` package): `python tests/run_tests.py`
-  (requires the Lupa files under `.tools/py`). For focused work use
-  `--engine standard --runtime lua54 --test test_physics` or
-  `--runtime wos-luajit21`; `--engine standard|minified|both` is accepted.
-- Run the LuaLS check on the standard built artifact after changing source:
-  copy `dist/TinyLuaPhysics2D.lua` into a scratch
-  directory and run the LuaLS 3.19.4 server with
-  `--check=<directory> --checklevel=Hint --check_format=pretty --logpath=.tools/luals-log`.
-  The check must report no problems. Keep the scratch copy under `.tools/`
-  (ignored) and record the command/result in `progress.md`.
-- Add or update tests for every public API/behavior change. Tests live in
-  `tests/test_*.lua` and use the local `T` framework only.
-- New solver features need stability tests (sleeping, stacks, drift/jitter) and
-  feature-level tests (fixed timestep accumulator, warm-start persistence, feature
-  IDs, wake behavior). Resting-contact tests must exercise high gravity (where the
-  per-step gravity velocity increment exceeds the restitution threshold) with
-  sleeping both enabled and disabled; fresh-impact tests alone do not catch
-  restitution energy injection into persistent contacts.
-- Run `python tools/benchmark.py` before delivery and record results in
-  `benchmarks/RESULTS.md` (`--output benchmarks/RESULTS.md`
-  for all runtimes, or `--runtime lua54` for a quick pass), then regenerate the
-  public bilingual benchmark docs with `python tools/make_benchmark_docs.py`.
-  Benchmarks must not silently
-  regress from the previous release. Compare drift/sleep-step metadata as well as
-  timing; timing is only comparable within one runtime on one machine.
-- Keep the plan (`.planning/task_plan.md`), findings
-  (`.planning/findings.md`) and session log
-  (`.planning/progress.md`) current.
-- Interactive playground tests (from the repository root):
-  `.tools/love/lovec.exe love-playground --smoke --engine=standard|minified` and
-  `--selftest --engine=standard|minified` (set `APPDATA` to a writable workspace
-  directory under the sandbox). The playground reads `dist/` directly, so no
- copy/sync step is needed after building. Keep smoke at 45 checks and selftest
-  at 2771 checks. When adding public World/Body/Collider/Trigger/Joint APIs, expose
-  OO wrappers and playground controls if applicable.
-- New API changes require updating `tests/` suites (`test_collider.lua`,
-  `test_trigger.lua`, `test_layer.lua`, `test_event.lua`, `test_serialize_v07.lua`,
-  `test_registry_v07.lua`, `test_ccd.lua` or new focused files), the API docs
-  (`docs/API*.md`), README and CHANGELOG (EN + ZH), and the version in
-  `src/part01.lua` + `tests/test_core.lua` + rockspec when releasing.
+Use the repository root and [development dependencies](../README.md#development).
+Local caches are optional. Tests read the built files. When changing the
+engine, rebuild both distributions before evaluating behavior.
+
+```sh
+python tools/build.py
+python tools/check_code_rules.py
+python tools/check_globals.py
+stylua --check dist/TinyLuaPhysics2D.lua
+python tests/run_tests.py
+python tools/check_readme_examples.py
+```
+
+- `python tools/verify.py` checks the staged build against `dist/`, runs
+  StyLua, code rules, the bytecode audit, README examples, tooling tests and
+  both engine suites. `--quick` limits the engine run to the Lua 5.4 reliability
+  cases. Add `--luals` for the isolated standard-file analysis below. Set
+  `LUALS` to the executable path when needed.
+- `python tools/build.py --check` compares bytes without publishing. Normal
+  builds stage both files before replacing them and roll back earlier replacements
+  on a later write error. Concurrent builds and power loss during publication
+  are outside this guarantee. Use the same StyLua binary for build and check.
+- Focus a run with `--engine standard --runtime lua54 --test test_physics`.
+  The full matrix runs both builds across seven Lupa VMs, Luau via Node and
+  a strict WOS simulation. A WOS simulation does not test the game host.
+  Report each suite, runtime coverage and skips separately.
+- `check_code_rules.py` catches selected forbidden patterns. `check_globals.py`
+  checks both builds for zero global writes and whitelisted reads. Review new
+  APIs and runtime behavior separately.
+- Check LuaLS against a fresh directory containing only the current standard
+  file. Use LuaLS 3.19.4 with `--check=<directory> --checklevel=Hint
+  --check_format=pretty --logpath=<separate-log-directory>`. The target is zero
+  diagnostics. Record warnings, hints and any differences from the baseline.
+- Keep regression cases in `tests/test_*.lua`. For solver changes test sleep,
+  drift, high-gravity resting contacts with sleep on and off, new impacts,
+  warm starts, feature IDs and the fixed-step accumulator. For cache changes
+  test the same world before and after edits, exceptions and deserialization.
+- For performance changes benchmark the same runtime and machine before and
+  after. A quick run uses `python tools/benchmark.py --runtime lua54`.
+  Compare drift, sleep steps and timing. To refresh published results run
+  `python tools/benchmark.py --output benchmarks/RESULTS.md` with the correct
+  `--cpu` override if needed, then `python tools/make_benchmark_docs.py`.
+  `python tools/benchmark_queries.py --runtime lua54` measures ray hit counts,
+  triggers, sparse swept pairs and retained memory. It records median and p95
+  latency and counts candidates on a separate untimed run. Use `luajit21` for
+  a second runtime. Compare the same workload and CPU with the engine hashes.
+- For Playground changes use [isolated checks](#isolated-playground-checks)
+  on both builds. For UI work also inspect real input at 1440×900 and 1100×680,
+  both languages, large DPI and combined scale settings.
+- For public changes keep LuaLS types, OO wrappers, examples, [API](API.md),
+  bilingual README and changelogs in sync. Update controls when applicable.
+  At release check the version in `src/part01.lua`, `tests/test_core.lua` and
+  the rockspec, then lint the rockspec and verify package contents.
 
 ## 7a. Physics Playground UI and design system
 
@@ -454,13 +458,8 @@ over recomputing values in hot loops.
   register hits with their clip rect; when layout grows, verify
   `selftest.lua`'s `clickHit` auto-scroll still brings every target into view
   and keep the selection/details text inside the panel at 1100x680.
-- **Verify UI changes with LOVE, not just code review.** Run
-  `--smoke` and `--selftest` on standard and minified builds, then start the
-  real window (`.tools/love/lovec.exe love-playground --engine=standard`),
-  check 1440x900 and 1100x680 layouts and exercise double-click/field editing,
-  buttons, tabs, toggles and viewport drag with real input when desktop
-  automation is available. Do not leave `crash.log`, `selftest.log` or
-  `smoke.log` in `love-playground/` after testing.
+- Follow the [UI verification checklist](#7-testing-and-verification).
+  Keep crash and test logs in the temporary copy.
 - **Themes are data; roles are the API.** Theme JSON files live in
   `love-playground/theme/` (version 1, id, name, all 40 `colors` and 29
   `viewport` keys as `#rrggbb`, plus optional `typography {font, fontScale,
@@ -514,11 +513,10 @@ over recomputing values in hot loops.
   `app.SESSION_WARNING_THRESHOLD` for the >2 sessions warning and block engine
   switching while more than one world is open.
 
-### Playground scripts, layers, joints and packaging (v0.11.2)
+### Playground scripts, layers and joints
 
 - Folder-opening actions go through `platform.lua` (`Platform.openDirectory`): ensure the directory exists first (recursive Win32 Unicode creation), then use `ShellExecuteW` on Windows or the platform command elsewhere. Never open a raw console command for a missing path; log localized errors.
 - Joints are editor objects like bodies/colliders/triggers: keep `jointList`, `names.joint`, filter chip `joint`, `object_joint_<id>` hits, viewport picking priority before colliders, per-type inspector fields and save-slot `.names` persistence in sync. Selected joints must draw even when `debug.joints` is off.
-- Standalone packages: embed the icon into the fused exe before appending the `.love` archive; the generated `dist/TinyLuaPhysics2D-Playground-win64/` folder is ignored by git, while the versioned ZIP is tracked. Verify packaged `.love` and fused exe with smoke/selftest (`cmd /c start "" /wait exe --selftest --engine=standard`).
 
 - **Script sandbox.** Scripts live under `<save root>/scripts/`; storage goes
   through `scripts.lua` and `Savedir`. `makeEnv` copies safe standard libraries
@@ -541,124 +539,108 @@ over recomputing values in hot loops.
   the top of mouse, wheel and key handlers (background clicks blocked, wheel
   scrolls the modal's own scroll field, Escape closes). Commit any active UI
   field when opening a modal. Drawing order: backdrop → modal → hits added last.
-- **Standalone package.** `python tools/package_playground.py` stages
-  love-playground plus `engine/standard.lua`/`engine/minified.lua` into a `.love`,
-  fuses it with `.tools/love/love.exe` (+ runtime DLLs) into
-  `dist/TinyLuaPhysics2D-Playground-win64/TinyLuaPhysics2D-Playground.exe`, and
-  zips that folder. Never hand-edit staged package files; rebuild after code/docs
-  changes. On Windows, launch fused GUI executables through `cmd /c start "" /wait`
-  when a test needs to wait for exit (PowerShell `&` detaches GUI processes).
 
-## 8. Quick checklist for a change
+## 8. Invariants by subsystem
 
-1. Edit the relevant `src/partNN.lua`, not any generated file.
-2. Public function? Add detailed LuaDoc + LuaLS types, validation, error wording,
-   OO wrapper if relevant; update the public type-definitions region when new
-   types/fields are introduced.
-3. Private helper? Local function or internal table entry; never a public member.
-   No nested `physicsInternal` namespaces; use flat fields or `do ... end` locals.
-4. Hot path? Check allocations, lookups, cache reuse and numeric keys.
-5. New OO method? Write it explicitly with LuaDoc (never a runtime binder); keep
-   `WorldObject:newCollider`/`newTrigger` as the only world-level factories and
-   reuse existing helpers instead of adding thin wrappers.
-6. Rebuild (StyLua runs inside `build.py`), run `check_code_rules.py` and
-   `check_globals.py`, verify `stylua --check`, run the focused tests, then all
-   tests, playground smoke/selftest and benchmarks; run the LuaLS check on the
-   built file (0 diagnostics at Hint level).
-7. Update README/CHANGELOG notes, `docs/CODING_STYLE.md` (sync from the dev copy),
-   findings and task plan.
-8. Changing playground UI? Use existing tokens/components, keep logical-pixel
-   scaling and non-colour state cues, update `DESIGN.md` if the system changes,
-   and re-run both builds' smoke/selftest plus a real-window check.
+These are review targets. Check the implementation and reproduce behavior
+against the current build before relying on them.
 
-### Large-world incremental tracking (v0.11.4)
+### Shape geometry, wake and contact generation
+
+- Shapes: `Point = 4` (payload `0`, point mass = density, inertia = mass × offset²) and `Line = 5` (`{x1,y1,x2,y2}`, mass = density × length, inertia includes L²/12 and center offset²). Zero-area pairs (Point–Point, Point–Line, Line–Line) never collide or trigger. CCD skips Point/Line colliders; regular narrowphase still runs.
+- **Grid shape.** `Shape.Type.Grid = 6`; payload `{width, height, rows, cols, cells}` with contiguous boolean cells in row-major order (top row first), `rows * cols <= 65536` and equal cell size `width/cols` × `height/rows`. Keep predefined grids in the Shape registry and serialize them alongside polygons (`grids` is optional when reading older Shape snapshots). Solid cells are independent convex blocks: mass = density × solid area, inertia sums each solid cell's area moment about the collider origin. Grid CCD sweeps are skipped; strict zero-area rules stay unchanged.
+- **Line-polygon contacts.** `collisionLineWithPolygon` performs a strict supporting-line separation test, computes per-clipped-point depth relative to the selected face, drops boundary-only points, and prefers the prior normal on depth ties. Both manifold builders and hysteresis inputs live on `physicsInternal`; regression tests cover 45-degree corners, reversed collider order and resting/sliding.
+- Any collider geometry mutation (shape, local position/rotation, rebind) must collect the old AABB, current contact/joint islands and the new AABB, wake the Dynamic bodies in that set, then reset contacts. Trigger mutations never wake colliders. Keep the helper logic on `worldInternal` (no new top-level locals; Lua 5.1 has a ~200-local main-chunk limit).
+- **Wake propagation.** Before mutating a body pose/rotation/velocity, force/impulse, Static/Kinematic pose or collider geometry, collect the affected sleeping island (old/new AABB overlaps plus contact/joint BFS). An already-awake Dynamic body returns an empty wake set immediately; Static/Kinematic edits wake touching/joint-connected sleepers. Keep helper logic in `worldInternal`/do-blocks (no new top-level locals).
+- **Events.** Add `Event.bodyAwake` / `Event.bodySleep` for Dynamic transitions, queued and dispatched before collider/trigger events at the end of the substep. Stay callbacks (`collider`/`trigger`) default to skipping pairs with no awake Dynamic member; keep pair tracking so wake resumes stay without duplicate begin. Per-world `setSleepingStayEvents(true)` restores the old behavior. `shapeOverlap` must implement Grid via the same strict rules for triggers.
+- **Solver warm start.** Always zero `limitImpulse`/`distanceImpulse` when the matching mode is zero and guard warm-start application with the mode, so re-enabling limits/motors starts clean. Grid-grid/manifold feature identity must include the cell tuple (`gridCellA`, `gridCellB`, `gridLocal`) so different cells never alias.
+- **Keep engine hot paths contact-shape-aware.** Non-Grid contacts use direct feature-ID warm-start matching and skip grid-tuple fields; Grid/non-Grid transitions must clear stale `gridContact`/`gridCell*` fields. CCD scratch maps and mover storage are reused across steps and cleared only when dirty.
+
+### Broadphase, queries and active lists
 
 - Maintain per-world index lists instead of scanning every body/collider: dynamicBodyIDs, kinematicBodyIDs, shaped Static collider list (staticShapedColliderIDs + index), dirtyColliderIDs, activeColliderIDs, and boundaryBodyIDs. Keep them in sync in create/destroy/clear/restore/attach/remove/shape changes.
 - Queue a collider only when its transform/AABB changes (markShapeCacheDirty(cache, worldData, colliderID) with dirtyQueued guard); sync the queue at the start of broadphase/trigger events and never allocate a new list per step.
 - Cache material validation behind physicsInternal.materialsRevision and worldData.materialValidationDirty; bump the revision in Material.register/reset/deserialize and mark the world dirty on collider material/attach/shape changes.
-- Regression coverage lives in tests/test_world_optimization.lua; behaviour must remain identical to full scans. Verification gates: 5544 engine tests across 18 configs and 33 files.
-
-### Point/Line shapes, geometry wake and large-scene UI (v0.11.3)
-
-- Shapes: `Point = 4` (payload `0`, point mass = density, inertia = mass × offset²) and `Line = 5` (`{x1,y1,x2,y2}`, mass = density × length, inertia includes L²/12 and center offset²). Zero-area pairs (Point–Point, Point–Line, Line–Line) never collide or trigger. CCD skips Point/Line colliders; regular narrowphase still runs.
-- Any collider geometry mutation (shape, local position/rotation, rebind) must collect the old AABB, current contact/joint islands and the new AABB, wake the Dynamic bodies in that set, then reset contacts. Trigger mutations never wake colliders. Keep the helper logic on `worldInternal` (no new top-level locals; Lua 5.1 has a ~200-local main-chunk limit).
-- Playground large scenes: never build per-frame full lists of object hit buttons. `panels.lua` `drawList` creates only visible rows and records `app.listVirtualStats`; `render.lua` culls by visible world bounds and records `app.renderStats`. Throttle automatic refresh (`App:refreshLists`/`refreshStats` at most every 0.15 s) and keep `logQuiet` event classes counting without logging.
-- File opening on Windows must load `shell32` with `ffi.load` before calling `ShellExecuteW` and resolve symbols in `Platform.checkWindowsOpener()`; keep the `explorer.exe` fallback. `openDirectory` remains injectable (`opener`, `dryRun`) for tests.
-- Verification gates: LOVE smoke 45 / selftest 2548 both builds and packaged `.love`/fused exe; engine suite 5544 tests across 18 configs and 33 files; globals audit GSET=0; StyLua check; README examples; rockspec lint.
-- Planning: use the planning-with-files skill. Initialize with `powershell.exe -NoProfile -ExecutionPolicy Bypass -File <skill>/scripts/init-session.ps1 "<task>"` (execution policy blocks direct `&` in this environment); validate with `check-complete.ps1 -Validate -PlanFile <abs path>`; keep `.planning/` untracked/local.
-
-
-### Grid shape, sleep events and restricted wake (v0.12.0)
-
-- **Grid shape.** `Shape.Type.Grid = 6`; payload `{width, height, rows, cols, cells}` with contiguous boolean cells in row-major order (top row first), `rows * cols <= 65536` and equal cell size `width/cols` × `height/rows`. Keep predefined grids in the Shape registry and serialize them alongside polygons (`grids` is optional when reading older Shape snapshots). Solid cells are independent convex blocks: mass = density × solid area, inertia sums each solid cell's area moment about the collider origin. Grid CCD sweeps are skipped; strict zero-area rules stay unchanged.
-- **Events.** Add `Event.bodyAwake` / `Event.bodySleep` for Dynamic transitions, queued and dispatched before collider/trigger events at the end of the substep. Stay callbacks (`collider`/`trigger`) default to skipping pairs with no awake Dynamic member; keep pair tracking so wake resumes stay without duplicate begin. Per-world `setSleepingStayEvents(true)` restores the old behavior. `shapeOverlap` must implement Grid via the same strict rules for triggers.
-- **Wake propagation.** Before mutating a body pose/rotation/velocity, force/impulse, Static/Kinematic pose or collider geometry, collect the affected sleeping island (old/new AABB overlaps plus contact/joint BFS). An already-awake Dynamic body returns an empty wake set immediately; Static/Kinematic edits wake touching/joint-connected sleepers. Keep helper logic in `worldInternal`/do-blocks (no new top-level locals).
-- **Line-polygon contacts.** `collisionLineWithPolygon` performs a strict supporting-line separation test, computes per-clipped-point depth relative to the selected face, drops boundary-only points, and prefers the prior normal on depth ties. Both manifold builders and hysteresis inputs live on `physicsInternal`; regression tests cover 45-degree corners, reversed collider order and resting/sliding.
-- **Playground.** Keep HUD Awake Dynamic-only, show mouse world coordinates, and remove the redundant speed multiplier. The Performance Monitor is an overlay in `performance.lua` with ring buffers; never force GC. Tool Strength fields feed the same `forceSettings` used by hold forces and Push/Torque drags. Kinematic Move/Rotate dragging writes velocity/angular velocity and clears it on release; Static stays teleport-only. Collider/trigger/joint inspectors append a read-only BODY INFO summary. `scripts/sleep_watch.lua` is the reference sleep-event sample.
-- **Verification gates.** Engine suite 5544 tests across 18 configurations and 33 files; LOVE smoke 45 / selftest 2548 for standard, minified and packaged builds; globals audit GSET=0; StyLua check; README examples; rockspec lint.
-- **Planning.** Use the planning-with-files skill. Initialize with `powershell.exe -NoProfile -ExecutionPolicy Bypass -File <skill>/scripts/init-session.ps1 "<task>"` (execution policy blocks direct `&` in this environment); validate with `check-complete.ps1 -Validate -PlanFile <abs path>`; keep `.planning/` untracked/local.
-
-### Inspector linkage, userdata and custom presets (v0.12.1)
-
-- **Panel decomposition.** Keep the Inspector built from `divider`, `drawBodyEditor`, `drawBodySummary` and per-kind sections; linked body fields use explicit hit prefixes (`linked_`, `linked1_`, `linked2_`) while the selected body keeps its original names so existing hit contracts survive.
-- **Selection.** `App:clickSelect` owns double-click detection; single click preserves scroll, double click locates. Scrollbars are `drawScrollbar` hits with drag state handled in `App:mousepressed/mousemoved/mousereleased` via `setScrollValue`. Never add ad-hoc scroll math in panels.
-- **Userdata.** `Scripts.loadUserdata` requires a `return` prefix, runs in the safe env with `jit.off(chunk, true)` and an instruction budget, and requires a table result. Scripts always get deep copies through `world.get<Kind>UserData`; mutating them must not affect stored data.
-- **Custom presets.** `presetstore.lua` owns validation/storage under `presets/<id>.json`. `App:applyCustomPreset` must validate the complete snapshot in a fresh engine module before touching the live scene; built-in ids/names are reserved. Saves include world flags 31, registries, layer matrix, names, userdata, scripts, camera, settings and debug.
-- **Performance monitor.** `performance.lua` is an in-page dimmed overlay; metrics use ms/MB, GC memory is `collectgarbage("count")/1024`, GC is never forced. Keep `perf_backdrop/perf_close/perf_pause/perf_clear` hit names stable.
 - **Engine allocation rules.** SpatialHashMap hot paths use nested integer cell tables (no string keys) with recycled buckets; per-step queues reuse two tables instead of allocating new ones. CCD supports Point, Line and Grid with zero-area pair guards.
-- **Verification gates.** Engine suite 5544 tests across 18 configurations and 33 files; LOVE smoke 45 / selftest 2548 for standard, minified and packaged builds; globals audit GSET=0; StyLua check; README examples; rockspec lint.
-
-### Left tabs, profile, 8-chart monitor and typography (v0.12.2)
-
-- **Left panel tabs.** Worlds, Presets and Objects are separate tabs (`left_tab_worlds/presets/objects`) with independent `leftScrollTabs` offsets. Never append preset/create/list content into one long scroll column. Script editor lives in the World tab (`scripts_open`); Performance Monitor opens from Debug (`perf_open_debug`).
-- **Profile config.** Keep `profile.json` separate from `playground_settings.json` and save slots; `profile.lua` owns validation via `sanitize`, and writes go through `Savedir.writeFileDirect` (atomic temp + rename). Autosave every 60 s and in `love.quit` (`App:shutdown`), silently; manual Save logs. Preserve `enabled` so disabling stops loading and writing. Profile sessions store preset ids/names/running/timeScale; restore through `App:applyProfileState`.
-- **Defaults.** UI reset buttons restore `App.DEBUG_DEFAULTS`, `App.TOOL_DEFAULTS`, `App.SOLVER_DEFAULTS` constants; keep them as the single source of truth. `resetSolverDefaults` reapplies engine settings and syncs boundary inputs.
-- **Performance Monitor.** `performance.lua` keeps 8 ring-buffer series (script, engine, frame, fps, memory, alloc, engineAlloc, gcRate) in ms/MB; stat modes all/min/avg/max; time-based sampling (`sampleMs > 0`) accumulates and discards intermediate frames; never force GC. Axis ranges use `~` and overlay/backdrop hit names (`perf_backdrop`, `perf_close`, `perf_pause`, `perf_clear`, `perf_stat_*`, `perf_sample_ms`) stay stable.
-- **Naming.** Visible label Push is now Drag (Chinese 拖拽); keep internal tool id `push` for saved profiles. Preset Performance keeps key `Performance` but displays `Perf Test`; `saveCurrentAsPreset` rejects built-in ids and every localized label from `I18n.strings`.
-- **Typography.** `Fonts.boldFor(file)` maps SemiBold/Regular to `NotoSansSC-Bold.ttf` for subtitle/title/heading fonts; use `boldHeading` for section headings (BODY INFO, linked body) and keep the divider between the selected object, linked body and summary.
-- **HUD.** Row 3 only `Camera ... | Zoom ...`; row 4 mouse world coordinates (or `Mouse --`); Awake counts Dynamic bodies only.
-- **Verification gates.** Engine suite 5544 tests across 18 configurations and 33 files; LOVE smoke 45 / selftest 2548 for standard, minified and packaged builds; globals audit GSET=0; StyLua check; README examples; rockspec lint.
-
-## Pure-Lua builds (v1.0.0)
-
-- The project is intentionally pure Lua only. Do not add FFI, DLLs, native wrappers, C/C++ sources or optional accelerator build modes. Playground engine selection is limited to `standard` and `minified`; legacy profile/preset engine `"native"` values migrate to `"standard"`.
-- Keep release packaging free of native binaries; the standalone app ships only the LOVE runtime and pure-Lua engines.
-- Standalone ZIP is unversioned `dist/TinyLuaPhysics2D-Playground-win64.zip` and includes every tracked Markdown file unchanged with relative paths.
-
-
-### Ray casting, Grid CCD and Playground v0.14.0
-
-- **Ray queries.** World ray APIs take `worldID` first; workspace tables live per world and reuse parallel hit arrays; do not allocate per call on the hot path. `castRay` appends unique numeric IDs nearest-first without clearing `results`; `castRayClosest` returns details in the order `true, hitDistance, fraction, hitX, hitY, normalX, normalY, kind, hitID` (or `false`). Triggers default off, colliders on, distance infinite, layer mask all; validate finite non-negative distance and non-zero direction.
-- **CCD Grid corners.** Keep exact cell-to-convex distance when separated and remove only the inward normal velocity component at TOI; do not reintroduce the old persistent corner overlap behavior. New CCD regression tests live in `test_ccd_grid.lua`.
-- **Playground tool defaults.** Select is first and the default tool (`App.tool = "select"`, profile default select, key `V`); toolbar order is Select, Move, Rotate, Scale, Drag, Torque. Preset loading, custom preset save/apply and reset paths must never modify debug overlay flags.
-- **Joint creator and cloning.** Joint drafts validate matching `World.createJoint` options; world anchors require anchor fields. `App:cloneBody` deep-copies colliders/triggers/shapes/materials/layers/masks/names/userdata/velocity/CCD and never copies joints; select the clone after creation.
-- **Raycast sample.** `love-playground/scripts/ray_sensors.lua` is auto-mounted by the Raycast preset, throttles logs and uses the script `world.castRayClosest` facade. Keep script callbacks non-blocking.
-- **Verification gates.** Engine suite 5976 tests across 18 configurations and 37 files; LOVE smoke 45 / selftest 2745 for standard and minified builds plus packaged/fused runs; globals audit GSET=0, only whitelisted GGET; StyLua check; README examples; rockspec lint.
-
-
-### 1.0.0 audit rules and repository layout
-
-- **Tracked layout.** Engine sources are in `src/`, tests in `tests/`, developer tools in `tools/`, benchmark inputs/results in `benchmarks/`, docs in `docs/`. `.tools/` is ignored and must never be required for a normal build/test (it is only a local fallback cache). `requirements-dev.txt` and `package.json` pin the developer dependencies; `.github/workflows/ci.yml` runs build, artifact freshness, audits, tests and README examples.
-- **Ray cast hot path.** Query both broadphases (DynAABBTree + SpatialHashMap), deduplicate collider IDs, and never clear reusable hit scratch arrays to nil. `castRayHits` is the only API allowed to allocate per-hit tables. Workspace state lives per world and is reset without allocation.
-- **Solver warm start.** Always zero `limitImpulse`/`distanceImpulse` when the matching mode is zero and guard warm-start application with the mode, so re-enabling limits/motors starts clean. Grid-grid/manifold feature identity must include the cell tuple (`gridCellA`, `gridCellB`, `gridLocal`) so different cells never alias.
-- **Atomic state.** `Shape.deserialize`, slot loads, duplicate sessions, cloned bodies and custom preset application validate/commit with rollback or pre-validation; never mutate the live scene/registry before every input is validated. `World.setBodyCCD` must reject Static bodies.
-- **Playground sandbox/storage.** Scripts and userdata source run without `getmetatable`/`setmetatable`; budget errors must not be caught by script `pcall`/`xpcall`; save writes are atomic (temp + backup + rename), directory creation/listing avoids shell injection, and POSIX commands are single-quote escaped. UI editing must handle UTF-8 by code point; script switches require saving/reloading dirty edits; script reloads compile before replacing the active runtime.
-- **Verification gates (1.0.0).** Build from tracked sources works in a fresh clone (with dev dependencies); `check_code_rules.py`, `check_globals.py` (GSET=0, whitelisted GGET only), StyLua, README examples, rockspec lint; engine suite 5976 tests / 37 files / 18 configs; LOVE smoke 45 / selftest 2745 on standard, minified, packaged `.love` and fused exe.
-
-### 1.0.1 performance hot-path rules
-
-- **Never compute `Layout.compute` inside per-object render loops.** `Render.worldToScreen`/`screenToWorld` reuse `app.layout.viewport` when its cached `width`/`height` match `love.graphics.getDimensions()` and fall back to a checked compute (stored on `app.layout`). Add new render helpers to use these functions instead of recomputing layout tables.
-- **Reuse scratch tables in steady-state draw code.** Polygon vertex arrays (`Render.polygonScratch`), rectangle drawing, and contact debug drawing (`app.contactScratch` with `World.getContactsInto`) must not allocate fresh tables per visible object or per contact. Keep `getContacts` for detached snapshots; use `getContactsInto` only for caller-owned reusable destinations.
-- **Keep engine hot paths contact-shape-aware.** Non-Grid contacts use direct feature-ID warm-start matching and skip grid-tuple fields; Grid/non-Grid transitions must clear stale `gridContact`/`gridCell*` fields. CCD scratch maps and mover storage are reused across steps and cleared only when dirty.
-- **Quiet playground paths stay quiet.** Event logging checks `logQuiet` before `string.format`; script dispatch returns before timing/validity work when no scripts are mounted; body-type lookups for the awake count use the refresh-time cache, invalidated after any deserialize/restore.
-- **Verification gates (1.0.1).** Engine suite 5976 tests / 37 files / 18 configs; LOVE smoke 45 / selftest 2745 for standard, minified, packaged `.love` and fused exe; performance benchmark scene (10,240 colliders + 240 awake dynamics) reports draw allocations well under 0.2 MB/frame and viewport under 0.1 MB/frame.
-
-### 1.0.2 active-cache hot-path rules
-
 - **Single source of truth for awake state.** Dynamic bodies enter or leave `worldData.awakeDynamicBodyIDs` only through `worldInternal.wakeBodyByID`, `sleepBodyByID`, `wakeAllDynamic` or the rebuild during `restoreWorld`/deserialize. Never assign `bodyCache.awake` directly in ordinary code paths; joint wake hooks must call `physicsInternal.wakeJointBodies` / `worldInternal.wakeJointBodies`. Keep `awakeDynamicIndex` in sync with the list.
 - **Keep moving and pending lists beside the state they describe.** Kinematic velocity setters call `updateKinematicMotion`; nonzero forces/torques call `markPendingForce`; `clearBodyForces` and `clearPendingForces` remove entries. Create/destroy/clear/restore paths must prune the awake, moving, pending, active-contact, active-joint and motor-joint lists.
 - **Per-step work is proportional to active state.** `physicsStep`, CCD, broadphase, island/sleep passes, solver iterations, event detection and force clearing iterate awake dynamics, moving kinematics, `activeContactRecords`, `solveContactRecords` and `activeJointRecords`. Never reintroduce scans over every dynamic body, contact or joint in the default path; `World.setSleepingStayEvents(worldID, true)` is the only opt-in full-stay mode.
 - **Adjacency and event hooks live in one place.** `activateContact`/`deactivateContact` update both colliders' `contactList` (swap-remove plus stored indices) and queue explicit collider end events; `resetContacts` clears adjacency and queues ends for existing pairs. `prepareContacts` builds active/solve record lists; `jointPrepare` builds joint records from awake bodies, motor joints and joints touching moving kinematics.
 - **CCD queries candidates, not the whole world.** Use the swept AABB against `SpatialHashMap` and `DynAABBTree`, deduplicate by collider ID with a reusable stamp scratch, and wake any dynamic body in the path. `clearScratch` must reset all reused maps.
 - **Rebalance the dynamic tree on insertion.** `TLP2D_DynAABBTree_insertLeaf` calls `dynBalancePath`; do not remove those rotations or the periodic rebuild will run several times per step under descending/LIFO update order. Keep the descending-update regression in `tests/test_active_cache.lua`.
-- **Verification gates (1.0.2).** Engine suite **6192 tests / 38 files / 18 configurations**; LOVE smoke **45** / selftest **2745** on standard, minified, packaged `.love` and fused exe; `tools/benchmark.lua` Active caches table plus `benchmarks/RESULTS.md`/`docs/BENCHMARKS*.md` regenerated; globals audit GSET=0, whitelisted GGET only; StyLua, README examples and rockspec lint pass.
+- **Ray queries.** World ray APIs take `worldID` first; workspace tables live per world and reuse parallel hit arrays; do not allocate per call on the hot path. `castRay` appends unique numeric IDs nearest-first without clearing `results`; `castRayClosest` returns details in the order `true, hitDistance, fraction, hitX, hitY, normalX, normalY, kind, hitID` (or `false`). Triggers default off, colliders on, distance infinite, layer mask all; validate finite non-negative distance and non-zero direction.
+- **Ray cast hot path.** Query both broadphases (DynAABBTree + SpatialHashMap), deduplicate collider IDs, and never clear reusable hit scratch arrays to nil. `castRayHits` is the only API allowed to allocate per-hit tables. Workspace state lives per world and is reset without allocation.
+- **CCD Grid corners.** Keep exact cell-to-convex distance when separated and remove only the inward normal velocity component at TOI; do not reintroduce the old persistent corner overlap behavior. New CCD regression tests live in `test_ccd_grid.lua`.
+- Compare incremental paths with full scans in `tests/test_world_optimization.lua`.
+
+### Playground interaction and rendering
+
+- **Panel decomposition.** Keep the Inspector built from `divider`, `drawBodyEditor`, `drawBodySummary` and per-kind sections; linked body fields use explicit hit prefixes (`linked_`, `linked1_`, `linked2_`) while the selected body keeps its original names so existing hit contracts survive.
+- **Selection.** `App:clickSelect` owns double-click detection; single click preserves scroll, double click locates. Scrollbars are `drawScrollbar` hits with drag state handled in `App:mousepressed/mousemoved/mousereleased` via `setScrollValue`. Never add ad-hoc scroll math in panels.
+- **Left panel tabs.** Worlds, Presets and Objects are separate tabs (`left_tab_worlds/presets/objects`) with independent `leftScrollTabs` offsets. Never append preset/create/list content into one long scroll column. Script editor lives in the World tab (`scripts_open`); Performance Monitor opens from Debug (`perf_open_debug`).
+- **Defaults.** UI reset buttons restore `App.DEBUG_DEFAULTS`, `App.TOOL_DEFAULTS`, `App.SOLVER_DEFAULTS` constants; keep them as the single source of truth. `resetSolverDefaults` reapplies engine settings and syncs boundary inputs.
+- **Naming.** Visible label Push is now Drag (Chinese 拖拽); keep internal tool id `push` for saved profiles. Preset Performance keeps key `Performance` but displays `Perf Test`; `saveCurrentAsPreset` rejects built-in ids and every localized label from `I18n.strings`.
+- **Typography.** `Fonts.boldFor(file)` maps SemiBold/Regular to `NotoSansSC-Bold.ttf` for subtitle/title/heading fonts; use `boldHeading` for section headings (BODY INFO, linked body) and keep the divider between the selected object, linked body and summary.
+- **HUD.** Row 3 only `Camera ... | Zoom ...`; row 4 mouse world coordinates (or `Mouse --`); Awake counts Dynamic bodies only.
+- **Playground tool defaults.** Select is first and the default tool (`App.tool = "select"`, profile default select, key `V`); toolbar order is Select, Move, Rotate, Scale, Drag, Torque. Preset loading, custom preset save/apply and reset paths must never modify debug overlay flags.
+- **Joint creator and cloning.** Joint drafts validate matching `World.createJoint` options; world anchors require anchor fields. `App:cloneBody` deep-copies colliders/triggers/shapes/materials/layers/masks/names/userdata/velocity/CCD and never copies joints; select the clone after creation.
+- **Raycast sample.** `love-playground/scripts/ray_sensors.lua` is auto-mounted by the Raycast preset, throttles logs and uses the script `world.castRayClosest` facade. Keep script callbacks non-blocking.
+- Playground large scenes: never build per-frame full lists of object hit buttons. `panels.lua` `drawList` creates only visible rows and records `app.listVirtualStats`; `render.lua` culls by visible world bounds and records `app.renderStats`. Throttle automatic refresh (`App:refreshLists`/`refreshStats` at most every 0.15 s) and keep `logQuiet` event classes counting without logging.
+- **Never compute `Layout.compute` inside per-object render loops.** `Render.worldToScreen`/`screenToWorld` reuse `app.layout.viewport` when its cached `width`/`height` match `love.graphics.getDimensions()` and fall back to a checked compute (stored on `app.layout`). Add new render helpers to use these functions instead of recomputing layout tables.
+- **Reuse scratch tables in steady-state draw code.** Polygon vertex arrays (`Render.polygonScratch`), rectangle drawing, and contact debug drawing (`app.contactScratch` with `World.getContactsInto`) must not allocate fresh tables per visible object or per contact. Keep `getContacts` for detached snapshots; use `getContactsInto` only for caller-owned reusable destinations.
+- **Quiet playground paths stay quiet.** Event logging checks `logQuiet` before `string.format`; script dispatch returns before timing/validity work when no scripts are mounted; body-type lookups for the awake count use the refresh-time cache, invalidated after any deserialize/restore.
+- **Performance Monitor.** `performance.lua` keeps 8 ring-buffer series (script, engine, frame, fps, memory, alloc, engineAlloc, gcRate) in ms/MB; stat modes all/min/avg/max; time-based sampling (`sampleMs > 0`) accumulates and discards intermediate frames; never force GC. Axis ranges use `~` and overlay/backdrop hit names (`perf_backdrop`, `perf_close`, `perf_pause`, `perf_clear`, `perf_stat_*`, `perf_sample_ms`) stay stable.
+- File opening on Windows must load `shell32` with `ffi.load` before calling `ShellExecuteW` and resolve symbols in `Platform.checkWindowsOpener()`; keep the `explorer.exe` fallback. `openDirectory` remains injectable (`opener`, `dryRun`) for tests.
+- Kinematic move and rotation tools write velocity and clear it on release.
+  Static objects teleport. Use the same `forceSettings` for continuous input
+  and drags. The sleep monitor example polls awake state in `update`.
+
+### Persistence, scripts and profile settings
+
+- **Profile config.** Keep `profile.json` separate from `playground_settings.json` and save slots; `profile.lua` owns validation via `sanitize`, and writes go through `Savedir.writeFileDirect` (atomic temp + rename). Autosave every 60 s and in `love.quit` (`App:shutdown`), silently; manual Save logs. Preserve `enabled` so disabling stops loading and writing. Profile sessions store preset ids/names/running/timeScale; restore through `App:applyProfileState`.
+- **Userdata.** `Scripts.loadUserdata` requires a `return` prefix, runs in the safe env with `jit.off(chunk, true)` and an instruction budget, and requires a table result. Scripts always get deep copies through `world.get<Kind>UserData`; mutating them must not affect stored data.
+- **Custom presets.** `presetstore.lua` owns validation/storage under `presets/<id>.json`. `App:applyCustomPreset` must validate the complete snapshot in a fresh engine module before touching the live scene; built-in ids/names are reserved. Saves include world flags 31, registries, layer matrix, names, userdata, scripts, camera, settings and debug.
+- **Atomic state.** `Shape.deserialize`, slot loads, duplicate sessions, cloned bodies and custom preset application validate/commit with rollback or pre-validation; never mutate the live scene/registry before every input is validated. `World.setBodyCCD` must reject Static bodies.
+- **Playground sandbox/storage.** Scripts and userdata source run without `getmetatable`/`setmetatable`; budget errors must not be caught by script `pcall`/`xpcall`; save writes are atomic (temp + backup + rename), directory creation/listing avoids shell injection, and POSIX commands are single-quote escaped. UI editing must handle UTF-8 by code point; script switches require saving/reloading dirty edits; script reloads compile before replacing the active runtime.
+- Engine selection supports `standard` and `minified`. Migrate the legacy
+  `native` profile and preset value to `standard`.
+
+## 9. Windows package and Playground verification
+
+Use Windows and LÖVE 11.5. Point `LOVE_DIR` at the runtime folder if it is
+outside `.tools/love`. For package checks install the Windows-only tooling
+with `python -m pip install -r requirements-package.txt`.
+
+- `tools/playground_files.txt` lists app files for both tests and releases.
+  `tools/release_files.txt` lists the additional documentation and public
+  assets. Review manifest changes together with the files. Missing, duplicate
+  and redirected paths fail the check. The build has no repository-wide scan.
+- `python tools/package_playground.py --check` stages both engines and verifies
+  the embedded files, icon resources and ZIP members. It prints the archive
+  hash, discards the temporary output and leaves the release intact.
+- `python tools/package_playground.py` replaces the local standalone folder
+  and `dist/TinyLuaPhysics2D-Playground-win64.zip`. Keep personal files out
+  of the output folder. Publishing and code signing are separate operations.
+  Record the exact archive hash and whether Windows accepted its signature.
+  A ZIP check alone establishes no runtime or publisher identity.
+
+### Isolated Playground checks
+
+Run `python tools/test_playground.py` to exercise smoke, self-test and the
+independent regression suite on both builds. Narrow a run with `--build
+standard --suite regression`. Use `python tools/test_playground.py --archive`
+for smoke and self-test on a temporary `.love` made by the same packager.
+`python tools/verify.py --playground --package` combines the source and
+temporary ZIP checks with engine verification.
+
+The runner creates a disposable copy and save roots, seeds markers in the
+default and redirected locations, and verifies both afterwards. The regression
+entry point injects failures into every slot file and simulates interruption.
+The current smoke/self-test mode also requests a private LÖVE identity during
+configuration, before the application reads settings. Older releases including
+v1.0.3 may delete existing slots even with `--save-dir`. Never point older tests
+at personal data. Keep `.txn` and `.undo` recovery files with the affected slot.
+
+Record source, `.love`, ZIP verification and actual standalone launch separately.
+If Windows presents a publisher warning, stop and record it. The automated
+checks above do not open the standalone executable.

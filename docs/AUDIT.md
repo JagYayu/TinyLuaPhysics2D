@@ -1,5 +1,7 @@
 # TinyLuaPhysics2D 1.0.0 Engineering Audit
 
+> **Historical record.** The CI setup, tools and limitations below describe 1.0.0. See the [verification guide](CODING_STYLE.md#7-testing-and-verification) for the current workflow.
+
 This document summarizes the full-repository audit performed before the 1.0.0
 release, the fixes applied, and the remaining accepted limitations. It is a
 companion to [CHANGELOG.md](CHANGELOG.md) and [CODING_STYLE.md](CODING_STYLE.md).

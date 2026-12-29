@@ -691,13 +691,14 @@ function SelfTest:run()
 
 	-- Engine build switch and back.
 	local versionBefore = T.version
+	local materialsBefore, defaultBefore = T.Material.count(), T.Material.getDefaultMaterial().name
 	local originalEngine = self.engineName
 	local otherEngine = originalEngine == "standard" and "minified" or "standard"
 	check(app:setEngine(otherEngine) == true, "switch engine build")
 	check(app.engineName == otherEngine, "engineName follows the active build")
 	syncWorld()
 	check(app.T.version == versionBefore, "switched engine version matches")
-	check(T.Material.count() == 10 and T.Layer.getCount() == 8, "switched engine registries initialized " .. tostring(T.Material.count()) .. "/" .. tostring(T.Layer.getCount()) .. " [" .. table.concat(Layers.getNames(), ",") .. "]")
+	check(T.Material.count() == materialsBefore and T.Material.getDefaultMaterial().name == defaultBefore and T.Material.getID("TestMat") and T.Layer.getCount() == 8, "switched engine preserves registries " .. tostring(T.Material.count()) .. "/" .. tostring(T.Layer.getCount()) .. " [" .. table.concat(Layers.getNames(), ",") .. "]")
 	check(#app.bodyList > 0, "switched engine loads current preset")
 	yieldFrame()
 	check(app:setEngine(originalEngine) == true, "switch back to original engine")
@@ -3238,7 +3239,7 @@ function SelfTest:runV121()
 	local s3 = p.samples[#p.samples]
 	check(s3 and math.abs(s3.alloc + 1) < 1e-9 and s3.reclaimed == 1 and s3.gcRate == 60, "performance detects GC reclaim and rate")
 	local summary = p:summary()
-	check(summary.peakMemoryMB == 3 and summary.reclaimedMB == 1 and summary.gcEvents == 1 and summary.fps == 100, "performance summary reports FPS, peak memory and GC")
+	check(summary.peakMemoryMB == 3 and summary.reclaimedMB == 1 and summary.gcEvents == 1 and math.abs(summary.fps - 60) < 1e-9, "performance summary reports FPS, peak memory and GC")
 	check(#p.samples == 3, "performance keeps collected samples")
 	p.paused = true
 	p:beginFrame(); p:finishFrame(99, 9999, 1 / 60)
@@ -3526,7 +3527,7 @@ function SelfTest:runV122()
 	p:beginFrame(); p:addEngine(6); p:addScript(3); p:finishFrame(30, 2048, 0.02)
 	p:beginFrame(); p:addEngine(5); p:addScript(1); p:finishFrame(25, 2048, 0.02)
 	check(#p.samples == 1, "time-based sampling emits one sample per interval")
-	check(math.abs(p.samples[1].engine - 5) < 1e-9 and math.abs(p.samples[1].frame - 25) < 1e-9 and math.abs(p.samples[1].fps - 40) < 1e-9 and math.abs(p.samples[1].dt - 0.06) < 1e-9 and p.samples[1].memory == 2, "sampled interval averages engine/frame times and keeps MB memory")
+	check(math.abs(p.samples[1].engine - 5) < 1e-9 and math.abs(p.samples[1].frame - 25) < 1e-9 and math.abs(p.samples[1].fps - 50) < 1e-9 and math.abs(p.samples[1].dt - 0.06) < 1e-9 and p.samples[1].memory == 2, "sampled interval averages engine/frame times and keeps MB memory")
 	check(math.abs(p.sampleDt - 0.01) < 1e-9, "time-based sampling carries the sub-interval remainder")
 	p:setSampleMs(0); p:clear()
 	for i = 1, 6 do p:beginFrame(); p:addEngine(i); p:finishFrame(i * 2, 1024 * (1 + i % 2), 1 / 60) end

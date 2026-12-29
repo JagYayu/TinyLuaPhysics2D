@@ -9,7 +9,7 @@
 [![Version](https://img.shields.io/badge/version-1.0.3-2563eb.svg)](docs/CHANGELOG_ZhCn.md)
 [![Lua](https://img.shields.io/badge/Lua-5.1%20%7C%205.2%20%7C%205.3%20%7C%205.4%20%7C%205.5%20%7C%20LuaJIT%20%7C%20Luau-2d79c7.svg)](#兼容性与验证)
 [![License](https://img.shields.io/badge/license-WTFPL-16a34a.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-6192%20passing-22c55e.svg)](#兼容性与验证)
+[![Tests](https://img.shields.io/badge/tests-368%20cases-22c55e.svg)](#兼容性与验证)
 
 [English](README.md) · **简体中文**
 
@@ -19,6 +19,8 @@
 
 TinyLuaPhysics2D 以单个纯 Lua 文件交付，适合需要紧凑、易于嵌入的物理核心的游戏与模拟项目，也可以直接运行在 Crypt of the NecroDancer（WOS）模组的受限 Lua 沙箱中，并支持 LuaJIT、Lua 5.1–5.5 与 Luau。当前版本：**1.0.3**，基于 [WTFPL](LICENSE) 许可证发布。
 
+> **开发分支**　当前源码和两份 Lua 构建包含 v1.0.3 之后的修复。仓库中的 Windows ZIP 仍为已发布的 v1.0.3。需要新行为时请使用 [Playground 源码](love-playground/README_ZhCn.md)。使用旧版前请备份存档，避免用日常存档运行旧版自测。
+
 ## 先试试游乐场（推荐）
 
 最快体验引擎的方式是 **Windows 独立桌面应用**——它已经内置 LOVE 11.5 运行时与两个纯 Lua 引擎构建，无需另外安装 LOVE：
@@ -27,7 +29,7 @@ TinyLuaPhysics2D 以单个纯 Lua 文件交付，适合需要紧凑、易于嵌�
 - 在本地运行 `python tools/package_playground.py` 后，解压好的构建位于 `dist/TinyLuaPhysics2D-Playground-win64/`（生成产物，已被 git 忽略）。
 - macOS/Linux 可在仓库中使用 LOVE 11.5 运行 `love love-playground`。
 
-游乐场包含堆叠、关节、传感器、CCD 与 Performance 性能预设（10,000 个静态 + 240 个动态刚体，带视口裁剪和对象列表虚拟化）；Point/Line/Grid 形状编辑与 Grid 预设；HUD 显示鼠标世界坐标且 Awake 仅统计 Dynamic 刚体；按工具显示的可编辑 Drag/Torque 弹簧与阻尼设置；带遮罩的 8 张图性能监测浮层（脚本回调、引擎物理、帧总耗时、FPS、Lua 内存、每帧增量、引擎分配与 GC 回收，支持最小/平均/最大/全部模式与采样间隔）；持久化 profile.json 配置档案（调试叠加、工具、标签页、会话、缩放与主题）；左侧世界/预设/对象标签页；碰撞体/触发器/关节检查器下方只读显示所属刚体信息；Kinematic 拖动写入速度（Static 为瞬移）；感知休眠的 stay 事件、bodyAwake/bodySleep 事件与 sleep_watch 示例脚本；带 ray_sensors 示例脚本的 Raycast 预设（在碰撞体与触发器之间投射可见射线传感器）；对象标签页中的动态关节创建与 Clone Body（克隆刚体）；不改变调试叠加状态的预设；默认 Select 的 Select / Move / Rotate / Scale / Drag / Torque 工具栏；按住持续施加力/力矩；自定义层与碰撞矩阵编辑器；带 `scripts/` 的沙盒脚本编辑器，支持 `update`、`render`、`colliderBegin`、`collider`、`colliderEnd`、`triggerBegin`、`trigger`、`triggerEnd` 回调；关节列表、筛选、视口拾取、检查器编辑、自定义名称与槽位持久化；自动创建缺失目录的存档/脚本文件夹打开按钮；英文/简体中文本地化；支持自定义字体与界面缩放的主题；以及可配置的存档目录（`--save-dir`、重定向、重置、删除存档槽位）。操作和细节见 [love-playground/README_ZhCn.md](love-playground/README_ZhCn.md)。如果要把库嵌入自己的游戏或模组，请使用下方的 Lua 引擎快速开始。
+用 Stack 观察堆叠和休眠，用 CCD 看高速碰撞，用 Raycast 试射线传感器。Performance 预设提供大型场景。场景编辑、脚本、调试图表与存档操作见[游乐场手册](love-playground/README_ZhCn.md)。引擎集成见[快速开始](#快速开始)。
 
 ## 特点
 
@@ -36,7 +38,7 @@ TinyLuaPhysics2D 以单个纯 Lua 文件交付，适合需要紧凑、易于嵌�
 - **材质** —— 内置 8 种材质及自定义材质，支持密度、恢复系数、静/动摩擦、摩擦组合规则和线性/角阻力。两个材质接触时的恢复系数取**较大值**，因此高弹性球撞到低弹性地面仍会明显反弹。`Material.reset(true)` 让注册表从空开始；没有材质的 Dynamic 有形状碰撞体在查询质量、步进或序列化时会抛出明确错误。
 - **层** —— 命名层注册表：前 32 层使用整数位层，之后为命名层（混合掩码）。纯整数掩码走整数快速过滤路径；一旦使用混合掩码自动切换到混合路径。碰撞体与触发器各自拥有独立掩码。
 - **事件** —— 全局 `TLP2D.Event` 回调（`colliderBegin`、`collider`、`colliderEnd`、`triggerBegin`、`trigger`、`triggerEnd`，以及 Dynamic 状态转换的 `bodyAwake`/`bodySleep`），支持持久 begin/stay/end 检测、规范化碰撞体顺序、逐物理子步分发，以及在回调中安全修改世界。默认当一对对象中没有任何清醒的 Dynamic 刚体时跳过 stay 事件（`collider`/`trigger`），begin/end 照常触发；`World.setSleepingStayEvents(world, true)` 可按世界恢复旧的始终发送 stay 行为。
-- **射线检测** —— `World.testRay`、`World.castRayClosest`、`World.castRay` 与 `World.castRayToPoint` 复用宽相和每世界可重用工作区，对 Circle、Polygon、Point、Line 以及 Grid 实心单元格进行碰撞体与（可选）触发器射线查询。`testRay` 返回布尔值；`castRayClosest` 返回最近命中及距离、比例、命中点、表面法线、类型（`'collider'`/`'trigger'`）与 ID；`castRay` 将去重后的数字 ID 按由近到远追加到可选结果表且不清空原表；`castRayToPoint` 用于两点之间的有限线段。默认无限距离、全部层、检测碰撞体、不检测触发器；会校验方向、距离与层掩码。在提供 `collectgarbage` 的 Lua 运行时中，稳定状态调用不会创建每调用临时表。
+- **射线检测** —— `World.testRay`、`World.castRayClosest`、`World.castRay` 与 `World.castRayToPoint` 复用宽相和每世界可重用工作区，对 Circle、Polygon、Point、Line 以及 Grid 实心单元格进行碰撞体与（可选）触发器射线查询。`testRay` 返回布尔值；`castRayClosest` 返回最近命中及距离、比例、命中点、表面法线、类型（`'collider'`/`'trigger'`）与 ID；`castRay` 将命中的数字 ID 按由近到远追加到可选结果表且不清空原表；`castRayToPoint` 用于两点之间的有限线段。默认无限距离、全部层、检测碰撞体、不检测触发器；会校验方向、距离与层掩码。在提供 `collectgarbage` 的 Lua 运行时中，稳定状态调用不会创建每调用临时表。
 - **宽相** —— 世界在默认 `'hybrid'` 模式下组合使用 `DynAABBTree` 与 `SpatialHashMap`（Static 刚体放入哈希，Dynamic/Kinematic 刚体放入动态树），还可选择 `'hash'` 或 `'tree'` 模式。网格大小和最大单元数可按世界配置，也可通过公开的 `SpatialHashMap.DefaultGridSize` / `DefaultMaximumCells` 默认值修改。
 - **连续碰撞检测（CCD）** —— 逐刚体开关（`getBodyCCD`/`setBodyCCD`，Dynamic 与 Kinematic），使用扫掠 AABB 剪枝、精确保守推进/碰撞时间、旋转弧长子扫掠和感知层的查询；作用于刚体全部碰撞体，默认关闭。
 - **力与冲量** —— 逐物理步累积的力/力矩（`World.applyForce`、`applyTorque`、`applyForceAtPoint`、`getBodyForce`、`getBodyTorque`、`clearBodyForces`、`clearForces`），每个子步施加并在下一次实际推进的顶层 tick/step 后清零；另有立即生效的 `applyImpulse`、`applyAngularImpulse`、`applyImpulseAtPoint`。非零力会唤醒 Dynamic 刚体并阻止休眠。
@@ -70,21 +72,20 @@ TinyLuaPhysics2D 以单个纯 Lua 文件交付，适合需要紧凑、易于嵌�
 | [`src/`](src/) | 引擎源码部分（`src/part01.lua` 至 `src/part06.lua` 以及 `part04b/05a/05b/05c/05d`）。请编辑这些文件，不要直接改 `dist/`。 |
 | [`tests/`](tests/) | Lua 测试套件与 `run_tests.py`/`run_luau.mjs` 运行器（Lupa + Node）。 |
 | [`tools/`](tools/) | 构建、压缩、全局变量/规范检查、README 示例、基准与游乐场打包脚本。 |
-| [`.github/workflows/ci.yml`](.github/workflows/ci.yml) | CI：构建、产物一致性、字节码审计、完整引擎测试与 README 示例。 |
+| [AGENTS.md](AGENTS.md) | 源码索引、开发工作区与本地检查入口。 |
 
 ## 开发
 
-依赖：Python 3.10+ 并执行 `pip install -r requirements-dev.txt`（安装 Lupa 及内置 Lua 5.1–5.5/LuaJIT/Luau 运行时）、Node.js 22+ 并执行 `npm install`（提供 `luamin` 与 `luau-web`），以及 StyLua 2.x（或设置 `STYLUA`）。在仓库根目录构建并验证：
+在仓库根目录使用 Python 3.10+、Node.js 22+ 和 StyLua 2.x。`STYLUA` 可指定格式化程序的位置。
 
 ```sh
-python tools/build.py                 # src/ -> dist/TinyLuaPhysics2D.lua 与压缩版
-python tools/check_code_rules.py
-python tools/check_globals.py         # 字节码审计：零全局写入
-python tests/run_tests.py             # 18 种运行时/构建配置，38 个测试文件
-python tools/check_readme_examples.py # 编译/运行 README 中的 Lua 示例
+python -m pip install -r requirements-dev.txt
+npm ci
+python tools/build.py
+python tools/verify.py
 ```
 
-可选：`python tools/benchmark.py --output benchmarks/RESULTS.md`、`python tools/package_playground.py`、`love love-playground --selftest`（LOVE 11.5）。本地缓存如 `.tools/`、`.planning/` 已被 git 忽略。
+`python tools/build.py --check` 仅比较构建结果。`python tools/verify.py --quick` 快速检查两份 Lua 5.4 构建。完整入口另支持 `--luals`、`--playground` 和 `--package`。Windows 下的后两项分别在临时副本运行源码自测和校验临时包。见[验证与基准](docs/CODING_STYLE.md#7-testing-and-verification)和[隔离检查](docs/CODING_STYLE.md#isolated-playground-checks)。
 
 ## 快速开始
 
@@ -250,12 +251,12 @@ TLP2D.World.destroy(world)
 - **坐标与单位**：世界单位任意（米、像素、瓦片——保持一致即可）；重力为加速度；旋转单位为弧度，正方向把 +X 转向 +Y。圆形保存半径；矩形保存完整 `width`、`height`；多边形保存凸顶点并规范化为逆时针。
 - **刚体、碰撞体与触发器**：刚体工厂（`createStaticBody`/`createKinematicBody`/`createDynamicBody`）在 `(0, 0)` 创建无形状刚体。碰撞体/触发器另行创建、设置形状，再用 `setColliderBody`/`setTriggerBody` 绑定（可带局部偏移与旋转）。Static 与 Kinematic 为无限质量；Kinematic 按给定速度运动，无重力/阻力/碰撞响应。Dynamic 受重力、阻力、碰撞冲量、边界约束与休眠影响。同一刚体上的碰撞体不自碰撞。
 - **材质、层与质量**：每个有形状的 Dynamic 碰撞体都需要已注册材质（用于质量/惯量与接触属性）。新有形状碰撞体复制 `Collider.DefaultMaterial`（初始为 Wood，`Material.reset(true)` 后为 0）。层掩码过滤碰撞体-碰撞体及触发器-碰撞体重叠；掩码为整数位掩码或来自 `Layer` 的命名混合表。
-- **事件**：`TLP2D.Event` 保存六个全局回调。碰撞体事件使用规范顺序 `colliderID1 < colliderID2`；触发器事件先给触发器所属刚体与 ID。持久检测在重叠开始时触发一次 begin，持续每物理子步 stay，分离时触发一次 end。回调在每个物理子步后运行，可安全修改世界。
+- **事件**由 `TLP2D.Event` 的八个回调分发。碰撞体 ID 按升序排列，触发器的刚体与 ID 在前。持续接触按 begin、stay、end 跟踪。默认情况下，双方都没有清醒的动态刚体时跳过 stay。休眠和唤醒由 `bodySleep`、`bodyAwake` 通知。
 - **时间步进**：`World.tick(worldID, dt)` 累加真实时间并执行完整固定步（默认 1/60 秒，每次最多 8 步），丢弃过多整步积压。`World.step(worldID, dt)` 直接推进，适合确定性测试或自定义循环。`subSteps` 把一次推进分成多个物理步；`velocityIterations` 控制对缓存接触的求解迭代。`World.setFixedStep(worldID, nil)` 禁用累加器。
 - **求解器**：速度迭代默认 8（堆叠推荐 8–12）。位置修正（4 次迭代、比例 0.8、slop 0.005）处理残余重叠。`restitutionThreshold`（默认 0.5）只作用于接近速度超过阈值的新建/重新激活接触。CCD 逐刚体开启（`setBodyCCD(worldID, bodyID, true)`），覆盖其全部碰撞体，适用于 Dynamic/Kinematic 运动体。
 - **宽相**：`hybrid`（默认）把 Static 刚体的碰撞体放入 `SpatialHashMap`，Dynamic/Kinematic 刚体的碰撞体放入 `DynAABBTree`；`setBroadphase` 可切换到 `'hash'` 或 `'tree'`，不改变位姿/接触/休眠。`World.create({gridSize=..., maximumCells=...})` 及 setter API 配置空间哈希。
 - **休眠**：通过活跃接触相连的 Dynamic 刚体组成岛。低运动岛在配置时长后休眠并停止消耗求解器/宽相资源；setter、运动中的 Kinematic 刚体及与运动刚体的碰撞会唤醒它们。休眠默认开启；`isBodyAwake`/`wakeBody`/`sleepBody` 与 `get/setSleepSettings` 提供控制。
-- **序列化**：`World.serialize(worldID, flags?)` / `World.deserialize(worldID, buffer, flags?)` 保存/恢复选中的区段（`WorldFlags`：World、Bodies、Colliders、Triggers），完整校验并原子恢复。省略区段保留目标实体/设置；恢复后的世界会重置缓存接触/事件状态并保留恢复的休眠状态。注册表使用 `Material/Shape/Layer.serialize()` 与 `.deserialize(buffer)`（校验合并并检测冲突）。
+- **序列化**：`World.serialize(worldID, flags?)` / `World.deserialize(worldID, buffer, flags?)` 保存/恢复选中的区段（`WorldFlags`：World、Bodies、Colliders、Triggers、Joints），完整校验并原子恢复。省略区段保留目标实体/设置；恢复后的世界会重置缓存接触/事件状态并保留恢复的休眠状态。注册表使用 `Material/Shape/Layer.serialize()` 与 `.deserialize(buffer)`（校验合并并检测冲突）。
 
 ## 文档
 
@@ -272,9 +273,9 @@ TLP2D.World.destroy(world)
 ## 兼容性与验证
 
 - 支持 Lua 5.1、5.2、5.3、5.4、5.5、LuaJIT 2.0/2.1、Luau 以及严格的 WOS/NecroDancer 模组沙箱；环境检测自动完成且在受限沙箱中安全。
-- 通过 **6192 项测试**，覆盖 **38 个测试文件** 与 **18 种运行时配置**（标准版与压缩版分别运行在上述全部九种运行时上，包括通过 `luau-web` WASM 运行时测试的 Luau 和严格 WOS 沙箱），并对两个构建产物执行字节码审计，确保零全局写入、全局读取全部位于沙箱白名单内。
-- LOVE 11.5 Physics Playground 在标准版与压缩版两个纯 Lua 构建上均通过 **45 项 smoke 检查**与 **2771 项 selftest 检查**，覆盖 JSON/主题往返与导出、主题字体与实时字号/界面缩放、字体发现、可重定向且安全写入的存档目录与单槽位/批量删除、Bounce 预设反弹、矢量图标、内置中日韩字形、英文/简体中文切换、对象重命名/搜索、名称存档、多世界会话并行步进与警告、调试材质标签、带力与旋转控件的 Joints 预设，以及复制会话时保留关节；DPI 感知、经过对比度验证的设计系统记录于 [`love-playground/DESIGN.md`](love-playground/DESIGN.md)。
-- 标准版包含完整的 LuaLS 类型标注（sumneko.lua 3.19.4 在 Hint 级别检查下无任何诊断）。
+- 39 个 Lua 测试文件包含 **368 个独立用例**。两种构建分别在七个 Lupa 运行时、Luau WASM 和严格 WOS 模拟环境中执行，合计 6,624 次。当前验证通过 6,620 次，Luau 因无 `collectgarbage` 跳过 4 次。游戏内验证另计。
+- 两种构建的 LÖVE 11.5 源码测试均通过 45 项 smoke、2,772 项 selftest 和独立回归。覆盖临时存档、写入失败、场景切换、固定步施力、碰撞矩阵与缩放。见 [Playground 说明](love-playground/README_ZhCn.md#自动检查)。
+- 标准构建含 LuaLS 标注。[检查方法](docs/CODING_STYLE.md#7-testing-and-verification)列出了工具版本和诊断级别。
 - 基准测试覆盖八种运行时上的堆叠稳定性/吞吐、群体、宽相模式、序列化、CCD、事件与层掩码；见 [BENCHMARKS_ZhCn.md](docs/BENCHMARKS_ZhCn.md)。
 - 注重性能：缓存变换、质量与组合接触数据，数字接触缓存，暖启动持久流形，感知休眠的宽相查询，惰性分配的 CCD 状态，防御性 getter 与安全终结器。
 

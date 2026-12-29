@@ -2,6 +2,8 @@
 """Run the reproducible TinyLuaPhysics benchmark suite under Lupa and Luau runtimes."""
 import argparse
 import datetime
+import hashlib
+import platform
 import json
 import pathlib
 import shutil
@@ -18,8 +20,21 @@ import lupa  # noqa: E402
 
 LUA_RUNTIME_NAMES = ['lua51', 'lua52', 'lua53', 'lua54', 'lua55', 'luajit20', 'luajit21']
 RUNTIME_NAMES = LUA_RUNTIME_NAMES + ['luau']
-CPU_NAME = 'Intel Core i5-10400F'
-ENGINE_SOURCE = (REPO_ROOT / 'dist' / 'TinyLuaPhysics2D.lua').read_text(encoding='utf-8')
+
+
+def cpu_name():
+    if sys.platform == 'win32':
+        import winreg
+        try:
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r'HARDWARE\DESCRIPTION\System\CentralProcessor\0') as cpu:
+                return winreg.QueryValueEx(cpu, 'ProcessorNameString')[0].strip()
+        except OSError:
+            pass
+    return platform.processor() or platform.machine() or 'unknown'
+
+
+ENGINE_PATH = REPO_ROOT / 'dist' / 'TinyLuaPhysics2D.lua'
+ENGINE_SOURCE = ENGINE_PATH.read_text(encoding='utf-8')
 BENCH_SOURCE = (HERE / 'benchmark.lua').read_text(encoding='utf-8')
 RUNNER_LUA = (
     "function(engineSrc, benchSrc, runtimeName) "
@@ -52,7 +67,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--runtime', action='append', default=None, help='runtime name (repeatable)')
     parser.add_argument('--output', default=None, help='write markdown report to this path')
-    parser.add_argument('--cpu', default=CPU_NAME, help='host CPU label written to the report header')
+    parser.add_argument('--cpu', default=cpu_name(), help='host CPU label written to the report header')
     args = parser.parse_args()
     runtimes = args.runtime or RUNTIME_NAMES
     sections = []
@@ -62,10 +77,12 @@ def main():
         '',
         f"Generated: {datetime.datetime.now().astimezone().isoformat(timespec='seconds')}",
         f"CPU: {args.cpu}",
+        f"Platform: {platform.platform()} | Python {platform.python_version()} | Lupa {lupa.__version__}",
+        f"Engine SHA-256: {hashlib.sha256(ENGINE_PATH.read_bytes()).hexdigest()}",
         '',
         'Command: `python tools/benchmark.py' + ''.join(f' --runtime {r}' for r in runtimes) + '`',
         '',
-        'Times are Lua `os.clock()` CPU time inside each runtime process: Lua 5.1–5.5 and LuaJIT 2.0/2.1 are embedded through Lupa 2.8, and Luau runs in the `luau-web` WASM runtime inside Node.js. They are only comparable within one runtime on one machine. Peak drift/tilt are measured in a second deterministic run so metric collection does not pollute the timed run. Use these tables to compare solver iteration counts, body counts, broadphase modes and runtimes, not as absolute hardware scores. Results depend on the host CPU (default label `Intel Core i5-10400F`) and the bundled runtime versions.',
+        'Times are Lua `os.clock()` CPU time inside each runtime process: Lua 5.1–5.5 and LuaJIT 2.0/2.1 are embedded through Lupa, and Luau runs in the `luau-web` WASM runtime inside Node.js. They are only comparable within one runtime on one machine. Peak drift/tilt are measured in a second deterministic run so metric collection does not pollute the timed run. Use these tables to compare solver iteration counts, body counts, broadphase modes and runtimes, not as absolute hardware scores. Results depend on the host CPU and the bundled runtime versions.',
         '',
     ]
     for runtime_name in runtimes:

@@ -372,14 +372,14 @@ do
 		end
 	end
 
-	local function colliderEnsureTransform(colliderData, colliderCache)
+	local function colliderEnsureTransform(colliderData, colliderCache, bodyOverride)
 		if not colliderCache.needUpdateTransform then
 			return colliderCache.transformedAABB
 		end
 		colliderCache.needUpdateTransform = false
 		local worldData = colliderCache.worldData
 		local bodyID = colliderData[COLLIDER_DATA_BODY]
-		local bodyData = worldData and bodyID ~= 0 and worldData.bodiesData[bodyID] or nil
+		local bodyData = bodyOverride or (worldData and bodyID ~= 0 and worldData.bodiesData[bodyID] or nil)
 		if not bodyData then
 			return clearShapeCache(colliderCache)
 		end
@@ -644,13 +644,14 @@ do
 		-- missing material never leaves an uninitialised cache marked clean.
 		bodyCache.needUpdateMass = false
 		bodyCache.needUpdateAngularMass = false
+		bodyCache.massRevision = physicsInternal.materialsRevision
 	end
 
 	local function bodyGetMass(bodyData, bodyCache)
 		if bodyData[BODY_DATA_TYPE] ~= TLP2D_Body_Type_Dynamic then
 			return 0, 0
 		end
-		if bodyCache.needUpdateMass or bodyCache.needUpdateAngularMass then
+		if bodyCache.needUpdateMass or bodyCache.needUpdateAngularMass or bodyCache.massRevision ~= physicsInternal.materialsRevision then
 			bodyComputeMassProperties(bodyData, bodyCache)
 		end
 		return bodyCache.mass, bodyCache.invMass
@@ -660,7 +661,7 @@ do
 		if bodyData[BODY_DATA_TYPE] ~= TLP2D_Body_Type_Dynamic then
 			return 0, 0
 		end
-		if bodyCache.needUpdateMass or bodyCache.needUpdateAngularMass then
+		if bodyCache.needUpdateMass or bodyCache.needUpdateAngularMass or bodyCache.massRevision ~= physicsInternal.materialsRevision then
 			bodyComputeMassProperties(bodyData, bodyCache)
 		end
 		return bodyCache.angularMass, bodyCache.invAngularMass
@@ -672,7 +673,7 @@ do
 			return
 		end
 		if bodyType == TLP2D_Body_Type_Dynamic then
-			if bodyCache.needUpdateMass or bodyCache.needUpdateAngularMass then
+			if bodyCache.needUpdateMass or bodyCache.needUpdateAngularMass or bodyCache.massRevision ~= physicsInternal.materialsRevision then
 				bodyComputeMassProperties(bodyData, bodyCache)
 			end
 			local linearDrag = bodyCache.linearDrag
@@ -1172,6 +1173,7 @@ do
 	physicsInternal.createCollider = createCollider
 	physicsInternal.createTrigger = createTrigger
 	physicsInternal.markBodyChildrenDirty = markBodyChildrenDirty
+	physicsInternal.createShapeCache = createShapeCache
 	physicsInternal.colliderEnsureTransform = colliderEnsureTransform
 	physicsInternal.triggerEnsureTransform = triggerEnsureTransform
 	physicsInternal.colliderIsAttachedShaped = colliderIsAttachedShaped

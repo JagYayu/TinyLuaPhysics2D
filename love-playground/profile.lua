@@ -4,6 +4,7 @@
 local Json = require("json")
 local Savedir = require("savedir")
 
+local Utf8 = require("utf8util")
 local Profile = {}
 Profile.FILE = "profile.json"
 Profile.VERSION = 1
@@ -103,13 +104,13 @@ function Profile.sanitize(data)
 		end
 	end
 	if finiteNumber(data.timeScale) and data.timeScale > 0 and data.timeScale <= 16 then out.timeScale = data.timeScale end
-	if type(data.activeSessionName) == "string" and data.activeSessionName ~= "" then out.activeSessionName = data.activeSessionName:sub(1, 48) end
+	if type(data.activeSessionName) == "string" and data.activeSessionName ~= "" then out.activeSessionName = Utf8.truncate(data.activeSessionName, 48) end
 	if finiteNumber(data.activeSessionIndex) and data.activeSessionIndex >= 1 then out.activeSessionIndex = math.floor(data.activeSessionIndex) end
 	if type(data.sessions) == "table" then
 		for i, item in ipairs(data.sessions) do
 			if i > 64 then break end
 			if type(item) == "table" then
-				local entry = { name = type(item.name) == "string" and item.name:sub(1, 48) or ("World " .. i), preset = type(item.preset) == "string" and item.preset:sub(1, 64) or "Stack", running = item.running ~= false, timeScale = 1 }
+				local entry = { name = type(item.name) == "string" and Utf8.truncate(item.name, 48) or ("World " .. i), preset = type(item.preset) == "string" and Utf8.truncate(item.preset, 64) or "Stack", running = item.running ~= false, timeScale = 1 }
 				if finiteNumber(item.timeScale) and item.timeScale > 0 and item.timeScale <= 16 then entry.timeScale = item.timeScale end
 				out.sessions[#out.sessions + 1] = entry
 			end

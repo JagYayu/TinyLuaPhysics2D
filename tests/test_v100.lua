@@ -215,14 +215,16 @@ T.test('OO partial deserialize preserves wrappers of skipped sections and prunes
 	T.assertTrue(tt:exists(), 'skipped trigger section keeps its wrapper')
 	local bodies = {}
 	for _, b in target:iterateBodies() do bodies[#bodies + 1] = b end
-	T.assertEqual(#bodies, 0, 'stale body wrapper is pruned on iterateBodies')
+	T.assertEqual(#bodies, 1, 'replaced body has a fresh wrapper')
+	T.assertTrue(bodies[1] ~= tb and bodies[1]:exists() and bodies[1]:getID() == tbID)
 	local fresh = target:newDynamicBody()
 	T.assertTrue(fresh:exists())
 	fresh:delete()
 	T.assertFalse(fresh:exists())
 	local countAfter = 0
 	for _ in target:iterateBodies() do countAfter = countAfter + 1 end
-	T.assertEqual(countAfter, 0, 'iterateBodies prunes deleted body wrappers')
+	T.assertEqual(countAfter, 1, 'deleting a new body keeps the restored wrapper')
+	T.assertTrue(bodies[1]:exists())
 	source:delete(); target:delete()
 end)
 

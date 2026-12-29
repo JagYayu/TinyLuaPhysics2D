@@ -847,7 +847,7 @@ function TLP2D.SpatialHashMap:getElementBounds(elementID)
 	return nil
 end
 
-local function spatialHashMapGetCellRange(self, minX, minY, maxX, maxY)
+local function spatialHashMapGetCellRange(self, minX, minY, maxX, maxY, allowFallback)
 	local invGridSize = self._invGridSize
 	local minGridX = math_floor(minX * invGridSize)
 	local minGridY = math_floor(minY * invGridSize)
@@ -856,9 +856,15 @@ local function spatialHashMapGetCellRange(self, minX, minY, maxX, maxY)
 	local width = maxGridX - minGridX + 1
 	local height = maxGridY - minGridY + 1
 	if width <= 0 or height <= 0 or not isNumber(width) or not isNumber(height) or width * height > self._maximumCells then
+		if allowFallback then return nil end
 		error("argument bounds span too many spatial hash cells", 0)
 	end
 	return minGridX, minGridY, maxGridX, maxGridY
+end
+
+function physicsInternal.validateHashPlacement(map, bounds)
+	local a, b, c, d = spatialHashMapValidateBounds(bounds[1], bounds[2], bounds[3], bounds[4], 1)
+	spatialHashMapGetCellRange(map, a, b, c, d)
 end
 
 local function spatialHashMapEmplaceElement(self, elementID, element, minX, minY, maxX, maxY)
@@ -1088,7 +1094,18 @@ end
 --- table (a reusable seen table plus a monotonically increasing stamp).
 function physicsInternal.spatialHashMapQueryInto(self, minX, minY, maxX, maxY, scratch, results)
 	minX, minY, maxX, maxY = spatialHashMapValidateBounds(minX, minY, maxX, maxY, 1)
-	local minGridX, minGridY, maxGridX, maxGridY = spatialHashMapGetCellRange(self, minX, minY, maxX, maxY)
+	local minGridX, minGridY, maxGridX, maxGridY = spatialHashMapGetCellRange(self, minX, minY, maxX, maxY, true)
+	if not minGridX then
+		-- Private sweeps and wake queries may exceed the placement budget.
+		local count = 0
+		for _, element in pairs(self._elements) do
+			if element.minX and element.minX <= maxX and element.maxX >= minX and element.minY <= maxY and element.maxY >= minY then
+				count = count + 1
+				results[count] = element
+			end
+		end
+		return count
+	end
 	local cellRows = self._cellRows
 	local stamp = scratch.stamp + 1
 	scratch.stamp = stamp

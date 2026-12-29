@@ -258,7 +258,7 @@ end
 function UI.rebuildMetrics()
 	local layoutScale = UI.themeUiScale * UI.globalScale
 	if layoutScale < 0.5 then layoutScale = 0.5 elseif layoutScale > 2.5 then layoutScale = 2.5 end
-	UI.scale = DPI.scale * layoutScale
+	UI.scale = math.min(DPI.scale * layoutScale, UI.windowLimit or math.huge)
 	UI.layoutScale = layoutScale
 	local fontScale = UI.fontScale
 	if fontScale < 0.5 then fontScale = 0.5 elseif fontScale > 2.5 then fontScale = 2.5 end
@@ -283,6 +283,17 @@ function UI.rebuildMetrics()
 	tokens.focusWidth = math.max(2, math.floor(2 * UI.scale + 0.5))
 	local layout = package.loaded["layout"]
 	if layout and layout.setScale then layout.setScale(UI.scale) end
+end
+
+-- Preserve the requested settings. Restrict only effective metrics on a
+-- small viewport, and restore them when the window grows.
+function UI.fitWindow(width, height)
+	local limit = math.max(0.5, math.min(width / 928, height / 480))
+	if limit == UI.windowLimit then return false end
+	local previous = UI.scale
+	UI.windowLimit = limit
+	UI.rebuildMetrics()
+	return UI.scale ~= previous
 end
 
 function UI.setTypography(typography)

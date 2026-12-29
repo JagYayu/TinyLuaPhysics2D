@@ -326,7 +326,8 @@ T.test('one body collides through each of its colliders with independent contact
 	T.assertTrue(sawC1 and sawC2, 'contacts cover both colliders')
 	-- Removing one collider leaves the other supporting the body.
 	W.destroyCollider(w, c1)
-	T.assertEqual(W.getContactCount(w), 0, 'destroying a collider clears cached contacts')
+	T.assertEqual(W.getContactCount(w), 1, 'unrelated supporting contact survives')
+	T.assertEqual(W.getContacts(w)[1].colliderID2, c2)
 	for _ = 1, 120 do W.step(w, 1 / 60) end
 	contacts = W.getContacts(w)
 	T.assertTrue(#contacts >= 1, 'remaining collider still collides')
